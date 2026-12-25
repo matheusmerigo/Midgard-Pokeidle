@@ -167,8 +167,23 @@
     }
   }
 
+  @keyframes mg-workspace-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0) scale(0.975);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
   .mg-page-enter {
     animation: mg-page-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .mg-workspace-enter {
+    animation: mg-workspace-in 320ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .mg-pop-enter {
@@ -182,6 +197,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .mg-page-enter,
+    .mg-workspace-enter,
     .mg-pop-enter,
     .mg-sweep {
       animation: none;

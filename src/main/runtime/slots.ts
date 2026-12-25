@@ -27,7 +27,7 @@ function getWindowIcon(): NativeImage {
   return cachedWindowIcon;
 }
 // Warmup prevents anti-bot/login timers from failing right after initial load.
-const WARMUP_MS = 60_000;
+const WARMUP_MS = 15_000;
 const RECONNECT_BACKOFF_MS = [15_000, 30_000, 60_000];
 const RECONNECT_CHECK_INTERVAL_MS = 60_000;
 const RECONNECT_COOLDOWN_MS = 60_000;
@@ -250,6 +250,11 @@ export class Slots {
     });
   }
 
+  private liveWc(rt?: RuntimeEntry): WebContents | null {
+    const wc = rt?.view.webContents;
+    return wc && !wc.isDestroyed() ? wc : null;
+  }
+
   private setPhase(id: string, rt: RuntimeEntry, next: SlotPhase): boolean {
     if (this.runtimes.get(id) !== rt) return false;
     if (rt.phase === 'stopping' && next !== 'stopping') return false;
@@ -306,9 +311,8 @@ export class Slots {
   getPids(): Map<string, number> {
     const out = new Map<string, number>();
     for (const [id, rt] of this.runtimes) {
-      if (!rt.view.webContents.isDestroyed()) {
-        out.set(id, rt.view.webContents.getOSProcessId());
-      }
+      const wc = this.liveWc(rt);
+      if (wc) out.set(id, wc.getOSProcessId());
     }
     return out;
   }
@@ -703,7 +707,7 @@ export class Slots {
       if (!rt.crashReloadTimer) {
         rt.crashReloadTimer = setTimeout(() => {
           rt.crashReloadTimer = null;
-          if (this.runtimes.get(id) === rt && !wc.isDestroyed()) {
+          if (this.runtimes.get(id) === rt && this.liveWc(rt) && rt.phase !== 'stopping') {
             this.reload(id, 'Recarregando após crash');
           }
         }, delay);
@@ -744,8 +748,8 @@ export class Slots {
       this.emitSnapshots();
     }
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(rt.view);
-    const wc = rt.view.webContents;
-    if (wc && !wc.isDestroyed()) {
+    const wc = this.liveWc(rt);
+    if (wc) {
       wc.removeAllListeners();
       wc.stop();
       wc.close();
@@ -819,8 +823,8 @@ export class Slots {
     rt.reconnectAttempts += 1;
     rt.reconnectTimer = setTimeout(() => {
       rt.reconnectTimer = null;
-      const wc = rt.view.webContents;
-      if (this.runtimes.get(id) !== rt || !wc || wc.isDestroyed()) return;
+      const wc = this.liveWc(rt);
+      if (this.runtimes.get(id) !== rt || !wc) return;
       if (!this.getSettings().autoReconnect) return;
       if (!net.isOnline()) {
         this.scheduleReconnect(id, rt, reason);
@@ -852,8 +856,8 @@ export class Slots {
     for (const [id, rt] of this.runtimes) {
       if (rt.loading || rt.reconnectTimer || rt.phase === 'crash-paused' || rt.phase === 'stopping') continue;
       if (now - rt.lastReconnectAt < RECONNECT_COOLDOWN_MS) continue;
-      const wc = rt.view.webContents;
-      if (!wc || wc.isDestroyed()) continue;
+      const wc = this.liveWc(rt);
+      if (!wc) continue;
       if (wc.getURL().startsWith('chrome-error://')) {
         rt.lastReconnectAt = now;
         this.enqueueReload(id, 'Reconexão automática (página em erro)');
@@ -882,8 +886,7 @@ export class Slots {
 
   enqueueReload(id: string, reason: string, minGapMs = 2500): void {
     const rt = this.runtimes.get(id);
-    const wc = rt?.view.webContents;
-    if (!rt || !wc || wc.isDestroyed() || rt.phase === 'crash-paused' || rt.phase === 'stopping') return;
+    if (!rt || !this.liveWc(rt) || rt.phase === 'crash-paused' || rt.phase === 'stopping') return;
     const existing = this.reloadQueue.find((item) => item.id === id);
     if (existing) {
       existing.reason = reason;
@@ -904,8 +907,7 @@ export class Slots {
       const next = this.reloadQueue.shift();
       if (!next) return;
       const rt = this.runtimes.get(next.id);
-      const wc = rt?.view.webContents;
-      if (rt && wc && !wc.isDestroyed()) {
+      if (rt && this.liveWc(rt)) {
         rt.lastReconnectAt = Date.now();
         this.lastQueuedReloadAt = rt.lastReconnectAt;
         this.reload(next.id, next.reason);
@@ -938,8 +940,8 @@ export class Slots {
   reload(id: string, reason = 'Recarregada manualmente'): void {
     const rt = this.runtimes.get(id);
     const slot = this.getSlot(id);
-    const wc = rt?.view.webContents;
-    if (rt && wc && !wc.isDestroyed() && rt.phase !== 'stopping') {
+    const wc = this.liveWc(rt);
+    if (rt && wc && rt.phase !== 'stopping') {
       if (reason === 'Recarregada manualmente') {
         rt.crashTimestamps = [];
       } else if (rt.phase === 'crash-paused') {
@@ -954,8 +956,8 @@ export class Slots {
   navigate(id: string): void {
     const rt = this.runtimes.get(id);
     const slot = this.getSlot(id);
-    const wc = rt?.view.webContents;
-    if (rt && slot && wc && !wc.isDestroyed()) {
+    const wc = this.liveWc(rt);
+    if (rt && slot && wc) {
       wc.loadURL(slot.url).catch(() => {});
     }
   }
@@ -1086,14 +1088,14 @@ export class Slots {
   }
 
   private async captureViewImage(id: string, rt: RuntimeEntry, targetWidth: number, emit = true): Promise<boolean> {
-    const wc = rt.view.webContents;
-    if (!wc || wc.isDestroyed() || rt.loading || !this.hostVisible) return false;
+    const wc = this.liveWc(rt);
+    if (!wc || rt.loading || !this.hostVisible) return false;
     try {
       const img = await wc.capturePage();
       if (!this.hostVisible || wc.isDestroyed() || img.isEmpty()) return false;
       const size = img.getSize();
       const maxWidth = Math.max(320, Math.min(960, targetWidth));
-      const scaled = size.width > maxWidth ? img.resize({ width: maxWidth }) : img;
+      const scaled = size.width > maxWidth ? img.resize({ width: maxWidth, quality: 'good' }) : img;
       const dataUrl = `data:image/jpeg;base64,${scaled.toJPEG(75).toString('base64')}`;
       if (this.runtimes.get(id) === rt) {
         const bounds = rt.view.getBounds();
@@ -1194,10 +1196,11 @@ export class Slots {
         if (!this.hostVisible) break;
         const rt = this.runtimes.get(id);
         const current = this.rects.get(id);
-        if (!rt || !current || !current.ecoPaused || rt.loading || rt.warming || rt.view.webContents.isDestroyed()) continue;
+        const wc = this.liveWc(rt);
+        if (!rt || !current || !current.ecoPaused || rt.loading || rt.warming || !wc) continue;
 
-        const stillCurrent = () => this.runtimes.get(id) === rt && !rt.view.webContents.isDestroyed();
-        rt.view.webContents.setBackgroundThrottling(false);
+        const stillCurrent = () => this.runtimes.get(id) === rt && Boolean(this.liveWc(rt));
+        wc.setBackgroundThrottling(false);
         this.syncViewBounds(rt, current);
         if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) {
           this.applyEco(id);

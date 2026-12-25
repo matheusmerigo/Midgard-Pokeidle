@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, GridPreset, LayoutRect, Slot } from '../../shared/types';
 import type { ConfirmRequest } from '../modals/ConfirmModal';
@@ -50,6 +50,9 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
   const stageRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef(snapshot.runtime);
   runtimeRef.current = snapshot.runtime;
+  const [graceSlotId, setGraceSlotId] = useState<string | null>(null);
+  const prevActiveIdRef = useRef<string | null>(null);
+  const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const groupSlots =
     snapshot.groups.length === 0
@@ -114,7 +117,42 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
       observer.disconnect();
       window.removeEventListener('resize', scheduleSync);
     };
-  }, [syncLayout, runningKey, ecoKey, warmingKey, snapshot.ui.viewMode, gridPreset, snapshot.ui.activeSlotId, snapshot.ui.activeGroupId, groupSlots.length]);
+  }, [syncLayout, runningKey, ecoKey, warmingKey, graceSlotId, snapshot.ui.viewMode, gridPreset, snapshot.ui.activeSlotId, snapshot.ui.activeGroupId, groupSlots.length]);
+
+  useEffect(() => {
+    const nextId = isGrid ? (activeSlot?.id ?? null) : null;
+    const prevId = prevActiveIdRef.current;
+    prevActiveIdRef.current = nextId;
+
+    if (nextId && nextId === graceSlotId) {
+      if (graceTimerRef.current) {
+        clearTimeout(graceTimerRef.current);
+        graceTimerRef.current = null;
+      }
+      setGraceSlotId(null);
+    }
+
+    if (prevId && prevId !== nextId && isGrid) {
+      if (graceTimerRef.current) clearTimeout(graceTimerRef.current);
+      setGraceSlotId(prevId);
+      graceTimerRef.current = setTimeout(() => {
+        graceTimerRef.current = null;
+        setGraceSlotId(null);
+      }, 5_000);
+    } else if (!isGrid) {
+      if (graceTimerRef.current) {
+        clearTimeout(graceTimerRef.current);
+        graceTimerRef.current = null;
+      }
+      setGraceSlotId(null);
+    }
+  }, [isGrid, activeSlot?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (graceTimerRef.current) clearTimeout(graceTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isGrid || !snapshot.ui.activeSlotId || modalOpen) return;
@@ -138,7 +176,8 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
     const running = Boolean(rt);
     const isMuted = slot.muted || snapshot.settings.muteAll;
     const isActive = activeSlot?.id === slot.id;
-    const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !isActive && !rt?.warming;
+    const keepLive = isActive || graceSlotId === slot.id;
+    const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !keepLive && !rt?.warming;
     const snapUrl = ecoSnapshots[slot.id];
     const currentZoom = focusMode ? (slot.focusZoomFactor || 1) : (slot.zoomFactor || 1);
     const zoomKey = focusMode ? 'focusZoomFactor' : 'zoomFactor';
@@ -152,7 +191,7 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
             onSetUi({ activeSlotId: slot.id });
           }
         }}
-        className={`rounded-md bg-[#141414] border flex flex-col overflow-hidden ${
+        className={`rounded-md bg-[#141414] border flex flex-col overflow-hidden transition-colors duration-150 ${
           focusMode ? 'h-full w-full border-white/[0.06]' : isActive ? 'border-white/[0.16]' : 'border-white/[0.06]'
         }`}
       >
@@ -352,7 +391,8 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
         </div>
       ) : isGrid ? (
         <div
-          className="h-full grid gap-2"
+          key={`grid-${gridPreset}`}
+          className="h-full grid gap-2 mg-workspace-enter"
           style={{
             gridTemplateColumns: `repeat(${gridDims.cols}, minmax(0, 1fr))`,
             gridTemplateRows: `repeat(${gridDims.rows}, minmax(0, 1fr))`,
@@ -380,7 +420,9 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
           })}
         </div>
       ) : activeSlot ? (
-        renderSlotCard(activeSlot, true)
+        <div key={`focus-${activeSlot.id}`} className="h-full w-full mg-workspace-enter">
+          {renderSlotCard(activeSlot, true)}
+        </div>
       ) : null}
     </div>
   );

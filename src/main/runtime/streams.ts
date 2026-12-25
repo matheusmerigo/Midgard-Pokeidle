@@ -1198,7 +1198,8 @@ export class StreamManager {
     if (this.hubWin === hubWin && this.activeHubKey === nextKey && this.activeHubIsLogin === nextIsLogin) {
       if (this.activeHubBoundsKey !== nextBoundsKey) {
         const view = nextIsLogin ? this.loginViews.get(nextKey)?.view : this.views.get(nextKey)?.view;
-        if (view && !view.webContents.isDestroyed()) {
+        const wc = view?.webContents;
+        if (view && wc && !wc.isDestroyed()) {
           this.activeHubBoundsKey = nextBoundsKey;
           view.setBounds(bounds);
         }
@@ -1225,7 +1226,8 @@ export class StreamManager {
     }
 
     const streamEntry = this.views.get(nextKey);
-    if (!streamEntry || streamEntry.view.webContents.isDestroyed()) {
+    const streamWc = streamEntry?.view.webContents;
+    if (!streamEntry || !streamWc || streamWc.isDestroyed()) {
       this.activeHubKey = null;
       this.activeHubBoundsKey = '';
       return;
