@@ -20,7 +20,7 @@ import { Store, cleanEcoMode, cleanExtensions, cleanName, cleanScripts, cleanUrl
 import { Slots, partitionOf } from './slots';
 import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
 import { createSplashWindow, type SplashController } from './splash';
-import { closeTrayMenu, openTrayMenu } from './trayMenu';
+import { closeTrayMenu, isTrayMenuOpen, openTrayMenu, updateTrayMenu } from './trayMenu';
 import type { TrayAction } from '../preload/trayPreload';
 
 const IS_MAC = process.platform === 'darwin';
@@ -222,6 +222,27 @@ function applyLoginItem(): void {
   });
 }
 
+function buildTrayMenuState() {
+  const cfg = store.get();
+  const runtimeSnap = slots ? slots.getSnapshot() : {};
+  return {
+    logoPath: getAssetPath('logo.png'),
+    windowVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
+    muteAll: cfg.slots.length > 0 ? cfg.slots.every((s) => s.muted || cfg.settings.muteAll) : cfg.settings.muteAll,
+    allEco: cfg.slots.length > 0 && cfg.slots.every((s) => s.ecoMode === 'eco'),
+    totalCpu,
+    totalMemoryMB,
+    slots: cfg.slots.map((s) => ({
+      id: s.id,
+      name: s.name,
+      running: slots ? slots.isRunning(s.id) : false,
+      eco: s.ecoMode === 'eco',
+      cpuPercent: runtimeSnap[s.id]?.cpuPercent ?? 0,
+      memoryMB: runtimeSnap[s.id]?.memoryMB ?? 0,
+    })),
+  };
+}
+
 function createTray(): void {
   const icon = nativeImage.createFromPath(getAssetPath('avatar.png')).resize({ width: 32, height: 32 });
   tray = new Tray(icon);
@@ -233,26 +254,14 @@ function createTray(): void {
     else showWindow();
   });
   tray.on('right-click', () => {
-    const cfg = store.get();
-    const runtimeSnap = slots ? slots.getSnapshot() : {};
-    openTrayMenu(icon, {
-      windowVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
-      muteAll: cfg.settings.muteAll,
-      totalCpu,
-      totalMemoryMB,
-      slots: cfg.slots.map((s) => ({
-        id: s.id,
-        name: s.name,
-        running: Boolean(runtimeSnap[s.id]),
-        memoryMB: runtimeSnap[s.id]?.memoryMB ?? 0,
-      })),
-    });
+    openTrayMenu(icon, buildTrayMenuState());
   });
   refreshTray();
 }
 
 function refreshTray(): void {
   if (!tray || tray.isDestroyed() || quitting) return;
+  if (isTrayMenuOpen()) updateTrayMenu(buildTrayMenuState());
   const cfg = store.get();
   const runningCount = cfg.slots.filter((s) => slots.isRunning(s.id)).length;
   const visible = Boolean(win?.isVisible());
@@ -267,7 +276,7 @@ function refreshTray(): void {
 function pollMetrics(): void {
   if (!slots) return;
   const guardLimit = store.get().settings.memoryGuardMB;
-  if (!isHostActive() && guardLimit <= 0) return;
+  if (!isHostActive() && !isTrayMenuOpen() && guardLimit <= 0) return;
 
   const metrics = app.getAppMetrics();
   const byPid = new Map<number, { cpu: number; memMB: number }>();
@@ -721,19 +730,71 @@ function registerIpc(): void {
   });
 
   ipcMain.on('midgard:trayAction', (_e, action: TrayAction, slotId?: string) => {
-    closeTrayMenu();
+    if (quitting || !slots) return;
     if (action === 'toggle-window') {
       if (win && !win.isDestroyed()) {
-        if (win.isVisible()) win.hide();
-        else showWindow();
+        if (win.isVisible()) {
+          win.hide();
+          updateTrayMenu(buildTrayMenuState());
+        } else {
+          closeTrayMenu();
+          showWindow();
+        }
       }
       return;
     }
     if (action === 'toggle-mute-all') {
       store.update((c) => {
-        c.settings.muteAll = !c.settings.muteAll;
+        const currentlyAllMuted =
+          c.slots.length > 0
+            ? c.slots.every((s) => s.muted || c.settings.muteAll)
+            : c.settings.muteAll;
+        const nextMuted = !currentlyAllMuted;
+        c.settings.muteAll = false;
+        for (const s of c.slots) s.muted = nextMuted;
       });
       slots.applyMute();
+      pushState(true);
+      return;
+    }
+    if (action === 'toggle-eco-all') {
+      const nextEco = store.get().slots.every((s) => s.ecoMode === 'eco') ? 'normal' : 'eco';
+      store.update((c) => {
+        for (const s of c.slots) s.ecoMode = nextEco;
+      });
+      slots.applyEco();
+      syncEcoIdleTimer();
+      pushState(true);
+      return;
+    }
+    if (action === 'reload-all') {
+      slots.reloadAllStaggered('Recarregada pela bandeja', STAGGER_START_MS);
+      pushState(true);
+      return;
+    }
+    if (action === 'reload-slot' && slotId) {
+      if (slots.isRunning(slotId)) {
+        slots.reload(slotId);
+        addLog('reload', `Conta recarregada pela bandeja.`, slotId);
+      }
+      pushState(true);
+      return;
+    }
+    if (action === 'toggle-slot' && slotId) {
+      const target = findSlot(slotId);
+      if (!target) return;
+      const next = !slots.isRunning(slotId);
+      store.update((c) => {
+        const s = c.slots.find((one) => one.id === slotId);
+        if (s) s.running = next;
+      });
+      clearPendingStart(slotId);
+      if (next) slots.start(slotId);
+      else {
+        lastMemoryGuardReload.delete(slotId);
+        slots.stop(slotId);
+      }
+      syncEcoIdleTimer();
       pushState(true);
       return;
     }
@@ -760,6 +821,7 @@ function registerIpc(): void {
       return;
     }
     if (action === 'focus-slot' && slotId) {
+      closeTrayMenu();
       const target = findSlot(slotId);
       if (!target) return;
       store.update((c) => {
@@ -778,6 +840,7 @@ function registerIpc(): void {
       return;
     }
     if (action === 'quit') {
+      closeTrayMenu();
       quitting = true;
       app.quit();
     }
