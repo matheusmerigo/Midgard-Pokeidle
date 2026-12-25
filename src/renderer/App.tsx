@@ -52,7 +52,10 @@ export function App() {
           (s) => s.id === nextUi.activeSlotId && s.groupId === nextUi.activeGroupId,
         );
         if (!belongs) {
-          nextUi.activeSlotId = prev.slots.find((s) => s.groupId === nextUi.activeGroupId)?.id ?? null;
+          nextUi.activeSlotId =
+            nextUi.viewMode === 'grid'
+              ? null
+              : (prev.slots.find((s) => s.groupId === nextUi.activeGroupId)?.id ?? null);
         }
       }
       return { ...prev, ui: nextUi };

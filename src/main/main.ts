@@ -27,6 +27,7 @@ app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=512');
 const MAX_LOGS = 40;
 const MAX_HISTORY = 30;
 const ECO_IDLE_DESELECT_MS = 120_000;
+const STAGGER_START_MS = 3_000;
 
 // Keep background timers at ~1Hz instead of Chromium's 1/min intensive throttling after 5 min.
 app?.commandLine?.appendSwitch('disable-features', 'IntensiveWakeUpThrottling');
@@ -39,6 +40,40 @@ let quitting = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
+const pendingStartTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearPendingStart(id: string): void {
+  const timer = pendingStartTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    pendingStartTimers.delete(id);
+  }
+}
+
+function clearAllPendingStarts(): void {
+  for (const timer of pendingStartTimers.values()) clearTimeout(timer);
+  pendingStartTimers.clear();
+}
+
+function startSlotsStaggered(ids: string[]): void {
+  ids.forEach((id, index) => {
+    clearPendingStart(id);
+    if (index === 0) {
+      if (!slots.isRunning(id)) slots.start(id);
+      return;
+    }
+    const timer = setTimeout(() => {
+      pendingStartTimers.delete(id);
+      if (quitting || !win || win.isDestroyed()) return;
+      const slot = findSlot(id);
+      if (slot?.running && !slots.isRunning(id)) {
+        slots.start(id);
+        pushState(true);
+      }
+    }, index * STAGGER_START_MS);
+    pendingStartTimers.set(id, timer);
+  });
+}
 
 function syncEcoIdleTimer(): void {
   if (ecoIdleTimer) {
@@ -258,7 +293,11 @@ function registerIpc(): void {
               (s) => s.id === c.ui.activeSlotId && s.groupId === c.ui.activeGroupId,
             );
             if (!belongs) {
-              c.ui.activeSlotId = c.slots.find((s) => s.groupId === c.ui.activeGroupId)?.id ?? null;
+              const nextViewMode = patch.viewMode ?? c.ui.viewMode;
+              c.ui.activeSlotId =
+                nextViewMode === 'grid'
+                  ? null
+                  : (c.slots.find((s) => s.groupId === c.ui.activeGroupId)?.id ?? null);
             }
           }
         }
@@ -421,6 +460,7 @@ function registerIpc(): void {
   ipcMain.handle('midgard:removeSlot', async (_e, id: string) => {
     const slot = findSlot(id);
     if (!slot) return;
+    clearPendingStart(id);
     slots.stop(id);
     void session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
     store.update((c) => {
@@ -469,6 +509,7 @@ function registerIpc(): void {
       const s = c.slots.find((one) => one.id === id);
       if (s) s.running = next;
     });
+    clearPendingStart(id);
     if (next) slots.start(id);
     else slots.stop(id);
     syncEcoIdleTimer();
@@ -663,9 +704,8 @@ function createWindow(): void {
     void win.loadFile(path.resolve(__dirname, '../../dist/index.html'));
   }
 
-  for (const s of store.get().slots) {
-    if (s.running) slots.start(s.id);
-  }
+  const runningIds = store.get().slots.filter((s) => s.running).map((s) => s.id);
+  startSlotsStaggered(runningIds);
   updateHostVisibility();
   initPopup(win);
 }
@@ -688,6 +728,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
+  clearAllPendingStarts();
   if (metricsTimer) clearInterval(metricsTimer);
   if (slots) slots.stopAll();
 });

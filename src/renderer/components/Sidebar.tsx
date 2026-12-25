@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, EcoMode, NavPage, Slot } from '../../shared/types';
 import type { ConfirmRequest } from './ConfirmModal';
@@ -21,6 +22,13 @@ const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
 const ECO_ORDER: EcoMode[] = ['normal', 'eco'];
 
 export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGroupPicker, onOpenGridPicker, onRequestConfirm }: SidebarProps) {
+  const bulkTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const clearBulkTimers = () => {
+    for (const timer of bulkTimersRef.current) clearTimeout(timer);
+    bulkTimersRef.current = [];
+  };
+  useEffect(() => clearBulkTimers, []);
+
   const activeGroup = snapshot.groups.find((g) => g.id === snapshot.ui.activeGroupId);
   const isGroupScope = activePage !== 'workspace' || snapshot.ui.viewMode === 'grid';
   const groupSlots =
@@ -56,11 +64,24 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
         icon: target ? 'solar:play-bold-duotone' : 'solar:power-bold-duotone',
         iconClassName: target ? 'text-emerald-400' : 'text-rose-400',
         onConfirm: () => {
-          for (const s of groupSlots) {
-            if (Boolean(snapshot.runtime[s.id]) !== target) {
-              void window.midgard.toggleSlotRunning(s.id, target);
+          clearBulkTimers();
+          const targets = groupSlots.filter((s) => Boolean(snapshot.runtime[s.id]) !== target);
+          if (!target) {
+            for (const s of targets) {
+              void window.midgard.toggleSlotRunning(s.id, false);
             }
+            return;
           }
+          targets.forEach((s, index) => {
+            if (index === 0) {
+              void window.midgard.toggleSlotRunning(s.id, true);
+              return;
+            }
+            const timer = setTimeout(() => {
+              void window.midgard.toggleSlotRunning(s.id, true);
+            }, index * 3000);
+            bulkTimersRef.current.push(timer);
+          });
         },
       });
       return;

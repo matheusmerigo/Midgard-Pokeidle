@@ -274,13 +274,12 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
             />
           )}
           {ecoPaused && !snapUrl && (
-            <span className="text-xs text-white/40 inline-flex items-center gap-1.5">
-              <Icon icon="solar:leaf-bold-duotone" className="w-3.5 h-3.5 text-emerald-400" />
-              Modo Eco ativo
-            </span>
+            <Icon icon="solar:play-bold-duotone" className="w-8 h-8 text-emerald-400" />
           )}
           {!running && (
-            focusMode ? (
+            slot.running ? (
+              <Icon icon="solar:play-bold-duotone" className="w-8 h-8 text-emerald-400" />
+            ) : focusMode ? (
               <div className="text-center">
                 <p className="text-sm text-white/60 mb-3">A conta "{slot.name}" está parada.</p>
                 <button
@@ -299,7 +298,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                 </button>
               </div>
             ) : (
-              <span className="text-xs text-white/35">Conta parada</span>
+              <Icon icon="solar:power-bold-duotone" className="w-8 h-8 text-rose-400" />
             )
           )}
         </div>
