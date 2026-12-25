@@ -199,6 +199,7 @@ export function App() {
       {streamSlot && (
         <StreamModal
           slot={snapshot.slots.find((s) => s.id === streamSlot.id) ?? streamSlot}
+          streamStatus={snapshot.streamStatus[streamSlot.id]}
           onSave={async (patch) => {
             await window.midgard.updateSlot(streamSlot.id, patch);
           }}

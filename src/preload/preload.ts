@@ -50,6 +50,7 @@ export interface MidgardApi {
     preferredName?: string,
   ) => Promise<{ ok?: boolean; error?: string; name?: string; path?: string }>;
   openStreamWindow: (id: string, platform: 'twitch' | 'kick', url?: string) => Promise<void>;
+  refreshStreamAuth: (id: string) => Promise<void>;
   removeSlot: (id: string) => Promise<void>;
   reorderSlot: (id: string, toIndex: number) => Promise<void>;
   clearSlotData: (id: string) => Promise<void>;
@@ -90,6 +91,7 @@ const api: MidgardApi = {
   installWebStoreExtension: (idOrUrl, preferredName) =>
     ipcRenderer.invoke('midgard:installWebStoreExtension', idOrUrl, preferredName),
   openStreamWindow: (id, platform, url) => ipcRenderer.invoke('midgard:openStreamWindow', id, platform, url),
+  refreshStreamAuth: (id) => ipcRenderer.invoke('midgard:refreshStreamAuth', id),
   removeSlot: (id) => ipcRenderer.invoke('midgard:removeSlot', id),
   reorderSlot: (id, toIndex) => ipcRenderer.invoke('midgard:reorderSlot', id, toIndex),
   clearSlotData: (id) => ipcRenderer.invoke('midgard:clearSlotData', id),

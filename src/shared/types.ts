@@ -103,12 +103,27 @@ export interface AppConfig {
   settings: Settings;
 }
 
+export type StreamState = 'off' | 'waiting-account' | 'loading' | 'watching' | 'no-channel';
+
+export interface StreamPlatformStatus {
+  loggedIn: boolean;
+  activeUrl?: string;
+  channel?: string;
+  state: StreamState;
+}
+
+export interface SlotStreamStatus {
+  twitch: StreamPlatformStatus;
+  kick: StreamPlatformStatus;
+}
+
 export interface AppSnapshot {
   groups: Group[];
   slots: Slot[];
   ui: UiState;
   settings: Settings;
   runtime: Record<string, SlotRuntime>;
+  streamStatus: Record<string, SlotStreamStatus>;
   metricsHistory: MetricsPoint[];
   logs: ActivityLogItem[];
   totalCpu: number;

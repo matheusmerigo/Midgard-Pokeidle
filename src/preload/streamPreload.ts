@@ -37,10 +37,6 @@ function tickStreamHelpers(): void {
 
   for (const video of document.querySelectorAll('video')) {
     if (video.error && tryReloadErroredPlayer()) return;
-    if (!video.muted || video.volume !== 0) {
-      video.muted = true;
-      video.volume = 0;
-    }
     if (video.paused && video.readyState >= 2) {
       void video.play().catch(() => {});
     }

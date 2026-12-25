@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Icon } from '@iconify/react';
-import type { Slot } from '../../shared/types';
+import type { Slot, SlotStreamStatus, StreamPlatformStatus } from '../../shared/types';
 
 interface StreamModalProps {
   slot: Slot;
+  streamStatus?: SlotStreamStatus;
   onSave: (patch: {
     twitchUrl: string;
     twitchEnabled: boolean;
@@ -21,10 +22,54 @@ interface PlatformRowProps {
   placeholder: string;
   url: string;
   enabled: boolean;
+  status?: StreamPlatformStatus;
   accentClass: string;
   onChangeUrl: (url: string) => void;
+  onBlurUrl: () => void;
   onToggleEnabled: () => void;
   onOpenWindow: () => void;
+}
+
+function renderStatusLine(status?: StreamPlatformStatus) {
+  const state = status?.state ?? 'off';
+  if (state === 'watching') {
+    return (
+      <div className="flex items-center gap-1.5 text-[11px] text-white/55">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+        <span className="truncate">Assistindo {status?.channel || 'live'} · 160p em 2º plano</span>
+      </div>
+    );
+  }
+  if (state === 'loading') {
+    return (
+      <div className="flex items-center gap-1.5 text-[11px] text-white/55">
+        <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
+        <span className="truncate">Conectando{status?.channel ? ` a ${status.channel}` : ''}...</span>
+      </div>
+    );
+  }
+  if (state === 'waiting-account') {
+    return (
+      <div className="flex items-center gap-1.5 text-[11px] text-white/45">
+        <span className="h-1.5 w-1.5 rounded-full bg-white/30 shrink-0" />
+        <span>Aguardando a conta iniciar</span>
+      </div>
+    );
+  }
+  if (state === 'no-channel') {
+    return (
+      <div className="flex items-center gap-1.5 text-[11px] text-amber-400/90">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />
+        <span>Cole um link acima ou defina canais nas Configurações</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-1.5 text-[11px] text-white/35">
+      <span className="h-1.5 w-1.5 rounded-full bg-white/20 shrink-0" />
+      <span>Desligada</span>
+    </div>
+  );
 }
 
 function PlatformRow({
@@ -33,34 +78,46 @@ function PlatformRow({
   placeholder,
   url,
   enabled,
+  status,
   accentClass,
   onChangeUrl,
+  onBlurUrl,
   onToggleEnabled,
   onOpenWindow,
 }: PlatformRowProps) {
+  const loggedIn = Boolean(status?.loggedIn);
   return (
-    <div className="rounded-md bg-[#0A0A0A] border border-white/[0.06] p-3 space-y-2.5">
+    <div className="rounded-md bg-[#0A0A0A] border border-white/[0.06] p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${accentClass}`}>
-          <Icon icon={platformIcon} className="w-3.5 h-3.5 shrink-0" />
-          {label}
-        </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${accentClass}`}>
+            <Icon icon={platformIcon} className="w-3.5 h-3.5 shrink-0" />
+            {label}
+          </span>
+          <span title={loggedIn ? 'Sessão logada' : 'Sem login'} className="inline-flex items-center">
+            <Icon
+              icon="solar:users-group-rounded-bold-duotone"
+              className={`w-4 h-4 shrink-0 ${loggedIn ? 'text-emerald-400' : 'text-white/25'}`}
+            />
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onOpenWindow}
-            title={`Abrir ${label} (login / visualizar)`}
+            title={loggedIn ? `Visualizar janela da ${label}` : `Fazer login na ${label}`}
             className="mg-btn-icon"
           >
-            <Icon
-              icon="solar:play-stream-bold-duotone"
-              className={`w-[18px] h-[18px] ${enabled ? 'text-purple-400' : 'text-white/45'}`}
-            />
+            {loggedIn ? (
+              <Icon icon="solar:tv-bold-duotone" className={`w-[18px] h-[18px] ${accentClass}`} />
+            ) : (
+              <Icon icon="solar:key-minimalistic-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
+            )}
           </button>
           <button
             type="button"
             onClick={onToggleEnabled}
-            title={enabled ? `Desligar ${label}` : `Ligar ${label}`}
+            title={enabled ? `Desligar ${label}` : `Ligar ${label} em 2º plano`}
             className="mg-btn-icon"
           >
             {enabled ? (
@@ -76,19 +133,26 @@ function PlatformRow({
         type="text"
         value={url}
         onChange={(e) => onChangeUrl(e.target.value)}
+        onBlur={onBlurUrl}
         placeholder={placeholder}
         className="w-full rounded-md bg-[#141414] border border-white/[0.08] px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
       />
+
+      {renderStatusLine(status)}
     </div>
   );
 }
 
-export function StreamModal({ slot, onSave, onTogglePlatform, onOpenWindow, onClose }: StreamModalProps) {
+export function StreamModal({ slot, streamStatus, onSave, onTogglePlatform, onOpenWindow, onClose }: StreamModalProps) {
   const [twitchUrl, setTwitchUrl] = useState(slot.twitchUrl || '');
   const [twitchEnabled, setTwitchEnabled] = useState(Boolean(slot.twitchEnabled));
   const [kickUrl, setKickUrl] = useState(slot.kickUrl || '');
   const [kickEnabled, setKickEnabled] = useState(Boolean(slot.kickEnabled));
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    void window.midgard.refreshStreamAuth(slot.id);
+  }, [slot.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -133,8 +197,14 @@ export function StreamModal({ slot, onSave, onTogglePlatform, onOpenWindow, onCl
             placeholder="Opcional — vazio usa a lista de canais das Configurações"
             url={twitchUrl}
             enabled={twitchEnabled}
+            status={streamStatus?.twitch}
             accentClass="text-purple-400"
             onChangeUrl={setTwitchUrl}
+            onBlurUrl={() => {
+              if (twitchEnabled && twitchUrl.trim() !== (slot.twitchUrl || '').trim()) {
+                void onTogglePlatform('twitch', true, twitchUrl);
+              }
+            }}
             onToggleEnabled={() => {
               const next = !twitchEnabled;
               setTwitchEnabled(next);
@@ -149,8 +219,14 @@ export function StreamModal({ slot, onSave, onTogglePlatform, onOpenWindow, onCl
             placeholder="Opcional — vazio usa a lista de canais das Configurações"
             url={kickUrl}
             enabled={kickEnabled}
+            status={streamStatus?.kick}
             accentClass="text-emerald-400"
             onChangeUrl={setKickUrl}
+            onBlurUrl={() => {
+              if (kickEnabled && kickUrl.trim() !== (slot.kickUrl || '').trim()) {
+                void onTogglePlatform('kick', true, kickUrl);
+              }
+            }}
             onToggleEnabled={() => {
               const next = !kickEnabled;
               setKickEnabled(next);

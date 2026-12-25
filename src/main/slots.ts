@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, WebContentsView, nativeImage, net, session, type NativeImage, type WebContents } from 'electron';
-import type { ActivityLogItem, LayoutRect, Settings, Slot, SlotRuntime, ViewMode } from '../shared/types';
+import type { ActivityLogItem, LayoutRect, Settings, Slot, SlotRuntime, SlotStreamStatus, ViewMode } from '../shared/types';
 import { StreamManager } from './streams';
 
 // [Types & Constants]
@@ -185,7 +185,21 @@ export class Slots {
       applyProxy: (id) => this.applyProxy(id),
       partitionOf,
       getWindowIcon,
+      onChange: this.onChange,
+      onLog: this.onLog,
     });
+  }
+
+  getStreamStatus(allSlots: Slot[]): Record<string, SlotStreamStatus> {
+    return this.streams.getStatusSnapshot(allSlots);
+  }
+
+  refreshStreamAuth(id: string): Promise<void> {
+    return this.streams.refreshAuth(id).then(() => {});
+  }
+
+  clearSlotStreamAuth(id: string): void {
+    this.streams.clearAuthCache(id);
   }
 
   isRunning(id: string): boolean {
@@ -524,6 +538,7 @@ export class Slots {
       }
     });
     this.syncStream(id);
+    void this.streams.refreshAuth(id);
     this.syncReconnectTimer();
     this.onLog('start', slot.name, 'Conta iniciada');
     this.refresh();
@@ -592,7 +607,7 @@ export class Slots {
   }
 
   openStreamWindow(id: string, platform: 'twitch' | 'kick', overrideUrl?: string): void {
-    this.streams.openWindow(id, platform, overrideUrl);
+    void this.streams.openWindow(id, platform, overrideUrl);
   }
 
   // [Auto Reconnect]

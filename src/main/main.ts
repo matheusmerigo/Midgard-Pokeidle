@@ -70,6 +70,7 @@ function cleanupSlotResources(id: string): void {
   clearPendingStart(id);
   lastMemoryGuardReload.delete(id);
   slots.clearSlotExtensionsCache(id);
+  slots.clearSlotStreamAuth(id);
   slots.stop(id);
   void session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
 }
@@ -150,6 +151,7 @@ function buildSnapshot(): AppSnapshot {
     ui: cfg.ui,
     settings: cfg.settings,
     runtime: slots.getSnapshot(),
+    streamStatus: slots ? slots.getStreamStatus(cfg.slots) : {},
     metricsHistory: [...metricsHistory],
     logs: [...logs],
     totalCpu,
@@ -632,6 +634,8 @@ function registerIpc(): void {
     const wasRunning = slots.isRunning(id);
     if (wasRunning) slots.stop(id);
     await session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
+    slots.clearSlotStreamAuth(id);
+    void slots.refreshStreamAuth(id);
     addLog('reload', slot.name, 'Dados da sessão apagados');
     if (wasRunning) slots.start(id);
     pushState(true);
@@ -716,6 +720,12 @@ function registerIpc(): void {
   ipcMain.handle('midgard:openStreamWindow', (_e, id: string, platform: 'twitch' | 'kick', url?: string) => {
     const cleaned = url ? cleanUrl(url) : null;
     slots.openStreamWindow(id, platform, cleaned || undefined);
+  });
+
+  ipcMain.handle('midgard:refreshStreamAuth', async (_e, id: string) => {
+    if (!slots || !findSlot(id)) return;
+    await slots.refreshStreamAuth(id);
+    pushState(true);
   });
 
   ipcMain.handle('midgard:cycleEcoMode', (_e, id: string) => {
