@@ -89,10 +89,10 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
     selection?.kind === 'stream' ? items.find((i) => i.id === selection.streamId) ?? null : null;
 
   useEffect(() => {
-    if (selection?.kind === 'stream' && !activeStreamItem) {
+    if (snapshot && selection?.kind === 'stream' && !activeStreamItem) {
       setSelection(null);
     }
-  }, [selection, activeStreamItem]);
+  }, [snapshot, selection, activeStreamItem]);
 
   useEffect(() => {
     if (activeStreamItem) {

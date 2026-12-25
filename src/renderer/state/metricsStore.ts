@@ -6,11 +6,9 @@ export interface TotalMetrics {
   totalMemoryMB: number;
 }
 
-let current: MetricsUpdate = { totalCpu: 0, totalMemoryMB: 0, slots: {} };
 let currentTotal: TotalMetrics = { totalCpu: 0, totalMemoryMB: 0 };
 const slotCache = new Map<string, SlotMetrics>();
 
-const listeners = new Set<() => void>();
 const totalListeners = new Set<() => void>();
 const slotListeners = new Map<string, Set<() => void>>();
 
@@ -44,15 +42,9 @@ export function setMetrics(next: MetricsUpdate): void {
     currentTotal = { totalCpu: next.totalCpu, totalMemoryMB: next.totalMemoryMB };
     notifySet(totalListeners);
   }
-  current = {
-    totalCpu: currentTotal.totalCpu,
-    totalMemoryMB: currentTotal.totalMemoryMB,
-    slots: Object.fromEntries(slotCache),
-  };
   for (const id of changedSlotIds) {
     notifySet(slotListeners.get(id));
   }
-  notifySet(listeners);
 }
 
 export function syncMetricsFromSnapshot(snap: AppSnapshot): void {
@@ -67,26 +59,13 @@ export function syncMetricsFromSnapshot(snap: AppSnapshot): void {
   });
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
 function subscribeTotal(listener: () => void): () => void {
   totalListeners.add(listener);
   return () => totalListeners.delete(listener);
 }
 
-function getSnapshot(): MetricsUpdate {
-  return current;
-}
-
 function getTotalSnapshot(): TotalMetrics {
   return currentTotal;
-}
-
-export function useMetrics(): MetricsUpdate {
-  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 export function useTotalMetrics(): TotalMetrics {

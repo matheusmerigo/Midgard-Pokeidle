@@ -13,7 +13,7 @@ exports.default = async function afterPack(context) {
   } else if (electronPlatformName === 'darwin') {
     executablePath = path.join(appOutDir, `${productName}.app`);
   } else {
-    executablePath = path.join(appOutDir, productName);
+    executablePath = path.join(appOutDir, packager.executableName || productName.toLowerCase());
   }
 
   const desired = {

@@ -128,6 +128,7 @@ async function cleanupSlotResources(id: string): Promise<void> {
 }
 
 function startSlotsStaggered(ids: string[]): void {
+  if (quitting || !win || win.isDestroyed()) return;
   ids.forEach((id, index) => {
     clearPendingStart(id);
     if (index === 0) {
@@ -691,8 +692,12 @@ function registerIpc(): void {
       if (cleanedUrl !== undefined) s.url = cleanedUrl;
       if (patch.groupId && c.groups.some((g) => g.id === patch.groupId)) s.groupId = patch.groupId;
       if (patch.ecoMode) s.ecoMode = cleanEcoMode(patch.ecoMode, s.ecoMode);
-      if (typeof patch.zoomFactor === 'number') s.zoomFactor = Math.min(2, Math.max(0.4, patch.zoomFactor));
-      if (typeof patch.focusZoomFactor === 'number') s.focusZoomFactor = Math.min(2, Math.max(0.4, patch.focusZoomFactor));
+      if (typeof patch.zoomFactor === 'number' && Number.isFinite(patch.zoomFactor)) {
+        s.zoomFactor = Math.min(2, Math.max(0.4, patch.zoomFactor));
+      }
+      if (typeof patch.focusZoomFactor === 'number' && Number.isFinite(patch.focusZoomFactor)) {
+        s.focusZoomFactor = Math.min(2, Math.max(0.4, patch.focusZoomFactor));
+      }
       if (Array.isArray(patch.extensions)) {
         extensionsChanged = true;
         s.extensions = cleanExtensions(patch.extensions);
@@ -706,7 +711,12 @@ function registerIpc(): void {
       slots.applyEco(id);
       syncEcoIdleTimer();
     }
-    if (typeof patch.zoomFactor === 'number' || typeof patch.focusZoomFactor === 'number') slots.applyZoom(id);
+    if (
+      (typeof patch.zoomFactor === 'number' && Number.isFinite(patch.zoomFactor)) ||
+      (typeof patch.focusZoomFactor === 'number' && Number.isFinite(patch.focusZoomFactor))
+    ) {
+      slots.applyZoom(id);
+    }
     if (extensionsChanged) {
       await slots.syncExtensions(id);
       if (slots.isRunning(id) && !urlChanged) slots.reload(id, 'Extensões atualizadas');

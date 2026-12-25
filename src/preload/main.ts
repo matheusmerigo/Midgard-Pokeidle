@@ -62,23 +62,6 @@ export interface MidgardApi {
   ) => Promise<{ ok?: boolean; streamId?: string; error?: string }>;
   toggleSlotStream: (slotId: string, streamId: string, enabled?: boolean) => Promise<void>;
   removeSlotStream: (slotId: string, streamId: string) => Promise<void>;
-  setStreamHubView: (
-    slotId: string | null,
-    selection: StreamHubSelection | null,
-    rect: { x: number; y: number; width: number; height: number } | null,
-  ) => Promise<void>;
-  controlStreamHubView: (
-    slotId: string,
-    selection: StreamHubSelection,
-    action: 'back' | 'reload' | 'home',
-  ) => Promise<void>;
-  onStreamHubFocus: (
-    callback: (payload: { slotId: string; selection?: StreamHubSelection }) => void,
-  ) => () => void;
-  streamHubMinimize: () => Promise<void>;
-  streamHubMaximize: () => Promise<void>;
-  streamHubClose: () => Promise<void>;
-  onStreamHubMaximized: (callback: (maximized: boolean) => void) => () => void;
   refreshStreamAuth: (id: string) => Promise<void>;
   removeSlot: (id: string) => Promise<void>;
   reorderSlot: (id: string, toIndex: number) => Promise<void>;
@@ -138,26 +121,6 @@ const api: MidgardApi = {
   toggleSlotStream: (slotId, streamId, enabled) =>
     ipcRenderer.invoke('midgard:toggleSlotStream', slotId, streamId, enabled),
   removeSlotStream: (slotId, streamId) => ipcRenderer.invoke('midgard:removeSlotStream', slotId, streamId),
-  setStreamHubView: (slotId, selection, rect) =>
-    ipcRenderer.invoke('midgard:setStreamHubView', slotId, selection, rect),
-  controlStreamHubView: (slotId, selection, action) =>
-    ipcRenderer.invoke('midgard:controlStreamHubView', slotId, selection, action),
-  onStreamHubFocus: (callback) => {
-    const handler = (
-      _e: Electron.IpcRendererEvent,
-      payload: { slotId: string; selection?: StreamHubSelection },
-    ) => callback(payload);
-    ipcRenderer.on('midgard:streamHubFocus', handler);
-    return () => ipcRenderer.removeListener('midgard:streamHubFocus', handler);
-  },
-  streamHubMinimize: () => ipcRenderer.invoke('midgard:streamHubMinimize'),
-  streamHubMaximize: () => ipcRenderer.invoke('midgard:streamHubMaximize'),
-  streamHubClose: () => ipcRenderer.invoke('midgard:streamHubClose'),
-  onStreamHubMaximized: (callback) => {
-    const handler = (_e: Electron.IpcRendererEvent, maximized: boolean) => callback(maximized);
-    ipcRenderer.on('midgard:streamHubMaximized', handler);
-    return () => ipcRenderer.removeListener('midgard:streamHubMaximized', handler);
-  },
   refreshStreamAuth: (id) => ipcRenderer.invoke('midgard:refreshStreamAuth', id),
   removeSlot: (id) => ipcRenderer.invoke('midgard:removeSlot', id),
   reorderSlot: (id, toIndex) => ipcRenderer.invoke('midgard:reorderSlot', id, toIndex),

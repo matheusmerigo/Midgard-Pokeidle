@@ -4,8 +4,6 @@ import { Icon } from '@iconify/react';
 export interface SelectOption<T extends string = string> {
   value: T;
   label: string;
-  cols?: number;
-  rows?: number;
 }
 
 interface SelectProps<T extends string = string> {
@@ -36,13 +34,17 @@ export function Select<T extends string = string>({
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setOpen(false);
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [open]);
 
