@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { AppConfig, EcoMode, SlotExtension, SlotScript } from '../shared/types';
 
-function cleanExtensions(raw: unknown): SlotExtension[] {
+export function cleanExtensions(raw: unknown): SlotExtension[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((item): item is Partial<SlotExtension> => Boolean(item && typeof item === 'object'))
@@ -16,7 +16,7 @@ function cleanExtensions(raw: unknown): SlotExtension[] {
     .filter((item) => Boolean(item.path));
 }
 
-function cleanScripts(raw: unknown): SlotScript[] {
+export function cleanScripts(raw: unknown): SlotScript[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((item): item is Partial<SlotScript> => Boolean(item && typeof item === 'object'))
@@ -73,6 +73,7 @@ function defaultConfig(): AppConfig {
       closeToTray: true,
       openAtLogin: false,
       muteAll: false,
+      autoReconnect: true,
       defaultEcoMode: 'eco',
       memoryGuardMB: 0,
       twitchChannels: [],

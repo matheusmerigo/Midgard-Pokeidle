@@ -71,6 +71,7 @@ export interface Settings {
   closeToTray: boolean;
   openAtLogin: boolean;
   muteAll: boolean;
+  autoReconnect: boolean;
   defaultEcoMode: EcoMode;
   memoryGuardMB: number;
   twitchChannels: string[];

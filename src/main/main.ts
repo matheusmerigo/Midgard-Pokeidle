@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, session } from 'electron';
+import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, powerMonitor, session } from 'electron';
 import type {
   ActivityLogItem,
   AppSnapshot,
@@ -16,7 +16,7 @@ import type {
   SlotScript,
   ViewMode,
 } from '../shared/types';
-import { Store, cleanEcoMode, cleanName, cleanUrl, newId } from './store';
+import { Store, cleanEcoMode, cleanExtensions, cleanName, cleanScripts, cleanUrl, newId } from './store';
 import { Slots, partitionOf } from './slots';
 import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
 
@@ -30,7 +30,7 @@ app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=384');
 const MAX_LOGS = 40;
 const MAX_HISTORY = 30;
 const ECO_IDLE_DESELECT_MS = 120_000;
-const STAGGER_START_MS = 3_000;
+const STAGGER_START_MS = 5_000;
 const MEMORY_GUARD_COOLDOWN_MS = 60_000;
 
 // Keep background timers at ~1Hz instead of Chromium's 1/min intensive throttling after 5 min.
@@ -44,6 +44,7 @@ let quitting = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let resumeTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingStartTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const lastMemoryGuardReload = new Map<string, number>();
 
@@ -58,6 +59,14 @@ function clearPendingStart(id: string): void {
 function clearAllPendingStarts(): void {
   for (const timer of pendingStartTimers.values()) clearTimeout(timer);
   pendingStartTimers.clear();
+}
+
+function cleanupSlotResources(id: string): void {
+  clearPendingStart(id);
+  lastMemoryGuardReload.delete(id);
+  slots.clearSlotExtensionsCache(id);
+  slots.stop(id);
+  void session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
 }
 
 function startSlotsStaggered(ids: string[]): void {
@@ -295,6 +304,7 @@ function registerIpc(): void {
         gridPreset: GridPreset;
       }>,
     ) => {
+      const prevGridPreset = store.get().ui.gridPreset;
       const persists = Boolean(patch.activePage || patch.activeGroupId || patch.viewMode || patch.gridPreset);
       const applyPatch = (c: ReturnType<Store['get']>) => {
         if (patch.activePage) c.ui.activePage = patch.activePage;
@@ -320,6 +330,7 @@ function registerIpc(): void {
       if (persists) store.update(applyPatch);
       else store.updateMemory(applyPatch);
       if (patch.viewMode) slots.applyZoom();
+      if (patch.gridPreset && patch.gridPreset !== prevGridPreset) slots.warmAll();
       syncEcoIdleTimer();
       pushState(true);
     },
@@ -364,8 +375,7 @@ function registerIpc(): void {
     if (!group) return;
     const members = cfg.slots.filter((s) => s.groupId === id);
     for (const s of members) {
-      slots.stop(s.id);
-      void session.fromPartition(partitionOf(s.id)).clearStorageData().catch(() => {});
+      cleanupSlotResources(s.id);
     }
     store.update((c) => {
       c.slots = c.slots.filter((s) => s.groupId !== id);
@@ -467,25 +477,11 @@ function registerIpc(): void {
       }
       if (Array.isArray(patch.extensions)) {
         extensionsChanged = true;
-        s.extensions = patch.extensions
-          .map((e) => ({
-            id: String(e.id || newId()),
-            name: cleanName(e.name, 'Extensão'),
-            path: String(e.path ?? '').trim(),
-            enabled: Boolean(e.enabled),
-          }))
-          .filter((e) => Boolean(e.path));
+        s.extensions = cleanExtensions(patch.extensions);
       }
       if (Array.isArray(patch.scripts)) {
         scriptsChanged = true;
-        s.scripts = patch.scripts
-          .map((sc) => ({
-            id: String(sc.id || newId()),
-            name: cleanName(sc.name, 'Script'),
-            path: String(sc.path ?? '').trim(),
-            enabled: Boolean(sc.enabled),
-          }))
-          .filter((sc) => Boolean(sc.path));
+        s.scripts = cleanScripts(patch.scripts);
       }
     });
     if (patch.ecoMode) {
@@ -572,11 +568,7 @@ function registerIpc(): void {
   ipcMain.handle('midgard:removeSlot', async (_e, id: string) => {
     const slot = findSlot(id);
     if (!slot) return;
-    clearPendingStart(id);
-    lastMemoryGuardReload.delete(id);
-    slots.clearSlotExtensionsCache(id);
-    slots.stop(id);
-    void session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
+    cleanupSlotResources(id);
     store.update((c) => {
       c.slots = c.slots.filter((s) => s.id !== id);
       if (c.ui.activeSlotId === id) {
@@ -679,6 +671,7 @@ function registerIpc(): void {
       };
     });
     slots.applyMute();
+    slots.syncReconnectTimer();
     applyLoginItem();
     if (patch.twitchChannels !== undefined || patch.kickChannels !== undefined) {
       slots.syncAllStreams();
@@ -843,11 +836,24 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   metricsTimer = setInterval(pollMetrics, 3000);
+  powerMonitor.on('resume', () => {
+    if (resumeTimer) clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => {
+      resumeTimer = null;
+      if (!quitting && slots && store.get().settings.autoReconnect) {
+        slots.reloadAllStaggered('Reconexão automática pós-suspensão', STAGGER_START_MS);
+      }
+    }, 10_000);
+  });
 });
 
 app.on('before-quit', () => {
   quitting = true;
   clearAllPendingStarts();
+  if (resumeTimer) {
+    clearTimeout(resumeTimer);
+    resumeTimer = null;
+  }
   if (metricsTimer) clearInterval(metricsTimer);
   if (slots) slots.stopAll();
 });

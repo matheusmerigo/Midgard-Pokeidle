@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, WebContentsView, nativeImage, session, type NativeImage, type WebContents } from 'electron';
+import { BrowserWindow, WebContentsView, nativeImage, net, session, type NativeImage, type WebContents } from 'electron';
 import type { ActivityLogItem, LayoutRect, Settings, Slot, SlotRuntime, ViewMode } from '../shared/types';
 
 const VIEW_BACKGROUND = '#0A0A0A';
@@ -13,7 +13,10 @@ function getWindowIcon(): NativeImage {
   return cachedWindowIcon;
 }
 // Warmup prevents anti-bot/login timers from failing right after initial load.
-const WARMUP_MS = 45_000;
+const WARMUP_MS = 60_000;
+const RECONNECT_BACKOFF_MS = [15_000, 30_000, 60_000];
+const RECONNECT_CHECK_INTERVAL_MS = 60_000;
+const RECONNECT_COOLDOWN_MS = 60_000;
 
 const ALLOWED_PERMISSIONS = new Set([
   'fullscreen',
@@ -42,7 +45,7 @@ const STREAM_BLOCKED_DOMAINS = [
 ];
 
 const ECO_SNAPSHOT_INTERVAL_MS = 30_000;
-const INITIAL_SNAP_DELAY_MS = 4_000;
+const INITIAL_SNAP_DELAY_MS = 10_000;
 const ECO_RESIZE_DEBOUNCE_MS = 300;
 const ECO_RAF_INTERVAL_MS = 33; // ~30 FPS cap while Eco mode is active after warmup.
 const ECO_REDUCED_MOTION_CSS =
@@ -123,6 +126,9 @@ interface RuntimeEntry {
   initialSnapPending: boolean;
   boundsKey: string;
   warmTimer: ReturnType<typeof setTimeout> | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  reconnectAttempts: number;
+  lastReconnectAt: number;
   ecoCssKey: string | null;
   ecoCssApplied: boolean;
   ecoCssGen: number;
@@ -163,6 +169,8 @@ export class Slots {
   private readonly liveChannelCache = new Map<'twitch' | 'kick', { key: string; url: string | null; at: number }>();
   private readonly liveResolveInflight = new Map<'twitch' | 'kick', Promise<string | null>>();
   private streamCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly resumeReloadTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private rects = new Map<string, LayoutRect>();
   private readonly snapshots = new Map<string, string>();
   private readonly loadedExtensions = new Map<string, Map<string, string>>();
@@ -399,6 +407,9 @@ export class Slots {
       initialSnapPending: false,
       boundsKey: '',
       warmTimer: null,
+      reconnectTimer: null,
+      reconnectAttempts: 0,
+      lastReconnectAt: 0,
       ecoCssKey: null,
       ecoCssApplied: false,
       ecoCssGen: 0,
@@ -437,17 +448,16 @@ export class Slots {
     });
 
     const coolDown = () => {
-      if (rt.warmTimer) clearTimeout(rt.warmTimer);
-      rt.warmTimer = setTimeout(() => {
-        rt.warming = false;
-        this.applyEco(id);
-        this.onChange();
-      }, WARMUP_MS);
+      this.startWarmupTimer(id, rt);
     };
 
     wc.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
       if (rt.warmTimer) clearTimeout(rt.warmTimer);
+      if (rt.reconnectTimer) {
+        clearTimeout(rt.reconnectTimer);
+        rt.reconnectTimer = null;
+      }
       rt.warming = true;
       rt.ecoCssKey = null;
       rt.ecoCssApplied = false;
@@ -462,11 +472,18 @@ export class Slots {
       this.injectScripts(id, wc);
     });
     wc.on('did-finish-load', () => {
+      if (!wc.getURL().startsWith('chrome-error://')) {
+        rt.reconnectAttempts = 0;
+      }
       this.applyEco(id);
       coolDown();
     });
-    wc.on('did-fail-load', (_event, _code, _text, _url, isMainFrame) => {
-      if (isMainFrame) coolDown();
+    wc.on('did-fail-load', (_event, errorCode, _text, _url, isMainFrame) => {
+      if (!isMainFrame) return;
+      coolDown();
+      if (errorCode !== -3 && this.getSettings().autoReconnect) {
+        this.scheduleReconnect(id, rt, 'Falha de conexão; reconectando automaticamente');
+      }
     });
 
     wc.on('did-start-loading', () => {
@@ -490,11 +507,15 @@ export class Slots {
       if (this.runtimes.get(id) !== rt) return;
       rt.loading = false;
       rt.crashed = true;
+      if (rt.reconnectTimer) {
+        clearTimeout(rt.reconnectTimer);
+        rt.reconnectTimer = null;
+      }
       this.onLog('crash', slot.name, 'Processo travou; recarregando automaticamente');
       this.onChange();
       setTimeout(() => {
         if (this.runtimes.get(id) === rt && !wc.isDestroyed()) {
-          wc.reload();
+          this.reload(id, 'Recarregando após crash');
         }
       }, 2500);
     });
@@ -505,6 +526,7 @@ export class Slots {
       }
     });
     this.syncStream(id);
+    this.syncReconnectTimer();
     this.onLog('start', slot.name, 'Conta iniciada');
     this.refresh();
     this.onChange();
@@ -515,6 +537,12 @@ export class Slots {
     if (!rt) return;
     const slot = this.getSlot(id);
     if (rt.warmTimer) clearTimeout(rt.warmTimer);
+    if (rt.reconnectTimer) clearTimeout(rt.reconnectTimer);
+    const resumeTimer = this.resumeReloadTimers.get(id);
+    if (resumeTimer) {
+      clearTimeout(resumeTimer);
+      this.resumeReloadTimers.delete(id);
+    }
     this.runtimes.delete(id);
     this.rects.delete(id);
     if (this.snapshots.delete(id)) this.emitSnapshots();
@@ -523,6 +551,7 @@ export class Slots {
     this.closeStream(`${id}:twitch`);
     this.closeStream(`${id}:kick`);
     this.ensureStreamCheckTimer();
+    this.syncReconnectTimer();
     if (slot) this.onLog('stop', slot.name, 'Conta parada (0% CPU/RAM)');
     this.syncEcoTimer();
     this.onChange();
@@ -542,6 +571,12 @@ export class Slots {
       clearInterval(this.streamCheckTimer);
       this.streamCheckTimer = null;
     }
+    if (this.reconnectCheckTimer) {
+      clearInterval(this.reconnectCheckTimer);
+      this.reconnectCheckTimer = null;
+    }
+    for (const timer of this.resumeReloadTimers.values()) clearTimeout(timer);
+    this.resumeReloadTimers.clear();
     for (const id of [...this.runtimes.keys()]) this.stop(id);
     for (const id of [...this.streamWindows.keys()]) this.closeStream(id);
   }
@@ -815,6 +850,92 @@ export class Slots {
     }
   }
 
+  private scheduleReconnect(id: string, rt: RuntimeEntry, reason: string): void {
+    if (rt.reconnectTimer || this.runtimes.get(id) !== rt) return;
+    const delay = RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)];
+    rt.reconnectAttempts += 1;
+    rt.reconnectTimer = setTimeout(() => {
+      rt.reconnectTimer = null;
+      if (this.runtimes.get(id) !== rt || rt.view.webContents.isDestroyed()) return;
+      if (!this.getSettings().autoReconnect) return;
+      if (!net.isOnline()) {
+        this.scheduleReconnect(id, rt, reason);
+        return;
+      }
+      rt.lastReconnectAt = Date.now();
+      this.reload(id, reason);
+    }, delay);
+  }
+
+  syncReconnectTimer(): void {
+    const active = this.getSettings().autoReconnect && this.runtimes.size > 0;
+    if (!active) {
+      if (this.reconnectCheckTimer) {
+        clearInterval(this.reconnectCheckTimer);
+        this.reconnectCheckTimer = null;
+      }
+      return;
+    }
+    if (this.reconnectCheckTimer) return;
+    this.reconnectCheckTimer = setInterval(() => {
+      void this.checkDisconnectedSlots();
+    }, RECONNECT_CHECK_INTERVAL_MS);
+  }
+
+  private async checkDisconnectedSlots(): Promise<void> {
+    if (!this.getSettings().autoReconnect || !net.isOnline()) return;
+    const now = Date.now();
+    for (const [id, rt] of this.runtimes) {
+      if (rt.loading || rt.reconnectTimer) continue;
+      if (now - rt.lastReconnectAt < RECONNECT_COOLDOWN_MS) continue;
+      const wc = rt.view.webContents;
+      if (wc.isDestroyed()) continue;
+      if (wc.getURL().startsWith('chrome-error://')) {
+        rt.lastReconnectAt = now;
+        this.reload(id, 'Reconexão automática (página em erro)');
+        continue;
+      }
+      if (rt.warming) continue;
+      try {
+        const disconnected = (await wc.executeJavaScript(
+          `(() => {
+            const modal = document.querySelector('[role="dialog"], .modal, .swal2-popup');
+            const text = (modal ? modal.innerText : '') || '';
+            if (/desconectad[oa]|conex[aã]o perdida|connection lost|disconnected/i.test(text)) return true;
+            return false;
+          })()`,
+          true,
+        )) as boolean;
+        if (disconnected && this.runtimes.get(id) === rt && !rt.loading) {
+          rt.lastReconnectAt = Date.now();
+          this.reload(id, 'Reconexão automática (queda detectada)');
+        }
+      } catch {
+        // Ignore transient script errors during navigation.
+      }
+    }
+  }
+
+  reloadAllStaggered(reason: string, delayMs = 3000): void {
+    for (const timer of this.resumeReloadTimers.values()) clearTimeout(timer);
+    this.resumeReloadTimers.clear();
+    const ids = [...this.runtimes.keys()];
+    ids.forEach((id, index) => {
+      const run = () => {
+        this.resumeReloadTimers.delete(id);
+        const rt = this.runtimes.get(id);
+        if (!rt || rt.view.webContents.isDestroyed()) return;
+        rt.lastReconnectAt = Date.now();
+        this.reload(id, reason);
+      };
+      if (index === 0) {
+        run();
+        return;
+      }
+      this.resumeReloadTimers.set(id, setTimeout(run, index * delayMs));
+    });
+  }
+
   reload(id: string, reason = 'Recarregada manualmente'): void {
     const rt = this.runtimes.get(id);
     const slot = this.getSlot(id);
@@ -902,6 +1023,28 @@ export class Slots {
     }
   }
 
+  private startWarmupTimer(id: string, rt: RuntimeEntry, ms = WARMUP_MS): void {
+    if (rt.warmTimer) clearTimeout(rt.warmTimer);
+    rt.warmTimer = setTimeout(() => {
+      rt.warmTimer = null;
+      if (this.runtimes.get(id) !== rt) return;
+      rt.warming = false;
+      this.refresh();
+      this.applyEco(id);
+      this.onChange();
+    }, ms);
+  }
+
+  warmAll(ms = WARMUP_MS): void {
+    for (const [id, rt] of this.runtimes) {
+      rt.warming = true;
+      this.applyEco(id);
+      this.startWarmupTimer(id, rt, ms);
+    }
+    this.refresh();
+    this.onChange();
+  }
+
   applyEco(id?: string): void {
     const ids = id ? [id] : [...this.runtimes.keys()];
     for (const one of ids) {
@@ -967,6 +1110,7 @@ export class Slots {
       if (
         rt &&
         !rt.loading &&
+        !rt.warming &&
         this.snapshots.has(id) &&
         (Math.abs(r.width - rt.snapW) > 8 || Math.abs(r.height - rt.snapH) > 8)
       ) {
@@ -990,6 +1134,14 @@ export class Slots {
     }, ECO_RESIZE_DEBOUNCE_MS);
   }
 
+  private syncViewBounds(rt: RuntimeEntry, rect: Pick<LayoutRect, 'x' | 'y' | 'width' | 'height'>): void {
+    const nextKey = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+    if (rt.boundsKey !== nextKey) {
+      rt.boundsKey = nextKey;
+      rt.view.setBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+    }
+  }
+
   private async refreshEcoSnapshots(onlyIds?: Set<string>): Promise<void> {
     if (this.capturingEco) {
       if (onlyIds) this.ecoResizePending = true;
@@ -1006,14 +1158,10 @@ export class Slots {
         if (!this.hostVisible) break;
         const rt = this.runtimes.get(id);
         const current = this.rects.get(id);
-        if (!rt || !current || !current.ecoPaused || rt.loading || rt.view.webContents.isDestroyed()) continue;
+        if (!rt || !current || !current.ecoPaused || rt.loading || rt.warming || rt.view.webContents.isDestroyed()) continue;
 
         rt.view.webContents.setBackgroundThrottling(false);
-        const nextKey = `${current.x},${current.y},${current.width},${current.height}`;
-        if (rt.boundsKey !== nextKey) {
-          rt.boundsKey = nextKey;
-          rt.view.setBounds({ x: current.x, y: current.y, width: current.width, height: current.height });
-        }
+        this.syncViewBounds(rt, current);
         if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) continue;
         rt.view.setVisible(true);
         await new Promise((r) => setTimeout(r, 250));
@@ -1079,11 +1227,7 @@ export class Slots {
         return;
       }
       rt.view.webContents.setBackgroundThrottling(false);
-      const nextKey = `${latest.x},${latest.y},${latest.width},${latest.height}`;
-      if (rt.boundsKey !== nextKey) {
-        rt.boundsKey = nextKey;
-        rt.view.setBounds({ x: latest.x, y: latest.y, width: latest.width, height: latest.height });
-      }
+      this.syncViewBounds(rt, latest);
       rt.view.setVisible(true);
       setTimeout(() => {
         void this.captureViewImage(id, rt, latest.width).finally(() => {
@@ -1115,23 +1259,20 @@ export class Slots {
   refresh(): void {
     for (const [id, rt] of this.runtimes) {
       const rect = this.hostVisible ? this.rects.get(id) : undefined;
-      if (rect && !rect.ecoPaused) {
-        const nextKey = `${rect.x},${rect.y},${rect.width},${rect.height}`;
-        if (rt.boundsKey !== nextKey) {
-          rt.boundsKey = nextKey;
-          rt.view.setBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
-        }
+      const shouldPauseEco = Boolean(rect?.ecoPaused && !rt.warming);
+      if (rect && !shouldPauseEco) {
+        this.syncViewBounds(rt, rect);
         if (!rt.visible) {
           rt.visible = true;
           rt.view.setVisible(true);
           this.applyEco(id);
         }
-      } else if (rect && rect.ecoPaused) {
+      } else if (rect && shouldPauseEco) {
         if (rt.visible) {
           rt.visible = false;
           void this.captureViewImage(id, rt, rect.width).finally(() => {
             const latest = this.rects.get(id);
-            if (!this.hostVisible || !latest || latest.ecoPaused) {
+            if (!this.hostVisible || !latest || (latest.ecoPaused && !rt.warming)) {
               rt.view.setVisible(false);
               this.applyEco(id);
             }

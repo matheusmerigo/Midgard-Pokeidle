@@ -46,6 +46,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
     .map((s) => s.id)
     .join(',');
   const ecoKey = groupSlots.map((s) => `${s.id}:${s.ecoMode}`).join(',');
+  const warmingKey = groupSlots.map((s) => `${s.id}:${Boolean(snapshot.runtime[s.id]?.warming)}`).join(',');
 
   const syncLayout = useCallback(() => {
     if (modalOpen || !stageRef.current) {
@@ -77,14 +78,23 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
     syncLayout();
     const el = stageRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => syncLayout());
-    observer.observe(el);
-    window.addEventListener('resize', syncLayout);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', syncLayout);
+    let rafId = 0;
+    const scheduleSync = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        syncLayout();
+      });
     };
-  }, [syncLayout, runningKey, ecoKey, snapshot.ui.viewMode, gridPreset, snapshot.ui.activeSlotId, snapshot.ui.activeGroupId, groupSlots.length]);
+    const observer = new ResizeObserver(scheduleSync);
+    observer.observe(el);
+    window.addEventListener('resize', scheduleSync);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+      window.removeEventListener('resize', scheduleSync);
+    };
+  }, [syncLayout, runningKey, ecoKey, warmingKey, snapshot.ui.viewMode, gridPreset, snapshot.ui.activeSlotId, snapshot.ui.activeGroupId, groupSlots.length]);
 
   useEffect(() => {
     if (!isGrid || !snapshot.ui.activeSlotId || modalOpen) return;
@@ -107,7 +117,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
     const rt = snapshot.runtime[slot.id];
     const running = Boolean(rt);
     const isActive = activeSlot?.id === slot.id;
-    const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !isActive;
+    const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !isActive && !rt?.warming;
     const snapUrl = ecoSnapshots[slot.id];
     const currentZoom = focusMode ? (slot.focusZoomFactor || 1) : (slot.zoomFactor || 1);
     const zoomKey = focusMode ? 'focusZoomFactor' : 'zoomFactor';
@@ -258,10 +268,9 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               title={focusMode ? 'Voltar para grade' : 'Expandir (Foco)'}
               className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Icon
-                icon={focusMode ? 'solar:quit-full-screen-bold-duotone' : 'solar:full-screen-bold-duotone'}
-                className="w-3 h-3"
-              />
+              <svg viewBox="0 0 16 16" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                <rect x="3" y="3" width="10" height="10" rx="1.5" />
+              </svg>
             </button>
             <button
               type="button"

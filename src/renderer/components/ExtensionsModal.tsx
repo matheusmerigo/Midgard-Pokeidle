@@ -14,6 +14,47 @@ interface SearchItem {
   iconUrl?: string;
 }
 
+function ResourceItemRow({
+  item,
+  onToggle,
+  onRemove,
+}: {
+  item: { id: string; name: string; path: string; enabled: boolean };
+  onToggle: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-md bg-[#141414] border border-white/[0.06] px-2.5 py-2">
+      <div className="min-w-0">
+        <p className="text-xs text-white/90 truncate">{item.name}</p>
+        <p className="text-[10px] text-white/35 truncate" title={item.path}>{item.path}</p>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={onToggle}
+          title={item.enabled ? 'Desligar' : 'Ligar'}
+          className="mg-btn-icon"
+        >
+          {item.enabled ? (
+            <Icon icon="solar:power-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+          ) : (
+            <Icon icon="solar:play-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          title="Remover"
+          className="mg-btn-icon"
+        >
+          <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps) {
   const [extensions, setExtensions] = useState<SlotExtension[]>(() => slot.extensions ?? []);
   const [scripts, setScripts] = useState<SlotScript[]>(() => slot.scripts ?? []);
@@ -247,41 +288,16 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
             ) : (
               <div className="space-y-1.5 max-h-28 overflow-y-auto pr-0.5">
                 {extensions.map((ext) => (
-                  <div
+                  <ResourceItemRow
                     key={ext.id}
-                    className="flex items-center justify-between gap-2 rounded-md bg-[#141414] border border-white/[0.06] px-2.5 py-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs text-white/90 truncate">{ext.name}</p>
-                      <p className="text-[10px] text-white/35 truncate" title={ext.path}>{ext.path}</p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExtensions((prev) =>
-                            prev.map((item) => (item.id === ext.id ? { ...item, enabled: !item.enabled } : item)),
-                          )
-                        }
-                        title={ext.enabled ? 'Desligar' : 'Ligar'}
-                        className="mg-btn-icon"
-                      >
-                        {ext.enabled ? (
-                          <Icon icon="solar:power-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
-                        ) : (
-                          <Icon icon="solar:play-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setExtensions((prev) => prev.filter((item) => item.id !== ext.id))}
-                        title="Remover"
-                        className="mg-btn-icon"
-                      >
-                        <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
-                      </button>
-                    </div>
-                  </div>
+                    item={ext}
+                    onToggle={() =>
+                      setExtensions((prev) =>
+                        prev.map((item) => (item.id === ext.id ? { ...item, enabled: !item.enabled } : item)),
+                      )
+                    }
+                    onRemove={() => setExtensions((prev) => prev.filter((item) => item.id !== ext.id))}
+                  />
                 ))}
               </div>
             )}
@@ -308,41 +324,16 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
             ) : (
               <div className="space-y-1.5 max-h-24 overflow-y-auto pr-0.5">
                 {scripts.map((sc) => (
-                  <div
+                  <ResourceItemRow
                     key={sc.id}
-                    className="flex items-center justify-between gap-2 rounded-md bg-[#141414] border border-white/[0.06] px-2.5 py-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs text-white/90 truncate">{sc.name}</p>
-                      <p className="text-[10px] text-white/35 truncate" title={sc.path}>{sc.path}</p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setScripts((prev) =>
-                            prev.map((item) => (item.id === sc.id ? { ...item, enabled: !item.enabled } : item)),
-                          )
-                        }
-                        title={sc.enabled ? 'Desligar' : 'Ligar'}
-                        className="mg-btn-icon"
-                      >
-                        {sc.enabled ? (
-                          <Icon icon="solar:power-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
-                        ) : (
-                          <Icon icon="solar:play-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setScripts((prev) => prev.filter((item) => item.id !== sc.id))}
-                        title="Remover"
-                        className="mg-btn-icon"
-                      >
-                        <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
-                      </button>
-                    </div>
-                  </div>
+                    item={sc}
+                    onToggle={() =>
+                      setScripts((prev) =>
+                        prev.map((item) => (item.id === sc.id ? { ...item, enabled: !item.enabled } : item)),
+                      )
+                    }
+                    onRemove={() => setScripts((prev) => prev.filter((item) => item.id !== sc.id))}
+                  />
                 ))}
               </div>
             )}
