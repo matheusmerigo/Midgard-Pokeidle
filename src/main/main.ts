@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, session } from 'electron';
+import { app, BrowserWindow, Tray, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, session } from 'electron';
 import type {
   ActivityLogItem,
   AppSnapshot,
@@ -20,6 +20,8 @@ import { Store, cleanEcoMode, cleanExtensions, cleanName, cleanScripts, cleanUrl
 import { Slots, partitionOf } from './slots';
 import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
 import { createSplashWindow, type SplashController } from './splash';
+import { closeTrayMenu, openTrayMenu } from './trayMenu';
+import type { TrayAction } from '../preload/trayPreload';
 
 const IS_MAC = process.platform === 'darwin';
 const START_HIDDEN = process.argv.includes('--hidden');
@@ -225,9 +227,26 @@ function createTray(): void {
   tray = new Tray(icon);
   tray.setToolTip('Midgard');
   tray.on('click', () => {
+    closeTrayMenu();
     if (!win || win.isDestroyed()) return;
     if (win.isVisible()) win.hide();
     else showWindow();
+  });
+  tray.on('right-click', () => {
+    const cfg = store.get();
+    const runtimeSnap = slots ? slots.getSnapshot() : {};
+    openTrayMenu(icon, {
+      windowVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
+      muteAll: cfg.settings.muteAll,
+      totalCpu,
+      totalMemoryMB,
+      slots: cfg.slots.map((s) => ({
+        id: s.id,
+        name: s.name,
+        running: Boolean(runtimeSnap[s.id]),
+        memoryMB: runtimeSnap[s.id]?.memoryMB ?? 0,
+      })),
+    });
   });
   refreshTray();
 }
@@ -242,33 +261,6 @@ function refreshTray(): void {
   lastTrayKey = nextKey;
 
   tray.setToolTip(`Midgard · ${runningCount}/${cfg.slots.length} contas ativas`);
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: visible ? 'Ocultar Midgard' : 'Abrir Midgard', click: () => (win?.isVisible() ? win.hide() : showWindow()) },
-      { label: `Contas ativas: ${runningCount}/${cfg.slots.length}`, enabled: false },
-      { type: 'separator' },
-      {
-        label: 'Silenciar tudo',
-        type: 'checkbox',
-        checked: cfg.settings.muteAll,
-        click: () => {
-          store.update((c) => {
-            c.settings.muteAll = !c.settings.muteAll;
-          });
-          slots.applyMute();
-          pushState();
-        },
-      },
-      { type: 'separator' },
-      {
-        label: 'Sair do Midgard',
-        click: () => {
-          quitting = true;
-          app.quit();
-        },
-      },
-    ]),
-  );
 }
 
 // [Metrics & Memory Guard]
@@ -723,6 +715,73 @@ function registerIpc(): void {
   ipcMain.handle('midgard:winClose', () => {
     if (win && !win.isDestroyed()) win.close();
   });
+
+  ipcMain.on('midgard:trayClose', () => {
+    closeTrayMenu();
+  });
+
+  ipcMain.on('midgard:trayAction', (_e, action: TrayAction, slotId?: string) => {
+    closeTrayMenu();
+    if (action === 'toggle-window') {
+      if (win && !win.isDestroyed()) {
+        if (win.isVisible()) win.hide();
+        else showWindow();
+      }
+      return;
+    }
+    if (action === 'toggle-mute-all') {
+      store.update((c) => {
+        c.settings.muteAll = !c.settings.muteAll;
+      });
+      slots.applyMute();
+      pushState(true);
+      return;
+    }
+    if (action === 'toggle-all-running') {
+      const allSlots = store.get().slots;
+      const anyRunning = allSlots.some((s) => slots.isRunning(s.id));
+      if (anyRunning) {
+        clearAllPendingStarts();
+        store.update((c) => {
+          for (const s of c.slots) s.running = false;
+        });
+        for (const s of allSlots) {
+          lastMemoryGuardReload.delete(s.id);
+          slots.stop(s.id);
+        }
+      } else {
+        store.update((c) => {
+          for (const s of c.slots) s.running = true;
+        });
+        startSlotsStaggered(allSlots.map((s) => s.id));
+      }
+      syncEcoIdleTimer();
+      pushState(true);
+      return;
+    }
+    if (action === 'focus-slot' && slotId) {
+      const target = findSlot(slotId);
+      if (!target) return;
+      store.update((c) => {
+        c.ui.activePage = 'workspace';
+        c.ui.activeGroupId = target.groupId;
+        c.ui.activeSlotId = target.id;
+        c.ui.viewMode = 'focus';
+        const s = c.slots.find((one) => one.id === target.id);
+        if (s) s.running = true;
+      });
+      if (!slots.isRunning(target.id)) slots.start(target.id);
+      slots.applyZoom();
+      showWindow();
+      syncEcoIdleTimer();
+      pushState(true);
+      return;
+    }
+    if (action === 'quit') {
+      quitting = true;
+      app.quit();
+    }
+  });
 }
 
 function createWindow(): void {
@@ -953,6 +1012,7 @@ app.on('before-quit', () => {
   }
   if (metricsTimer) clearInterval(metricsTimer);
   if (slots) slots.stopAll();
+  closeTrayMenu();
   splash?.close();
   splash = null;
   if (tray && !tray.isDestroyed()) {

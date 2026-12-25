@@ -31,7 +31,9 @@ export function createSplashWindow(
     width: 480,
     height: 270,
     frame: false,
-    transparent: false,
+    transparent: true,
+    roundedCorners: false,
+    hasShadow: true,
     resizable: false,
     movable: false,
     minimizable: false,
@@ -58,13 +60,21 @@ export function createSplashWindow(
     html, body {
       width: 100%;
       height: 100%;
-      background: #0A0A0A;
+      background: transparent;
       overflow: hidden;
       user-select: none;
       position: relative;
     }
-    .stage {
+    .frame {
       position: fixed;
+      inset: 0;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: #0A0A0A;
+      overflow: hidden;
+    }
+    .stage {
+      position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
@@ -78,10 +88,12 @@ export function createSplashWindow(
   </style>
 </head>
 <body>
-  ${s25 ? `<img id="s25" class="stage active" src="${s25}" alt="" />` : ''}
-  ${s50 ? `<img id="s50" class="stage" src="${s50}" alt="" />` : ''}
-  ${s75 ? `<img id="s75" class="stage" src="${s75}" alt="" />` : ''}
-  ${s100 ? `<img id="s100" class="stage" src="${s100}" alt="" />` : ''}
+  <div class="frame">
+    ${s25 ? `<img id="s25" class="stage active" src="${s25}" alt="" />` : ''}
+    ${s50 ? `<img id="s50" class="stage" src="${s50}" alt="" />` : ''}
+    ${s75 ? `<img id="s75" class="stage" src="${s75}" alt="" />` : ''}
+    ${s100 ? `<img id="s100" class="stage" src="${s100}" alt="" />` : ''}
+  </div>
 </body>
 </html>`;
 

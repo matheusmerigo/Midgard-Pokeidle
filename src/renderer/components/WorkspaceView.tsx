@@ -266,7 +266,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                   : onSetUi({ activeSlotId: slot.id, viewMode: 'focus' })
               }
               title={focusMode ? 'Voltar para grade' : 'Expandir (Foco)'}
-              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 flex items-center justify-center transition-colors cursor-pointer"
             >
               <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
                 <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
