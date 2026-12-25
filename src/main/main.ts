@@ -19,6 +19,7 @@ import type {
 import { Store, cleanEcoMode, cleanExtensions, cleanName, cleanScripts, cleanUrl, newId } from './store';
 import { Slots, partitionOf } from './slots';
 import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
+import { createSplashWindow, type SplashController } from './splash';
 
 const IS_MAC = process.platform === 'darwin';
 const START_HIDDEN = process.argv.includes('--hidden');
@@ -37,6 +38,7 @@ const MEMORY_GUARD_COOLDOWN_MS = 60_000;
 app?.commandLine?.appendSwitch('disable-features', 'IntensiveWakeUpThrottling');
 
 let win: BrowserWindow | null = null;
+let splash: SplashController | null = null;
 let tray: Tray | null = null;
 let store: Store;
 let slots: Slots;
@@ -174,6 +176,13 @@ function syncPowerSaveBlocker(): void {
 
 function pushState(immediate = false): void {
   syncPowerSaveBlocker();
+  if (quitting) {
+    if (pushTimer) {
+      clearTimeout(pushTimer);
+      pushTimer = null;
+    }
+    return;
+  }
   if (immediate) {
     if (pushTimer) {
       clearTimeout(pushTimer);
@@ -224,7 +233,7 @@ function createTray(): void {
 }
 
 function refreshTray(): void {
-  if (!tray) return;
+  if (!tray || tray.isDestroyed() || quitting) return;
   const cfg = store.get();
   const runningCount = cfg.slots.filter((s) => slots.isRunning(s.id)).length;
   const visible = Boolean(win?.isVisible());
@@ -719,6 +728,15 @@ function registerIpc(): void {
 function createWindow(): void {
   const icon = nativeImage.createFromPath(getAssetPath('avatar.png'));
   const savedBounds = store.get().ui.windowBounds;
+  if (!START_HIDDEN) {
+    splash = createSplashWindow(icon, {
+      25: getAssetPath('splash-25.png'),
+      50: getAssetPath('splash-50.png'),
+      75: getAssetPath('splash-75.png'),
+      100: getAssetPath('splash-100.png'),
+    });
+  }
+
   win = new BrowserWindow({
     title: 'Midgard',
     width: savedBounds?.width ?? 1320,
@@ -728,7 +746,7 @@ function createWindow(): void {
       : {}),
     minWidth: 960,
     minHeight: 600,
-    show: !START_HIDDEN,
+    show: false,
     frame: false,
     backgroundColor: '#0A0A0A',
     icon,
@@ -740,10 +758,6 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
-
-  if (savedBounds?.maximized && !START_HIDDEN) {
-    win.maximize();
-  }
 
   let boundsSaveTimer: NodeJS.Timeout | null = null;
   const persistWindowBounds = () => {
@@ -833,15 +847,67 @@ function createWindow(): void {
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  if (devUrl) {
-    void win.loadURL(devUrl);
-  } else {
-    void win.loadFile(path.resolve(__dirname, '../../dist/index.html'));
-  }
+  const loadMainUi = () => {
+    if (!win || win.isDestroyed()) return Promise.resolve();
+    const ready = new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      win!.once('ready-to-show', finish);
+      setTimeout(finish, 2500);
+    });
+    if (devUrl) {
+      void win.loadURL(devUrl);
+    } else {
+      void win.loadFile(path.resolve(__dirname, '../../dist/index.html'));
+    }
+    return ready;
+  };
 
   const runningIds = store.get().slots.filter((s) => s.running).map((s) => s.id);
-  startSlotsStaggered(runningIds);
-  updateHostVisibility();
+  if (START_HIDDEN) {
+    void loadMainUi();
+    startSlotsStaggered(runningIds);
+    updateHostVisibility();
+    return;
+  }
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  void (async () => {
+    // Stage 1 (25%): splash visible while main process settles.
+    await sleep(500);
+    if (quitting) return;
+
+    // Stage 2 (50%): load and render main React UI offscreen.
+    splash?.setStage(50);
+    await loadMainUi();
+    if (quitting) return;
+
+    // Stage 3 (75%): initialize first account session, proxy, and extensions.
+    splash?.setStage(75);
+    startSlotsStaggered(runningIds);
+    updateHostVisibility();
+    await sleep(900);
+    if (quitting) return;
+
+    // Stage 4 (100%): final state sync and reveal main window cleanly.
+    splash?.setStage(100);
+    pushState(true);
+    await sleep(500);
+    if (quitting) return;
+
+    if (win && !win.isDestroyed()) {
+      if (savedBounds?.maximized) win.maximize();
+      win.show();
+      win.focus();
+    }
+    splash?.close();
+    splash = null;
+  })();
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -877,8 +943,22 @@ app.on('before-quit', () => {
     resumeTimer = null;
   }
   syncPowerSaveBlocker();
+  if (pushTimer) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+  }
+  if (ecoIdleTimer) {
+    clearTimeout(ecoIdleTimer);
+    ecoIdleTimer = null;
+  }
   if (metricsTimer) clearInterval(metricsTimer);
   if (slots) slots.stopAll();
+  splash?.close();
+  splash = null;
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+    tray = null;
+  }
 });
 
 app.on('window-all-closed', () => {
