@@ -75,7 +75,7 @@ export function AccountModal({
       }}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
     >
-      <div className="w-full max-w-md rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-hidden mg-pop-enter">
+      <div className="w-full max-w-md rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-visible mg-pop-enter">
         <form id="midgard-account-form" onSubmit={handleSubmit} className="p-5 space-y-4">
           <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center">
             {editingSlot ? (

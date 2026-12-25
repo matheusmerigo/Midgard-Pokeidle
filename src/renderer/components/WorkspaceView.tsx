@@ -108,6 +108,10 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
     const isActive = activeSlot?.id === slot.id;
     const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !isActive;
     const snapUrl = ecoSnapshots[slot.id];
+    const currentZoom = focusMode ? (slot.focusZoomFactor || 1) : (slot.zoomFactor || 1);
+    const zoomKey = focusMode ? 'focusZoomFactor' : 'zoomFactor';
+    const zoomLabel = focusMode ? 'Tela cheia' : 'Grade';
+    const zoomPct = Math.round(currentZoom * 100);
     return (
       <div
         key={slot.id}
@@ -150,10 +154,10 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               type="button"
               onClick={() =>
                 void window.midgard.updateSlot(slot.id, {
-                  zoomFactor: Number(((slot.zoomFactor || 1) - 0.1).toFixed(2)),
+                  [zoomKey]: Number((currentZoom - 0.1).toFixed(2)),
                 })
               }
-              title="Diminuir Zoom"
+              title={`Diminuir Zoom (${zoomLabel}: ${zoomPct}%)`}
               className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:magnifer-zoom-out-bold-duotone" className="w-[13px] h-[13px]" />
@@ -162,10 +166,10 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               type="button"
               onClick={() =>
                 void window.midgard.updateSlot(slot.id, {
-                  zoomFactor: Number(((slot.zoomFactor || 1) + 0.1).toFixed(2)),
+                  [zoomKey]: Number((currentZoom + 0.1).toFixed(2)),
                 })
               }
-              title="Aumentar Zoom"
+              title={`Aumentar Zoom (${zoomLabel}: ${zoomPct}%)`}
               className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:magnifer-zoom-in-bold-duotone" className="w-[13px] h-[13px]" />

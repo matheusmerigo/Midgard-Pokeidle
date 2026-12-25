@@ -20,12 +20,13 @@ function applyLowestQualityStorage(): void {
 applyLowestQualityStorage();
 
 function tickStreamHelpers(): void {
-  applyLowestQualityStorage();
   const host = window.location.hostname.toLowerCase();
 
   for (const video of document.querySelectorAll('video')) {
-    video.muted = true;
-    video.volume = 0;
+    if (!video.muted || video.volume !== 0) {
+      video.muted = true;
+      video.volume = 0;
+    }
     if (video.paused && video.readyState >= 2) {
       void video.play().catch(() => {});
     }
@@ -44,5 +45,6 @@ function tickStreamHelpers(): void {
 
 setInterval(tickStreamHelpers, CHEST_CHECK_MS);
 window.addEventListener('DOMContentLoaded', () => {
+  applyLowestQualityStorage();
   setTimeout(tickStreamHelpers, 3000);
 });

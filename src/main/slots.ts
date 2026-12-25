@@ -1,11 +1,15 @@
 import path from 'node:path';
-import { BrowserWindow, WebContentsView, nativeImage, session, type WebContents } from 'electron';
-import type { ActivityLogItem, LayoutRect, Settings, Slot, SlotRuntime } from '../shared/types';
+import { BrowserWindow, WebContentsView, nativeImage, session, type NativeImage, type WebContents } from 'electron';
+import type { ActivityLogItem, LayoutRect, Settings, Slot, SlotRuntime, ViewMode } from '../shared/types';
 
 const VIEW_BACKGROUND = '#0A0A0A';
 
-function getWindowIcon() {
-  return nativeImage.createFromPath(path.resolve(__dirname, '../../assets/avatar.png'));
+let cachedWindowIcon: NativeImage | null = null;
+function getWindowIcon(): NativeImage {
+  if (!cachedWindowIcon) {
+    cachedWindowIcon = nativeImage.createFromPath(path.resolve(__dirname, '../../assets/avatar.png'));
+  }
+  return cachedWindowIcon;
 }
 // Warmup prevents anti-bot/login timers from failing right after initial load.
 const WARMUP_MS = 45_000;
@@ -33,6 +37,68 @@ const ECO_TRACKER_DOMAINS = [
 
 const ECO_SNAPSHOT_INTERVAL_MS = 30_000;
 const INITIAL_SNAP_DELAY_MS = 4_000;
+const ECO_RESIZE_DEBOUNCE_MS = 300;
+const ECO_RAF_INTERVAL_MS = 33; // ~30 FPS cap while Eco mode is active after warmup.
+const ECO_REDUCED_MOTION_CSS =
+  '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }';
+const POKEIDLE_DARK_BG_CSS = 'html, body { background-color: #0A0A0A !important; }';
+
+const STREAM_HIDDEN_CSS = `
+  /* Hide heavy live chat, sidebars, and animations while stream window is hidden in background. */
+  .chat-room, [data-a-target="chat-room"], .right-column, .side-nav, .channel-root__right-column,
+  #channel-chatroom, [data-testid="chatroom"] {
+    display: none !important;
+  }
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+`;
+
+// Idempotent main-world rAF throttle; uses negative synthetic IDs to avoid colliding with native IDs.
+const ECO_RAF_SCRIPT = `
+  (() => {
+    if (!window.__midgardEco) {
+      const nativeRaf = window.requestAnimationFrame.bind(window);
+      const nativeCancel = window.cancelAnimationFrame.bind(window);
+      const pending = new Map();
+      const state = { intervalMs: 0 };
+      let lastRun = 0;
+      let nextId = -1;
+
+      window.requestAnimationFrame = (cb) => {
+        if (state.intervalMs <= 0) return nativeRaf(cb);
+        const id = nextId--;
+        const wait = Math.max(0, state.intervalMs - (performance.now() - lastRun));
+        const entry = { timer: undefined, raf: undefined };
+        pending.set(id, entry);
+        entry.timer = window.setTimeout(() => {
+          entry.timer = undefined;
+          if (!pending.has(id)) return;
+          entry.raf = nativeRaf((ts) => {
+            pending.delete(id);
+            lastRun = ts;
+            cb(ts);
+          });
+        }, wait);
+        return id;
+      };
+
+      window.cancelAnimationFrame = (id) => {
+        const entry = pending.get(id);
+        if (entry) {
+          pending.delete(id);
+          if (entry.timer !== undefined) window.clearTimeout(entry.timer);
+          if (entry.raf !== undefined) nativeCancel(entry.raf);
+          return;
+        }
+        nativeCancel(id);
+      };
+
+      window.__midgardEco = state;
+    }
+  })();
+`;
 
 export function partitionOf(slotId: string): string {
   return `persist:midgard-slot-${slotId}`;
@@ -51,6 +117,11 @@ interface RuntimeEntry {
   initialSnapPending: boolean;
   boundsKey: string;
   warmTimer: ReturnType<typeof setTimeout> | null;
+  ecoCssKey: string | null;
+  ecoCssApplied: boolean;
+  ecoCssGen: number;
+  snapW: number;
+  snapH: number;
   cpuPercent: number;
   memoryMB: number;
 }
@@ -59,6 +130,7 @@ interface SlotsOptions {
   win: BrowserWindow;
   getSlot: (id: string) => Slot | null;
   getSettings: () => Settings;
+  getViewMode: () => ViewMode;
   isMuted: (slot: Slot) => boolean;
   onChange: () => void;
   onFocus?: (id: string) => void;
@@ -71,6 +143,7 @@ export class Slots {
   private readonly win: BrowserWindow;
   private readonly getSlot: (id: string) => Slot | null;
   private readonly getSettings: () => Settings;
+  private readonly getViewMode: () => ViewMode;
   private readonly isMuted: (slot: Slot) => boolean;
   private readonly onChange: () => void;
   private readonly onFocus?: (id: string) => void;
@@ -85,6 +158,8 @@ export class Slots {
   private rects = new Map<string, LayoutRect>();
   private readonly snapshots = new Map<string, string>();
   private ecoTimer: ReturnType<typeof setInterval> | null = null;
+  private ecoResizeTimer: ReturnType<typeof setTimeout> | null = null;
+  private ecoResizePending = false;
   private capturingEco = false;
   private hostVisible = true;
   private readonly preparedPartitions = new Set<string>();
@@ -93,6 +168,7 @@ export class Slots {
     this.win = opts.win;
     this.getSlot = opts.getSlot;
     this.getSettings = opts.getSettings;
+    this.getViewMode = opts.getViewMode;
     this.isMuted = opts.isMuted;
     this.onChange = opts.onChange;
     this.onFocus = opts.onFocus;
@@ -102,6 +178,10 @@ export class Slots {
 
   isRunning(id: string): boolean {
     return this.runtimes.has(id);
+  }
+
+  isLoading(id: string): boolean {
+    return Boolean(this.runtimes.get(id)?.loading);
   }
 
   getSnapshot(): Record<string, SlotRuntime> {
@@ -158,7 +238,14 @@ export class Slots {
           return callback({ cancel: true });
         }
         const rt = this.runtimes.get(slotId);
-        if (rt && !rt.warming && !rt.visible && ECO_BLOCKED_TYPES.has(details.resourceType)) {
+        if (
+          rt &&
+          !rt.warming &&
+          !rt.visible &&
+          !rt.view.webContents.isDestroyed() &&
+          details.webContentsId === rt.view.webContents.id &&
+          ECO_BLOCKED_TYPES.has(details.resourceType)
+        ) {
           return callback({ cancel: true });
         }
       }
@@ -183,7 +270,6 @@ export class Slots {
 
     const partition = partitionOf(id);
     this.prepareSession(id, partition);
-    void this.applyProxy(id);
 
     const view = new WebContentsView({
       webPreferences: {
@@ -212,6 +298,11 @@ export class Slots {
       initialSnapPending: false,
       boundsKey: '',
       warmTimer: null,
+      ecoCssKey: null,
+      ecoCssApplied: false,
+      ecoCssGen: 0,
+      snapW: 0,
+      snapH: 0,
       cpuPercent: 0,
       memoryMB: 0,
     };
@@ -219,7 +310,7 @@ export class Slots {
 
     const wc = view.webContents;
     wc.setAudioMuted(this.isMuted(slot));
-    wc.setZoomFactor(slot.zoomFactor || 1);
+    wc.setZoomFactor(this.getEffectiveZoom(slot));
 
     wc.setWindowOpenHandler(({ url }) => {
       if (!isHttpUrl(url)) return { action: 'deny' };
@@ -257,9 +348,21 @@ export class Slots {
       if (!details.isMainFrame || details.isSameDocument) return;
       if (rt.warmTimer) clearTimeout(rt.warmTimer);
       rt.warming = true;
+      rt.ecoCssKey = null;
+      rt.ecoCssApplied = false;
+      rt.ecoCssGen++;
       this.applyEco(id);
     });
-    wc.on('did-finish-load', coolDown);
+    wc.on('dom-ready', () => {
+      if (this.runtimes.get(id) !== rt || wc.isDestroyed()) return;
+      if (wc.getURL().toLowerCase().includes('pokeidle')) {
+        void wc.insertCSS(POKEIDLE_DARK_BG_CSS).catch(() => {});
+      }
+    });
+    wc.on('did-finish-load', () => {
+      this.applyEco(id);
+      coolDown();
+    });
     wc.on('did-fail-load', (_event, _code, _text, _url, isMainFrame) => {
       if (isMainFrame) coolDown();
     });
@@ -294,7 +397,11 @@ export class Slots {
       }, 2500);
     });
 
-    wc.loadURL(slot.url).catch(() => {});
+    void this.applyProxy(id).finally(() => {
+      if (this.runtimes.get(id) === rt && !wc.isDestroyed()) {
+        wc.loadURL(slot.url).catch(() => {});
+      }
+    });
     this.syncStream(id);
     this.onLog('start', slot.name, 'Conta iniciada');
     this.refresh();
@@ -324,6 +431,11 @@ export class Slots {
       clearInterval(this.ecoTimer);
       this.ecoTimer = null;
     }
+    if (this.ecoResizeTimer) {
+      clearTimeout(this.ecoResizeTimer);
+      this.ecoResizeTimer = null;
+    }
+    this.ecoResizePending = false;
     if (this.streamCheckTimer) {
       clearInterval(this.streamCheckTimer);
       this.streamCheckTimer = null;
@@ -437,8 +549,8 @@ export class Slots {
     const created = new BrowserWindow({
       title: `${label} - ${slotName}`,
       icon: getWindowIcon(),
-      width: 960,
-      height: 580,
+      width: show ? 960 : 480,
+      height: show ? 580 : 300,
       show,
       skipTaskbar: true,
       paintWhenInitiallyHidden: true,
@@ -457,6 +569,43 @@ export class Slots {
     });
     created.webContents.setBackgroundThrottling(false);
     created.webContents.setAudioMuted(true);
+
+    let hiddenCssKey: string | null = null;
+    let hiddenCssGen = 0;
+    const syncStreamHiddenCss = () => {
+      if (created.isDestroyed() || created.webContents.isDestroyed()) return;
+      if (!created.isVisible()) {
+        if (hiddenCssKey) return;
+        const gen = ++hiddenCssGen;
+        void created.webContents
+          .insertCSS(STREAM_HIDDEN_CSS)
+          .then((key) => {
+            if (created.isDestroyed() || created.webContents.isDestroyed()) return;
+            if (gen === hiddenCssGen && !created.isVisible()) {
+              hiddenCssKey = key;
+            } else {
+              void created.webContents.removeInsertedCSS(key).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      } else {
+        hiddenCssGen++;
+        if (hiddenCssKey) {
+          const key = hiddenCssKey;
+          hiddenCssKey = null;
+          void created.webContents.removeInsertedCSS(key).catch(() => {});
+        }
+      }
+    };
+
+    created.webContents.on('did-start-navigation', (details) => {
+      if (!details.isMainFrame || details.isSameDocument) return;
+      hiddenCssGen++;
+      hiddenCssKey = null;
+    });
+    created.webContents.on('did-finish-load', syncStreamHiddenCss);
+    created.on('show', syncStreamHiddenCss);
+    created.on('hide', syncStreamHiddenCss);
     created.on('page-title-updated', (e) => e.preventDefault());
     created.on('close', (e) => {
       const latest = this.getSlot(id);
@@ -533,6 +682,10 @@ export class Slots {
     if (!existing || existing.isDestroyed()) {
       this.createStreamWindow(id, platform, slot.name, url, true);
     } else {
+      const bounds = existing.getBounds();
+      if (bounds.width < 800 || bounds.height < 500) {
+        existing.setSize(960, 580);
+      }
       existing.show();
       existing.focus();
     }
@@ -575,11 +728,53 @@ export class Slots {
     }
   }
 
-  applyZoom(id: string): void {
-    const rt = this.runtimes.get(id);
-    const slot = this.getSlot(id);
-    if (rt && slot && !rt.view.webContents.isDestroyed()) {
-      rt.view.webContents.setZoomFactor(slot.zoomFactor || 1);
+  private getEffectiveZoom(slot: Slot): number {
+    return this.getViewMode() === 'focus' ? (slot.focusZoomFactor || 1) : (slot.zoomFactor || 1);
+  }
+
+  applyZoom(id?: string): void {
+    const ids = id ? [id] : [...this.runtimes.keys()];
+    for (const one of ids) {
+      const rt = this.runtimes.get(one);
+      const slot = this.getSlot(one);
+      if (rt && slot && !rt.view.webContents.isDestroyed()) {
+        rt.view.webContents.setZoomFactor(this.getEffectiveZoom(slot));
+      }
+    }
+  }
+
+  private syncEcoPageOptimizations(id: string, rt: RuntimeEntry, rafActive: boolean, cssActive: boolean): void {
+    const wc = rt.view.webContents;
+    if (wc.isDestroyed()) return;
+
+    const intervalMs = rafActive ? ECO_RAF_INTERVAL_MS : 0;
+    void wc
+      .executeJavaScript(`${ECO_RAF_SCRIPT} if (window.__midgardEco) window.__midgardEco.intervalMs = ${intervalMs};`, true)
+      .catch(() => {});
+
+    if (cssActive && !rt.ecoCssApplied) {
+      rt.ecoCssApplied = true;
+      const gen = ++rt.ecoCssGen;
+      void wc
+        .insertCSS(ECO_REDUCED_MOTION_CSS)
+        .then((key) => {
+          if (this.runtimes.get(id) === rt && gen === rt.ecoCssGen && rt.ecoCssApplied && !wc.isDestroyed()) {
+            rt.ecoCssKey = key;
+          } else if (!wc.isDestroyed()) {
+            void wc.removeInsertedCSS(key).catch(() => {});
+          }
+        })
+        .catch(() => {
+          if (this.runtimes.get(id) === rt && gen === rt.ecoCssGen) {
+            rt.ecoCssApplied = false;
+          }
+        });
+    } else if (!cssActive && rt.ecoCssApplied) {
+      rt.ecoCssApplied = false;
+      rt.ecoCssGen++;
+      const key = rt.ecoCssKey;
+      rt.ecoCssKey = null;
+      if (key) void wc.removeInsertedCSS(key).catch(() => {});
     }
   }
 
@@ -591,6 +786,7 @@ export class Slots {
       if (!rt || !slot || rt.view.webContents.isDestroyed()) continue;
       const shouldThrottle = slot.ecoMode !== 'normal' && !rt.warming;
       rt.view.webContents.setBackgroundThrottling(shouldThrottle);
+      this.syncEcoPageOptimizations(one, rt, shouldThrottle, shouldThrottle && !rt.visible);
       this.applyMute(one);
     }
   }
@@ -599,21 +795,27 @@ export class Slots {
     this.onSnapshots?.(Object.fromEntries(this.snapshots));
   }
 
-  private async captureViewImage(id: string, rt: RuntimeEntry, targetWidth: number): Promise<void> {
-    if (rt.view.webContents.isDestroyed() || rt.loading) return;
+  private async captureViewImage(id: string, rt: RuntimeEntry, targetWidth: number, emit = true): Promise<boolean> {
+    if (rt.view.webContents.isDestroyed() || rt.loading) return false;
     try {
       const img = await rt.view.webContents.capturePage();
-      if (img.isEmpty()) return;
+      if (img.isEmpty()) return false;
       const size = img.getSize();
       const maxWidth = Math.max(320, Math.min(960, targetWidth));
       const scaled = size.width > maxWidth ? img.resize({ width: maxWidth }) : img;
       const dataUrl = `data:image/jpeg;base64,${scaled.toJPEG(75).toString('base64')}`;
       if (this.runtimes.get(id) === rt) {
+        const bounds = rt.view.getBounds();
+        rt.snapW = bounds.width;
+        rt.snapH = bounds.height;
         this.snapshots.set(id, dataUrl);
-        this.emitSnapshots();
+        if (emit) this.emitSnapshots();
+        return true;
       }
+      return false;
     } catch {
       // Ignore transient capture errors during reload/navigation.
+      return false;
     }
   }
 
@@ -633,11 +835,49 @@ export class Slots {
     }, ECO_SNAPSHOT_INTERVAL_MS);
   }
 
-  private async refreshEcoSnapshots(): Promise<void> {
-    if (this.capturingEco || !this.hostVisible) return;
+  private getStaleEcoSnapshotIds(): Set<string> {
+    const stale = new Set<string>();
+    for (const [id, r] of this.rects.entries()) {
+      if (!r.ecoPaused) continue;
+      const rt = this.runtimes.get(id);
+      if (
+        rt &&
+        !rt.loading &&
+        this.snapshots.has(id) &&
+        (Math.abs(r.width - rt.snapW) > 8 || Math.abs(r.height - rt.snapH) > 8)
+      ) {
+        stale.add(id);
+      }
+    }
+    return stale;
+  }
+
+  private scheduleEcoResizeRefresh(): void {
+    if (this.ecoResizeTimer) {
+      clearTimeout(this.ecoResizeTimer);
+      this.ecoResizeTimer = null;
+    }
+    if (!this.hostVisible) return;
+    this.ecoResizeTimer = setTimeout(() => {
+      this.ecoResizeTimer = null;
+      if (!this.hostVisible) return;
+      const stale = this.getStaleEcoSnapshotIds();
+      if (stale.size > 0) void this.refreshEcoSnapshots(stale);
+    }, ECO_RESIZE_DEBOUNCE_MS);
+  }
+
+  private async refreshEcoSnapshots(onlyIds?: Set<string>): Promise<void> {
+    if (this.capturingEco) {
+      if (onlyIds) this.ecoResizePending = true;
+      return;
+    }
+    if (!this.hostVisible) return;
     this.capturingEco = true;
+    let updated = false;
     try {
-      const entries = [...this.rects.entries()].filter(([, r]) => r.ecoPaused);
+      const entries = [...this.rects.entries()].filter(
+        ([id, r]) => r.ecoPaused && (!onlyIds || onlyIds.has(id)),
+      );
       for (const [id] of entries) {
         if (!this.hostVisible) break;
         const rt = this.runtimes.get(id);
@@ -650,9 +890,17 @@ export class Slots {
           rt.boundsKey = nextKey;
           rt.view.setBounds({ x: current.x, y: current.y, width: current.width, height: current.height });
         }
+        if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) continue;
         rt.view.setVisible(true);
         await new Promise((r) => setTimeout(r, 250));
-        await this.captureViewImage(id, rt, current.width);
+        if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) {
+          if (!this.hostVisible || !this.rects.get(id)) {
+            rt.visible = false;
+            rt.view.setVisible(false);
+          }
+          continue;
+        }
+        if (await this.captureViewImage(id, rt, current.width, false)) updated = true;
 
         const after = this.rects.get(id);
         if (!this.hostVisible || !after || after.ecoPaused) {
@@ -664,7 +912,12 @@ export class Slots {
         }
       }
     } finally {
+      if (updated) this.emitSnapshots();
       this.capturingEco = false;
+      if (this.ecoResizePending && this.hostVisible) {
+        this.ecoResizePending = false;
+        this.scheduleEcoResizeRefresh();
+      }
     }
   }
 
@@ -682,6 +935,12 @@ export class Slots {
     this.rects = next;
     this.refresh();
     this.syncEcoTimer();
+    if (this.hostVisible && this.getStaleEcoSnapshotIds().size > 0) {
+      this.scheduleEcoResizeRefresh();
+    } else if (this.rects.size === 0 && this.ecoResizeTimer) {
+      clearTimeout(this.ecoResizeTimer);
+      this.ecoResizeTimer = null;
+    }
   }
 
   private scheduleInitialSnapshot(id: string, rt: RuntimeEntry): void {
@@ -718,6 +977,13 @@ export class Slots {
 
   setHostVisible(visible: boolean): void {
     this.hostVisible = Boolean(visible);
+    if (!this.hostVisible) {
+      if (this.ecoResizeTimer) {
+        clearTimeout(this.ecoResizeTimer);
+        this.ecoResizeTimer = null;
+      }
+      this.ecoResizePending = false;
+    }
     this.refresh();
     this.syncEcoTimer();
   }
@@ -734,7 +1000,7 @@ export class Slots {
         if (!rt.visible) {
           rt.visible = true;
           rt.view.setVisible(true);
-          this.applyMute(id);
+          this.applyEco(id);
         }
       } else if (rect && rect.ecoPaused) {
         if (rt.visible) {
@@ -743,6 +1009,7 @@ export class Slots {
             const latest = this.rects.get(id);
             if (!this.hostVisible || !latest || latest.ecoPaused) {
               rt.view.setVisible(false);
+              this.applyEco(id);
             }
           });
         } else {
@@ -750,7 +1017,7 @@ export class Slots {
         }
       } else if (rt.visible) {
         rt.visible = false;
-        this.applyMute(id);
+        this.applyEco(id);
         const width = rt.view.getBounds().width || 640;
         void this.captureViewImage(id, rt, width).finally(() => {
           const latest = this.rects.get(id);
@@ -758,6 +1025,8 @@ export class Slots {
             rt.view.setVisible(false);
           }
         });
+      } else if (this.capturingEco) {
+        rt.view.setVisible(false);
       }
     }
   }

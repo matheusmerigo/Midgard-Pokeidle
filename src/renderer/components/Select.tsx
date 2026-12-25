@@ -12,8 +12,6 @@ interface SelectProps<T extends string = string> {
   value: T;
   options: SelectOption<T>[];
   onChange: (value: T) => void;
-  nativePopup?: boolean;
-  visualGrid?: boolean;
   icon?: string;
   className?: string;
   title?: string;
@@ -23,16 +21,12 @@ export function Select<T extends string = string>({
   value,
   options,
   onChange,
-  nativePopup = false,
-  visualGrid = false,
   icon,
   className = '',
   title,
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const btnRef = useRef<HTMLButtonElement | null>(null);
-  const wasOpenOnMouseDownRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -52,44 +46,14 @@ export function Select<T extends string = string>({
     };
   }, [open]);
 
-  const handleToggle = async () => {
-    if (nativePopup && wasOpenOnMouseDownRef.current) {
-      wasOpenOnMouseDownRef.current = false;
-      return;
-    }
-    if (nativePopup && btnRef.current) {
-      const box = btnRef.current.getBoundingClientRect();
-      setOpen(true);
-      const picked = await window.midgard.popupSelect({
-        x: icon ? box.left + box.width / 2 : box.left,
-        y: box.bottom,
-        minWidth: icon ? 0 : box.width,
-        centered: Boolean(icon),
-        visualGrid,
-        value,
-        options,
-      });
-      setOpen(false);
-      if (picked && picked !== value) {
-        onChange(picked as T);
-      }
-      return;
-    }
-    setOpen(!open);
-  };
-
   const selected = options.find((o) => o.value === value) ?? options[0];
 
   return (
     <div ref={rootRef} className={`relative ${className}`}>
       <button
-        ref={btnRef}
         type="button"
         title={title ? `${title}: ${selected?.label ?? ''}` : selected?.label}
-        onMouseDown={() => {
-          wasOpenOnMouseDownRef.current = open;
-        }}
-        onClick={() => void handleToggle()}
+        onClick={() => setOpen((v) => !v)}
         className={
           icon
             ? 'mg-btn-icon'
@@ -109,8 +73,8 @@ export function Select<T extends string = string>({
         )}
       </button>
 
-      {!nativePopup && open && (
-        <div className="absolute left-0 mt-1.5 min-w-full w-max max-w-56 z-50 rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl shadow-black/60 p-1 space-y-0.5 mg-pop-enter">
+      {open && (
+        <div className="absolute left-0 mt-1.5 min-w-full w-max max-w-56 max-h-48 overflow-y-auto z-50 rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl shadow-black/60 p-1 space-y-0.5 mg-pop-enter">
           {options.map((opt) => {
             const active = opt.value === value;
             return (

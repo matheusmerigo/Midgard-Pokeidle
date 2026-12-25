@@ -15,7 +15,6 @@ import type {
 } from '../shared/types';
 import { Store, cleanEcoMode, cleanName, cleanUrl, newId } from './store';
 import { Slots, partitionOf } from './slots';
-import { showPopupSelect, initPopup, type PopupRequest } from './popup';
 
 const IS_MAC = process.platform === 'darwin';
 const START_HIDDEN = process.argv.includes('--hidden');
@@ -23,11 +22,13 @@ const START_HIDDEN = process.argv.includes('--hidden');
 // Cap per-partition disk cache and V8 heap to keep multi-account RAM/disk bounded.
 app?.commandLine?.appendSwitch('disk-cache-size', '67108864');
 app?.commandLine?.appendSwitch('media-cache-size', '16777216');
-app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=512');
+app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=384');
+app?.commandLine?.appendSwitch('enable-low-end-device-mode');
 const MAX_LOGS = 40;
 const MAX_HISTORY = 30;
 const ECO_IDLE_DESELECT_MS = 120_000;
 const STAGGER_START_MS = 3_000;
+const MEMORY_GUARD_COOLDOWN_MS = 60_000;
 
 // Keep background timers at ~1Hz instead of Chromium's 1/min intensive throttling after 5 min.
 app?.commandLine?.appendSwitch('disable-features', 'IntensiveWakeUpThrottling');
@@ -41,6 +42,7 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingStartTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const lastMemoryGuardReload = new Map<string, number>();
 
 function clearPendingStart(id: string): void {
   const timer = pendingStartTimers.get(id);
@@ -90,7 +92,7 @@ function syncEcoIdleTimer(): void {
     ecoIdleTimer = null;
     const cur = store.get().ui;
     if (cur.activePage === 'workspace' && cur.viewMode === 'grid' && cur.activeSlotId === targetId) {
-      store.update((c) => {
+      store.updateMemory((c) => {
         c.ui.activeSlotId = null;
       });
       pushState(true);
@@ -144,7 +146,7 @@ function pushState(immediate = false): void {
       clearTimeout(pushTimer);
       pushTimer = null;
     }
-    if (win && !win.isDestroyed()) {
+    if (win && !win.isDestroyed() && win.isVisible()) {
       win.webContents.send('midgard:state', buildSnapshot());
     }
     refreshTray();
@@ -153,7 +155,7 @@ function pushState(immediate = false): void {
   if (pushTimer) return;
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    if (win && !win.isDestroyed()) {
+    if (win && !win.isDestroyed() && win.isVisible()) {
       win.webContents.send('midgard:state', buildSnapshot());
     }
     refreshTray();
@@ -230,6 +232,9 @@ function refreshTray(): void {
 // [Metrics & Memory Guard]
 function pollMetrics(): void {
   if (!slots) return;
+  const guardLimit = store.get().settings.memoryGuardMB;
+  if ((!win || win.isDestroyed() || !win.isVisible()) && guardLimit <= 0) return;
+
   const metrics = app.getAppMetrics();
   const byPid = new Map<number, { cpu: number; memMB: number }>();
 
@@ -247,13 +252,16 @@ function pollMetrics(): void {
   totalCpu = Number(appCpu.toFixed(1));
   totalMemoryMB = appMem;
 
-  const guardLimit = store.get().settings.memoryGuardMB;
   for (const [slotId, pid] of slots.getPids()) {
     const m = byPid.get(pid);
     if (!m) continue;
     slots.updateMetrics(slotId, m.cpu, m.memMB);
-    if (guardLimit > 0 && m.memMB > guardLimit) {
-      slots.reload(slotId, `Memory Guard (${m.memMB} MB > ${guardLimit} MB)`);
+    if (guardLimit > 0 && m.memMB > guardLimit && !slots.isLoading(slotId)) {
+      const now = Date.now();
+      if (now - (lastMemoryGuardReload.get(slotId) ?? 0) >= MEMORY_GUARD_COOLDOWN_MS) {
+        lastMemoryGuardReload.set(slotId, now);
+        slots.reload(slotId, `Memory Guard (${m.memMB} MB > ${guardLimit} MB)`);
+      }
     }
   }
 
@@ -284,7 +292,8 @@ function registerIpc(): void {
         gridPreset: GridPreset;
       }>,
     ) => {
-      store.update((c) => {
+      const persists = Boolean(patch.activePage || patch.activeGroupId || patch.viewMode || patch.gridPreset);
+      const applyPatch = (c: ReturnType<Store['get']>) => {
         if (patch.activePage) c.ui.activePage = patch.activePage;
         if (patch.activeGroupId && c.groups.some((g) => g.id === patch.activeGroupId)) {
           c.ui.activeGroupId = patch.activeGroupId;
@@ -304,7 +313,10 @@ function registerIpc(): void {
         if (patch.activeSlotId !== undefined) c.ui.activeSlotId = patch.activeSlotId;
         if (patch.viewMode) c.ui.viewMode = patch.viewMode;
         if (patch.gridPreset) c.ui.gridPreset = patch.gridPreset;
-      });
+      };
+      if (persists) store.update(applyPatch);
+      else store.updateMemory(applyPatch);
+      if (patch.viewMode) slots.applyZoom();
       syncEcoIdleTimer();
       pushState(true);
     },
@@ -317,11 +329,6 @@ function registerIpc(): void {
   ipcMain.on('midgard:slotInteraction', (event) => {
     slots.notifyInteractionByWebContents(event.sender);
     syncEcoIdleTimer();
-  });
-
-  ipcMain.handle('midgard:popupSelect', async (_e, req: PopupRequest) => {
-    if (!win || win.isDestroyed()) return null;
-    return showPopupSelect(win, req);
   });
 
   ipcMain.handle('midgard:addGroup', (_e, name: string) => {
@@ -389,6 +396,7 @@ function registerIpc(): void {
         muted: false,
         ecoMode: cleanEcoMode(input.ecoMode, c.settings.defaultEcoMode),
         zoomFactor: 1,
+        focusZoomFactor: 1,
         proxy: input.proxy?.trim() || undefined,
       });
       c.ui.activeSlotId = id;
@@ -399,7 +407,7 @@ function registerIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle('midgard:updateSlot', (_e, id: string, patch: Partial<SlotInput & { ecoMode: EcoMode; zoomFactor: number }>) => {
+  ipcMain.handle('midgard:updateSlot', (_e, id: string, patch: Partial<SlotInput & { ecoMode: EcoMode; zoomFactor: number; focusZoomFactor: number }>) => {
     const existing = findSlot(id);
     if (!existing) return;
     let urlChanged = false;
@@ -418,6 +426,7 @@ function registerIpc(): void {
       if (patch.groupId && c.groups.some((g) => g.id === patch.groupId)) s.groupId = patch.groupId;
       if (patch.ecoMode) s.ecoMode = cleanEcoMode(patch.ecoMode, s.ecoMode);
       if (typeof patch.zoomFactor === 'number') s.zoomFactor = Math.min(2, Math.max(0.4, patch.zoomFactor));
+      if (typeof patch.focusZoomFactor === 'number') s.focusZoomFactor = Math.min(2, Math.max(0.4, patch.focusZoomFactor));
       if (patch.proxy !== undefined) {
         const nextProxy = patch.proxy.trim() || undefined;
         proxyChanged = nextProxy !== s.proxy;
@@ -450,7 +459,7 @@ function registerIpc(): void {
     ) {
       slots.syncStream(id);
     }
-    if (typeof patch.zoomFactor === 'number') slots.applyZoom(id);
+    if (typeof patch.zoomFactor === 'number' || typeof patch.focusZoomFactor === 'number') slots.applyZoom(id);
     if (proxyChanged) void slots.applyProxy(id);
     if (urlChanged) slots.navigate(id);
     pushState(true);
@@ -461,6 +470,7 @@ function registerIpc(): void {
     const slot = findSlot(id);
     if (!slot) return;
     clearPendingStart(id);
+    lastMemoryGuardReload.delete(id);
     slots.stop(id);
     void session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
     store.update((c) => {
@@ -511,7 +521,10 @@ function registerIpc(): void {
     });
     clearPendingStart(id);
     if (next) slots.start(id);
-    else slots.stop(id);
+    else {
+      lastMemoryGuardReload.delete(id);
+      slots.stop(id);
+    }
     syncEcoIdleTimer();
     pushState(true);
   });
@@ -645,11 +658,12 @@ function createWindow(): void {
     win,
     getSlot: findSlot,
     getSettings: () => store.get().settings,
+    getViewMode: () => store.get().ui.viewMode,
     isMuted: (slot) => slot.muted || store.get().settings.muteAll,
     onChange: pushState,
     onFocus: (id) => {
       if (store.get().ui.activeSlotId !== id) {
-        store.update((c) => {
+        store.updateMemory((c) => {
           c.ui.activeSlotId = id;
         });
         pushState(true);
@@ -666,7 +680,9 @@ function createWindow(): void {
 
   const updateHostVisibility = () => {
     if (!win || win.isDestroyed()) return;
-    slots.setHostVisible(win.isVisible() && !win.isMinimized());
+    const visible = win.isVisible() && !win.isMinimized();
+    slots.setHostVisible(visible);
+    if (visible) pushState(true);
   };
 
   win.on('show', updateHostVisibility);
@@ -707,7 +723,6 @@ function createWindow(): void {
   const runningIds = store.get().slots.filter((s) => s.running).map((s) => s.id);
   startSlotsStaggered(runningIds);
   updateHostVisibility();
-  initPopup(win);
 }
 
 const gotLock = app.requestSingleInstanceLock();

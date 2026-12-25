@@ -39,7 +39,7 @@ export function GroupPickerModal({
         {groups.length === 0 ? (
           <p className="py-4 text-center text-xs text-white/45">Nenhum grupo criado.</p>
         ) : (
-        <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto">
+        <div className={`grid ${groups.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2 max-h-72 overflow-y-auto`}>
           {groups.map((group) => {
             const active = group.id === activeGroupId;
             const count = slots.filter((s) => s.groupId === group.id).length;

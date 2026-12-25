@@ -24,22 +24,13 @@ export interface MidgardApi {
     }>,
   ) => Promise<void>;
   setLayout: (rects: LayoutRect[]) => Promise<void>;
-  popupSelect: (req: {
-    x: number;
-    y: number;
-    minWidth: number;
-    centered?: boolean;
-    visualGrid?: boolean;
-    value: string;
-    options: { value: string; label: string; cols?: number; rows?: number }[];
-  }) => Promise<string | null>;
   addGroup: (name: string) => Promise<void>;
   renameGroup: (id: string, name: string) => Promise<void>;
   removeGroup: (id: string) => Promise<{ error?: string } | void>;
   addSlot: (input: SlotInput) => Promise<{ ok?: boolean; error?: string }>;
   updateSlot: (
     id: string,
-    patch: Partial<SlotInput & { ecoMode: EcoMode; zoomFactor: number }>,
+    patch: Partial<SlotInput & { ecoMode: EcoMode; zoomFactor: number; focusZoomFactor: number }>,
   ) => Promise<{ ok?: boolean; error?: string }>;
   openStreamWindow: (id: string, platform: 'twitch' | 'kick', url?: string) => Promise<void>;
   removeSlot: (id: string) => Promise<void>;
@@ -70,7 +61,6 @@ const api: MidgardApi = {
   },
   setUi: (patch) => ipcRenderer.invoke('midgard:setUi', patch),
   setLayout: (rects) => ipcRenderer.invoke('midgard:setLayout', rects),
-  popupSelect: (req) => ipcRenderer.invoke('midgard:popupSelect', req),
   addGroup: (name) => ipcRenderer.invoke('midgard:addGroup', name),
   renameGroup: (id, name) => ipcRenderer.invoke('midgard:renameGroup', id, name),
   removeGroup: (id) => ipcRenderer.invoke('midgard:removeGroup', id),

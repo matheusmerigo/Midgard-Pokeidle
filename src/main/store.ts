@@ -82,6 +82,10 @@ export class Store {
             muted: Boolean(s.muted),
             ecoMode: cleanEcoMode(s.ecoMode, 'eco'),
             zoomFactor: typeof s.zoomFactor === 'number' && s.zoomFactor >= 0.4 && s.zoomFactor <= 2 ? s.zoomFactor : 1,
+            focusZoomFactor:
+              typeof s.focusZoomFactor === 'number' && s.focusZoomFactor >= 0.4 && s.focusZoomFactor <= 2
+                ? s.focusZoomFactor
+                : 1,
             proxy: typeof s.proxy === 'string' && s.proxy.trim() ? s.proxy.trim() : undefined,
             twitchUrl: typeof s.twitchUrl === 'string' ? cleanUrl(s.twitchUrl) || undefined : undefined,
             twitchEnabled: Boolean(s.twitchEnabled),
@@ -118,6 +122,10 @@ export class Store {
   update(mutator: (cfg: AppConfig) => void): void {
     mutator(this.data);
     this.save();
+  }
+
+  updateMemory(mutator: (cfg: AppConfig) => void): void {
+    mutator(this.data);
   }
 
   private save(): void {

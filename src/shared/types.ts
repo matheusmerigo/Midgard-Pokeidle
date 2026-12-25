@@ -20,6 +20,7 @@ export interface Slot {
   muted: boolean;
   ecoMode: EcoMode;
   zoomFactor: number;
+  focusZoomFactor?: number;
   proxy?: string;
   twitchUrl?: string;
   twitchEnabled?: boolean;
