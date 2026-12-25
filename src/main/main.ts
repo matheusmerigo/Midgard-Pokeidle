@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, powerMonitor, session } from 'electron';
+import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, session } from 'electron';
 import type {
   ActivityLogItem,
   AppSnapshot,
@@ -45,6 +45,7 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+let powerBlockerId: number | null = null;
 const pendingStartTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const lastMemoryGuardReload = new Map<string, number>();
 
@@ -156,7 +157,23 @@ function isHostActive(): boolean {
   return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
 }
 
+function syncPowerSaveBlocker(): void {
+  const hasRunning = Boolean(slots && store.get().slots.some((s) => slots.isRunning(s.id)));
+  const shouldBlock = !quitting && store.get().settings.preventSleep && hasRunning;
+  if (shouldBlock) {
+    if (powerBlockerId === null || !powerSaveBlocker.isStarted(powerBlockerId)) {
+      powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+    }
+  } else if (powerBlockerId !== null) {
+    if (powerSaveBlocker.isStarted(powerBlockerId)) {
+      powerSaveBlocker.stop(powerBlockerId);
+    }
+    powerBlockerId = null;
+  }
+}
+
 function pushState(immediate = false): void {
+  syncPowerSaveBlocker();
   if (immediate) {
     if (pushTimer) {
       clearTimeout(pushTimer);
@@ -859,6 +876,7 @@ app.on('before-quit', () => {
     clearTimeout(resumeTimer);
     resumeTimer = null;
   }
+  syncPowerSaveBlocker();
   if (metricsTimer) clearInterval(metricsTimer);
   if (slots) slots.stopAll();
 });

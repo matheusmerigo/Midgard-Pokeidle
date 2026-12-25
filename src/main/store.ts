@@ -74,6 +74,7 @@ function defaultConfig(): AppConfig {
       openAtLogin: false,
       muteAll: false,
       autoReconnect: true,
+      preventSleep: true,
       defaultEcoMode: 'eco',
       memoryGuardMB: 0,
       twitchChannels: [],

@@ -50,7 +50,7 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
     void window.midgard.updateSettings({ [key]: list });
   };
 
-  const toggle = (key: 'closeToTray' | 'openAtLogin' | 'autoReconnect') => {
+  const toggle = (key: 'closeToTray' | 'openAtLogin' | 'autoReconnect' | 'preventSleep') => {
     void window.midgard.updateSettings({ [key]: !settings[key] });
   };
 
@@ -104,6 +104,23 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
           checked={settings.autoReconnect}
           onClick={() => toggle('autoReconnect')}
           label="Reconexão automática"
+        />
+      </div>
+
+      <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
+            <Icon icon="solar:moon-sleep-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-white">Evitar suspensão do Windows</div>
+            <div className="text-xs text-white/45">Impede o PC de suspender enquanto houver contas ativas (o monitor pode apagar)</div>
+          </div>
+        </div>
+        <SettingToggleButton
+          checked={settings.preventSleep}
+          onClick={() => toggle('preventSleep')}
+          label="Evitar suspensão do Windows"
         />
       </div>
 
