@@ -45,6 +45,7 @@ export interface StreamManagerOptions {
   getWindowIcon: () => NativeImage;
   onChange: () => void;
   onLog?: (type: 'start' | 'stop' | 'reload' | 'crash' | 'eco' | 'memory', slotName: string, message: string) => void;
+  onProcessCrash?: (target: string, reason: string, exitCode: number) => void;
 }
 
 interface StreamViewEntry {
@@ -822,8 +823,11 @@ export class StreamManager {
       entry.failedAt = Date.now();
       this.opts.onChange();
     });
-    wc.on('render-process-gone', () => {
+    wc.on('render-process-gone', (_event, details) => {
       const slot = this.opts.getSlot(slotId);
+      const reason = details?.reason ?? 'unknown';
+      const exitCode = details?.exitCode ?? -1;
+      this.opts.onProcessCrash?.(`${slot?.name ?? slotId}:live:${stream.platform}`, reason, exitCode);
       const now = Date.now();
       const recent = (this.crashTimestamps.get(key) ?? []).filter((ts) => now - ts < STREAM_CRASH_WINDOW_MS);
       recent.push(now);
@@ -832,14 +836,14 @@ export class StreamManager {
       if (recent.length >= STREAM_CRASH_MAX_IN_WINDOW) {
         this.crashPaused.add(key);
         if (slot) {
-          this.opts.onLog?.('crash', slot.name, 'Múltiplas quedas na live; recuperação automática pausada');
+          this.opts.onLog?.('crash', slot.name, `Múltiplas quedas na live (${reason}); recuperação automática pausada`);
         }
         this.opts.onChange();
         return;
       }
       const delay = STREAM_CRASH_BACKOFF_MS[Math.min(recent.length - 1, STREAM_CRASH_BACKOFF_MS.length - 1)] ?? STREAM_CRASH_BACKOFF_MS[0];
       if (slot) {
-        this.opts.onLog?.('crash', slot.name, `Player de live travou; reabrindo em ${Math.round(delay / 1000)}s`);
+        this.opts.onLog?.('crash', slot.name, `Player de live travou (${reason}); reabrindo em ${Math.round(delay / 1000)}s`);
       }
       if (this.opts.isSlotRunning(slotId) && !this.opts.hostWin.isDestroyed()) {
         const timer = setTimeout(() => {
@@ -905,10 +909,11 @@ export class StreamManager {
       this.viewByWcId.delete(entry.wcId);
     }
     this.detachViewFromParents(entry.view);
-    if (!entry.view.webContents.isDestroyed()) {
-      entry.view.webContents.removeAllListeners();
-      entry.view.webContents.stop();
-      entry.view.webContents.close();
+    const wc = entry.view.webContents;
+    if (wc && !wc.isDestroyed()) {
+      wc.removeAllListeners();
+      wc.stop();
+      wc.close();
     }
     this.destroyHiddenHostIfIdle();
     this.opts.onChange();
@@ -1065,10 +1070,11 @@ export class StreamManager {
     }
     this.loginViews.delete(loginKey);
     this.detachViewFromParents(entry.view);
-    if (!entry.view.webContents.isDestroyed()) {
-      entry.view.webContents.removeAllListeners();
-      entry.view.webContents.stop();
-      entry.view.webContents.close();
+    const wc = entry.view.webContents;
+    if (wc && !wc.isDestroyed()) {
+      wc.removeAllListeners();
+      wc.stop();
+      wc.close();
     }
   }
 
@@ -1236,8 +1242,8 @@ export class StreamManager {
       selection.kind === 'login' ? `${slotId}:login:${selection.platform}` : `${slotId}:${selection.streamId}`;
     const streamEntry = selection.kind === 'stream' ? this.views.get(key) : undefined;
     const view = selection.kind === 'login' ? this.loginViews.get(key)?.view : streamEntry?.view;
-    if (!view || view.webContents.isDestroyed()) return;
-    const wc = view.webContents;
+    const wc = view?.webContents;
+    if (!view || !wc || wc.isDestroyed()) return;
     if (action === 'back') {
       if (wc.canGoBack()) wc.goBack();
       return;

@@ -274,8 +274,43 @@ export class Store {
     return { groups, slots, ui, settings };
   }
 
+  private cleanupOrphanTemps(): void {
+    try {
+      const dir = path.dirname(this.filePath);
+      const prefix = `${path.basename(this.filePath)}.`;
+      if (!fs.existsSync(dir)) return;
+      for (const name of fs.readdirSync(dir)) {
+        if (name.startsWith(prefix) && name.endsWith('.tmp')) {
+          try {
+            fs.rmSync(path.join(dir, name), { force: true });
+          } catch {
+            // Ignore locked temp files from another instance or AV scan.
+          }
+        }
+      }
+    } catch {
+      // Ignore directory read failures.
+    }
+  }
+
+  private renameWithRetrySync(src: string, dest: string, maxAttempts = 3): void {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        fs.renameSync(src, dest);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if ((code === 'EPERM' || code === 'EBUSY') && attempt < maxAttempts) {
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
   private load(): AppConfig {
     const base = defaultConfig();
+    this.cleanupOrphanTemps();
     try {
       if (!fs.existsSync(this.filePath)) return base;
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<AppConfig>;
@@ -414,13 +449,29 @@ export class Store {
       .then(async () => {
         if (targetRev <= this.savedRevision) return;
         await fs.promises.mkdir(dir, { recursive: true });
-        await fs.promises.writeFile(tmp, payload, 'utf8');
+        const handle = await fs.promises.open(tmp, 'w');
+        try {
+          await handle.writeFile(payload, 'utf8');
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
         // Re-check and publish synchronously so flushSync() cannot interleave between check and rename.
         if (targetRev <= this.savedRevision) {
           await fs.promises.rm(tmp, { force: true }).catch(() => {});
           return;
         }
-        fs.renameSync(tmp, this.filePath);
+        try {
+          this.renameWithRetrySync(tmp, this.filePath);
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code === 'EPERM' || code === 'EBUSY') {
+            await new Promise((r) => setTimeout(r, 40));
+            this.renameWithRetrySync(tmp, this.filePath);
+          } else {
+            throw err;
+          }
+        }
         this.savedRevision = targetRev;
       })
       .catch((err) => {
@@ -439,8 +490,14 @@ export class Store {
     const tmp = `${this.filePath}.${process.pid}.sync.${targetRev}.tmp`;
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
-      fs.renameSync(tmp, this.filePath);
+      const fd = fs.openSync(tmp, 'w');
+      try {
+        fs.writeFileSync(fd, JSON.stringify(this.data, null, 2), 'utf8');
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      this.renameWithRetrySync(tmp, this.filePath);
       this.savedRevision = targetRev;
     } catch (err) {
       console.error('[Store] Failed to flush config synchronously:', err);

@@ -184,6 +184,7 @@ interface SlotsOptions {
   onSnapshots?: (snapshots: Record<string, string | null>) => void;
   onOpenStreamFromGame?: (slotId: string, platform: StreamPlatform, url: string) => void;
   onLog: (type: ActivityLogItem['type'], slotName: string, message: string) => void;
+  onProcessCrash?: (target: string, reason: string, exitCode: number) => void;
 }
 
 // [Slot View Manager]
@@ -198,11 +199,14 @@ export class Slots {
   private readonly onSnapshots?: (snapshots: Record<string, string | null>) => void;
   private readonly onOpenStreamFromGame?: (slotId: string, platform: StreamPlatform, url: string) => void;
   private readonly onLog: SlotsOptions['onLog'];
+  private readonly onProcessCrash?: SlotsOptions['onProcessCrash'];
 
   private readonly runtimes = new Map<string, RuntimeEntry>();
   private readonly streams: StreamManager;
   private reconnectCheckTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly resumeReloadTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly reloadQueue: Array<{ id: string; reason: string }> = [];
+  private reloadQueueTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastQueuedReloadAt = 0;
   private rects = new Map<string, LayoutRect>();
   private readonly snapshotChanges = new Map<string, string | null>();
   private readonly snapshots = new Map<string, string>();
@@ -227,6 +231,7 @@ export class Slots {
     this.onSnapshots = opts.onSnapshots;
     this.onOpenStreamFromGame = opts.onOpenStreamFromGame;
     this.onLog = opts.onLog;
+    this.onProcessCrash = opts.onProcessCrash;
     this.streams = new StreamManager({
       hostWin: this.win,
       getSlot: this.getSlot,
@@ -238,6 +243,7 @@ export class Slots {
       getWindowIcon,
       onChange: this.onChange,
       onLog: this.onLog,
+      onProcessCrash: this.onProcessCrash,
     });
   }
 
@@ -658,7 +664,7 @@ export class Slots {
         this.scheduleEcoRefresh();
       }
     });
-    wc.on('render-process-gone', () => {
+    wc.on('render-process-gone', (_event, details) => {
       if (this.runtimes.get(id) !== rt) return;
       rt.loading = false;
       rt.crashed = true;
@@ -666,16 +672,19 @@ export class Slots {
         clearTimeout(rt.reconnectTimer);
         rt.reconnectTimer = null;
       }
+      const reason = details?.reason ?? 'unknown';
+      const exitCode = details?.exitCode ?? -1;
+      this.onProcessCrash?.(slot.name, reason, exitCode);
       const now = Date.now();
       rt.crashTimestamps = rt.crashTimestamps.filter((ts) => now - ts < CRASH_WINDOW_MS);
       rt.crashTimestamps.push(now);
       if (rt.crashTimestamps.length >= CRASH_MAX_IN_WINDOW) {
-        this.onLog('crash', slot.name, 'Múltiplas quedas seguidas; recarregamento automático pausado');
+        this.onLog('crash', slot.name, `Múltiplas quedas seguidas (${reason}); recarregamento automático pausado`);
         this.onChange();
         return;
       }
       const delay = CRASH_BACKOFF_MS[Math.min(rt.crashTimestamps.length - 1, CRASH_BACKOFF_MS.length - 1)] ?? CRASH_BACKOFF_MS[0];
-      this.onLog('crash', slot.name, `Processo travou; recarregando em ${Math.round(delay / 1000)}s`);
+      this.onLog('crash', slot.name, `Processo travou (${reason}); recarregando em ${Math.round(delay / 1000)}s`);
       this.onChange();
       if (!rt.crashReloadTimer) {
         rt.crashReloadTimer = setTimeout(() => {
@@ -710,10 +719,8 @@ export class Slots {
       clearTimeout(rt.crashReloadTimer);
       rt.crashReloadTimer = null;
     }
-    const resumeTimer = this.resumeReloadTimers.get(id);
-    if (resumeTimer) {
-      clearTimeout(resumeTimer);
-      this.resumeReloadTimers.delete(id);
+    for (let i = this.reloadQueue.length - 1; i >= 0; i -= 1) {
+      if (this.reloadQueue[i]?.id === id) this.reloadQueue.splice(i, 1);
     }
     this.runtimes.delete(id);
     this.rects.delete(id);
@@ -722,10 +729,11 @@ export class Slots {
       this.emitSnapshots();
     }
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(rt.view);
-    if (!rt.view.webContents.isDestroyed()) {
-      rt.view.webContents.removeAllListeners();
-      rt.view.webContents.stop();
-      rt.view.webContents.close();
+    const wc = rt.view.webContents;
+    if (wc && !wc.isDestroyed()) {
+      wc.removeAllListeners();
+      wc.stop();
+      wc.close();
     }
     this.streams.closeSlot(id);
     this.streams.ensureCheckTimer();
@@ -749,8 +757,11 @@ export class Slots {
       clearInterval(this.reconnectCheckTimer);
       this.reconnectCheckTimer = null;
     }
-    for (const timer of this.resumeReloadTimers.values()) clearTimeout(timer);
-    this.resumeReloadTimers.clear();
+    if (this.reloadQueueTimer) {
+      clearTimeout(this.reloadQueueTimer);
+      this.reloadQueueTimer = null;
+    }
+    this.reloadQueue.length = 0;
     for (const id of [...this.runtimes.keys()]) this.stop(id);
     this.streams.closeAll();
   }
@@ -793,14 +804,15 @@ export class Slots {
     rt.reconnectAttempts += 1;
     rt.reconnectTimer = setTimeout(() => {
       rt.reconnectTimer = null;
-      if (this.runtimes.get(id) !== rt || rt.view.webContents.isDestroyed()) return;
+      const wc = rt.view.webContents;
+      if (this.runtimes.get(id) !== rt || !wc || wc.isDestroyed()) return;
       if (!this.getSettings().autoReconnect) return;
       if (!net.isOnline()) {
         this.scheduleReconnect(id, rt, reason);
         return;
       }
       rt.lastReconnectAt = Date.now();
-      this.reload(id, reason);
+      this.enqueueReload(id, reason);
     }, delay);
   }
 
@@ -826,10 +838,10 @@ export class Slots {
       if (rt.loading || rt.reconnectTimer) continue;
       if (now - rt.lastReconnectAt < RECONNECT_COOLDOWN_MS) continue;
       const wc = rt.view.webContents;
-      if (wc.isDestroyed()) continue;
+      if (!wc || wc.isDestroyed()) continue;
       if (wc.getURL().startsWith('chrome-error://')) {
         rt.lastReconnectAt = now;
-        this.reload(id, 'Reconexão automática (página em erro)');
+        this.enqueueReload(id, 'Reconexão automática (página em erro)');
         continue;
       }
       if (rt.warming) continue;
@@ -853,34 +865,70 @@ export class Slots {
     }
   }
 
-  reloadAllStaggered(reason: string, delayMs = 5000): void {
-    for (const timer of this.resumeReloadTimers.values()) clearTimeout(timer);
-    this.resumeReloadTimers.clear();
-    const ids = [...this.runtimes.keys()];
-    ids.forEach((id, index) => {
-      const run = () => {
-        this.resumeReloadTimers.delete(id);
-        const rt = this.runtimes.get(id);
-        if (!rt || rt.view.webContents.isDestroyed()) return;
+  enqueueReload(id: string, reason: string, minGapMs = 2500): void {
+    const rt = this.runtimes.get(id);
+    const wc = rt?.view.webContents;
+    if (!rt || !wc || wc.isDestroyed()) return;
+    const existing = this.reloadQueue.find((item) => item.id === id);
+    if (existing) {
+      existing.reason = reason;
+    } else {
+      this.reloadQueue.push({ id, reason });
+    }
+    this.drainReloadQueue(minGapMs);
+  }
+
+  private drainReloadQueue(minGapMs: number): void {
+    if (this.reloadQueueTimer || this.reloadQueue.length === 0) return;
+    const elapsed = Date.now() - this.lastQueuedReloadAt;
+    const waitMs =
+      elapsed >= minGapMs ? 0 : Math.max(200, minGapMs - elapsed + Math.floor(Math.random() * 1200));
+
+    const step = () => {
+      this.reloadQueueTimer = null;
+      const next = this.reloadQueue.shift();
+      if (!next) return;
+      const rt = this.runtimes.get(next.id);
+      const wc = rt?.view.webContents;
+      if (rt && wc && !wc.isDestroyed()) {
         rt.lastReconnectAt = Date.now();
-        this.reload(id, reason);
-      };
-      if (index === 0) {
-        run();
-        return;
+        this.lastQueuedReloadAt = rt.lastReconnectAt;
+        this.reload(next.id, next.reason);
       }
-      this.resumeReloadTimers.set(id, setTimeout(run, index * delayMs));
-    });
+      if (this.reloadQueue.length > 0) {
+        const nextDelay = Math.max(200, minGapMs + Math.floor(Math.random() * 1200));
+        this.reloadQueueTimer = setTimeout(step, nextDelay);
+      }
+    };
+
+    if (waitMs === 0) {
+      step();
+    } else {
+      this.reloadQueueTimer = setTimeout(step, waitMs);
+    }
+  }
+
+  reloadAllStaggered(reason: string, delayMs = 5000): void {
+    if (this.reloadQueueTimer) {
+      clearTimeout(this.reloadQueueTimer);
+      this.reloadQueueTimer = null;
+    }
+    this.reloadQueue.length = 0;
+    this.lastQueuedReloadAt = 0;
+    for (const id of this.runtimes.keys()) {
+      this.enqueueReload(id, reason, delayMs);
+    }
   }
 
   reload(id: string, reason = 'Recarregada manualmente'): void {
     const rt = this.runtimes.get(id);
     const slot = this.getSlot(id);
-    if (rt && !rt.view.webContents.isDestroyed()) {
+    const wc = rt?.view.webContents;
+    if (rt && wc && !wc.isDestroyed()) {
       if (reason === 'Recarregada manualmente') {
         rt.crashTimestamps = [];
       }
-      rt.view.webContents.reload();
+      wc.reload();
       if (slot) this.onLog('reload', slot.name, reason);
     }
   }
@@ -888,8 +936,9 @@ export class Slots {
   navigate(id: string): void {
     const rt = this.runtimes.get(id);
     const slot = this.getSlot(id);
-    if (rt && slot && !rt.view.webContents.isDestroyed()) {
-      rt.view.webContents.loadURL(slot.url).catch(() => {});
+    const wc = rt?.view.webContents;
+    if (rt && slot && wc && !wc.isDestroyed()) {
+      wc.loadURL(slot.url).catch(() => {});
     }
   }
 
@@ -1019,10 +1068,11 @@ export class Slots {
   }
 
   private async captureViewImage(id: string, rt: RuntimeEntry, targetWidth: number, emit = true): Promise<boolean> {
-    if (rt.view.webContents.isDestroyed() || rt.loading || !this.hostVisible) return false;
+    const wc = rt.view.webContents;
+    if (!wc || wc.isDestroyed() || rt.loading || !this.hostVisible) return false;
     try {
-      const img = await rt.view.webContents.capturePage();
-      if (!this.hostVisible || img.isEmpty()) return false;
+      const img = await wc.capturePage();
+      if (!this.hostVisible || wc.isDestroyed() || img.isEmpty()) return false;
       const size = img.getSize();
       const maxWidth = Math.max(320, Math.min(960, targetWidth));
       const scaled = size.width > maxWidth ? img.resize({ width: maxWidth }) : img;

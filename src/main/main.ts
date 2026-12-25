@@ -38,6 +38,7 @@ import {
 import { Slots, partitionOf } from './slots';
 import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
 import { createSplashWindow, type SplashController } from './splash';
+import { MetricsLogger } from './metricsLogger';
 import { closeTrayMenu, isTrayMenuOpen, isTrayWebContents, openTrayMenu, updateTrayMenu } from './trayMenu';
 import {
   checkForUpdates,
@@ -79,6 +80,8 @@ let splash: SplashController | null = null;
 let tray: Tray | null = null;
 let store: Store;
 let slots: Slots;
+let metricsLogger: MetricsLogger | null = null;
+let lastMetricsLogAt = 0;
 let quitting = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
@@ -351,12 +354,20 @@ function refreshTray(): void {
 // [Metrics & Memory Guard]
 function pollMetrics(): void {
   if (!slots) return;
+  const now = Date.now();
+  const shouldWriteSoakLog = Boolean(metricsLogger) && now - lastMetricsLogAt >= 60_000;
   const guardLimit = store.get().settings.memoryGuardMB;
   const hostActive = isHostActive();
   const trayOpen = isTrayMenuOpen();
-  if (!hostActive && !trayOpen && guardLimit <= 0) return;
+  if (!hostActive && !trayOpen && guardLimit <= 0 && !shouldWriteSoakLog) return;
 
   const metrics = app.getAppMetrics();
+  if (shouldWriteSoakLog) {
+    lastMetricsLogAt = now;
+    metricsLogger?.logMetrics(metrics);
+  }
+  if (!hostActive && !trayOpen && guardLimit <= 0) return;
+
   const byPid = new Map<number, { cpu: number; memMB: number }>();
 
   let appCpu = 0;
@@ -414,7 +425,7 @@ function pollMetrics(): void {
             );
             lastMemoryGuardReload.set(slotId, now);
             memoryGuardHits.delete(slotId);
-            slots.reload(slotId, `Memory Guard (${m.memMB} MB > ${guardLimit} MB)`);
+            slots.enqueueReload(slotId, `Memory Guard (${m.memMB} MB > ${guardLimit} MB)`);
           }
         }
       }
@@ -1444,6 +1455,9 @@ function createWindow(): void {
       );
     },
     onLog: addLog,
+    onProcessCrash: (target, reason, exitCode) => {
+      metricsLogger?.logCrash('render-process-gone', target, reason, exitCode);
+    },
   });
 
   const updateHostVisibility = () => {
@@ -1645,7 +1659,15 @@ function syncCacheTrimTimer(): void {
 }
 
 app.whenReady().then(() => {
-  store = new Store(app.getPath('userData'));
+  const userDataDir = app.getPath('userData');
+  store = new Store(userDataDir);
+  metricsLogger = new MetricsLogger(userDataDir);
+  app.on('child-process-gone', (_event, details) => {
+    const reason = details?.reason ?? 'unknown';
+    const exitCode = details?.exitCode ?? -1;
+    metricsLogger?.logCrash('child-process-gone', details.type, reason, exitCode);
+    addLog('crash', details.type, `Processo auxiliar encerrou (${reason})`);
+  });
   applyLoginItem();
   registerIpc();
   initUpdater((next: UpdateStatus) => {

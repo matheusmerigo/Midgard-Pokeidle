@@ -207,3 +207,18 @@ test('URLs reject credentials and non-web schemes but preserve local ports', () 
   }
   assert.equal(normalizeStreamUrl('kick', 'https://kick.com:8080/foo'), '');
 });
+
+test('Store: cleans only its own orphan .tmp files on startup', () => {
+  const dir = makeTempDir();
+  try {
+    const storeTmp = path.join(dir, 'config.json.1234.1.tmp');
+    const otherTmp = path.join(dir, 'unrelated.tmp');
+    fs.writeFileSync(storeTmp, '{}', 'utf8');
+    fs.writeFileSync(otherTmp, 'keep', 'utf8');
+    new Store(dir);
+    assert.equal(fs.existsSync(storeTmp), false);
+    assert.equal(fs.existsSync(otherTmp), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
