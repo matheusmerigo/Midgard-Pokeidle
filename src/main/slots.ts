@@ -43,7 +43,6 @@ const ECO_TRACKER_DOMAINS = [
 ];
 
 const ECO_SNAPSHOT_INTERVAL_MS = 30_000;
-const INITIAL_SNAP_DELAY_MS = 10_000;
 const ECO_RESIZE_DEBOUNCE_MS = 300;
 const ECO_RAF_INTERVAL_MS = 33; // ~30 FPS cap while Eco mode is active after warmup.
 const ECO_REDUCED_MOTION_CSS =
@@ -109,7 +108,7 @@ interface RuntimeEntry {
   crashed: boolean;
   warming: boolean;
   visible: boolean;
-  initialSnapTimer: ReturnType<typeof setTimeout> | null;
+  visibleSince: number;
   boundsKey: string;
   warmTimer: ReturnType<typeof setTimeout> | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
@@ -167,6 +166,7 @@ export class Slots {
 
   constructor(opts: SlotsOptions) {
     this.win = opts.win;
+    this.hostVisible = opts.win.isVisible() && !opts.win.isMinimized();
     this.getSlot = opts.getSlot;
     this.getSettings = opts.getSettings;
     this.getViewMode = opts.getViewMode;
@@ -406,7 +406,7 @@ export class Slots {
       crashed: false,
       warming: true,
       visible: false,
-      initialSnapTimer: null,
+      visibleSince: 0,
       boundsKey: '',
       warmTimer: null,
       reconnectTimer: null,
@@ -510,7 +510,9 @@ export class Slots {
       rt.loading = false;
       rt.crashed = false;
       this.onChange();
-      this.scheduleInitialSnapshot(id, rt);
+      if (!rt.warming && this.hostVisible && this.rects.get(id)?.ecoPaused) {
+        this.scheduleEcoRefresh();
+      }
     });
     wc.on('render-process-gone', () => {
       if (this.runtimes.get(id) !== rt) return;
@@ -554,10 +556,6 @@ export class Slots {
     if (rt.crashReloadTimer) {
       clearTimeout(rt.crashReloadTimer);
       rt.crashReloadTimer = null;
-    }
-    if (rt.initialSnapTimer) {
-      clearTimeout(rt.initialSnapTimer);
-      rt.initialSnapTimer = null;
     }
     const resumeTimer = this.resumeReloadTimers.get(id);
     if (resumeTimer) {
@@ -831,10 +829,10 @@ export class Slots {
   }
 
   private async captureViewImage(id: string, rt: RuntimeEntry, targetWidth: number, emit = true): Promise<boolean> {
-    if (rt.view.webContents.isDestroyed() || rt.loading) return false;
+    if (rt.view.webContents.isDestroyed() || rt.loading || !this.hostVisible) return false;
     try {
       const img = await rt.view.webContents.capturePage();
-      if (img.isEmpty()) return false;
+      if (!this.hostVisible || img.isEmpty()) return false;
       const size = img.getSize();
       const maxWidth = Math.max(320, Math.min(960, targetWidth));
       const scaled = size.width > maxWidth ? img.resize({ width: maxWidth }) : img;
@@ -852,7 +850,7 @@ export class Slots {
           rect?.ecoPaused &&
           (Math.abs(rect.width - rt.snapW) > 8 || Math.abs(rect.height - rt.snapH) > 8)
         ) {
-          this.scheduleEcoResizeRefresh();
+          this.scheduleEcoRefresh();
         }
         return true;
       }
@@ -888,8 +886,7 @@ export class Slots {
         rt &&
         !rt.loading &&
         !rt.warming &&
-        this.snapshots.has(id) &&
-        (Math.abs(r.width - rt.snapW) > 8 || Math.abs(r.height - rt.snapH) > 8)
+        (!this.snapshots.has(id) || Math.abs(r.width - rt.snapW) > 8 || Math.abs(r.height - rt.snapH) > 8)
       ) {
         stale.add(id);
       }
@@ -897,12 +894,12 @@ export class Slots {
     return stale;
   }
 
-  private scheduleEcoResizeRefresh(): void {
+  private scheduleEcoRefresh(): void {
     if (this.ecoResizeTimer) {
       clearTimeout(this.ecoResizeTimer);
       this.ecoResizeTimer = null;
     }
-    if (!this.hostVisible) return;
+    if (!this.hostVisible || this.getStaleEcoSnapshotIds().size === 0) return;
     this.ecoResizeTimer = setTimeout(() => {
       this.ecoResizeTimer = null;
       if (!this.hostVisible) return;
@@ -921,7 +918,7 @@ export class Slots {
 
   private async refreshEcoSnapshots(onlyIds?: Set<string>): Promise<void> {
     if (this.capturingEco) {
-      if (onlyIds) this.ecoResizePending = true;
+      this.ecoResizePending = true;
       return;
     }
     if (!this.hostVisible) return;
@@ -939,7 +936,10 @@ export class Slots {
 
         rt.view.webContents.setBackgroundThrottling(false);
         this.syncViewBounds(rt, current);
-        if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) continue;
+        if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) {
+          this.applyEco(id);
+          continue;
+        }
         rt.view.setVisible(true);
         await new Promise((r) => setTimeout(r, 250));
         if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) {
@@ -947,9 +947,17 @@ export class Slots {
             rt.visible = false;
             rt.view.setVisible(false);
           }
+          this.applyEco(id);
           continue;
         }
-        if (await this.captureViewImage(id, rt, current.width, false)) updated = true;
+        let ok = await this.captureViewImage(id, rt, current.width, false);
+        if (!ok && this.hostVisible && this.rects.get(id)?.ecoPaused) {
+          await new Promise((r) => setTimeout(r, 250));
+          if (this.hostVisible && this.rects.get(id)?.ecoPaused) {
+            ok = await this.captureViewImage(id, rt, current.width, false);
+          }
+        }
+        if (ok) updated = true;
 
         const after = this.rects.get(id);
         if (!this.hostVisible || !after || after.ecoPaused) {
@@ -965,7 +973,7 @@ export class Slots {
       this.capturingEco = false;
       if (this.ecoResizePending && this.hostVisible) {
         this.ecoResizePending = false;
-        this.scheduleEcoResizeRefresh();
+        this.scheduleEcoRefresh();
       }
     }
   }
@@ -985,51 +993,56 @@ export class Slots {
     this.refresh();
     this.syncEcoTimer();
     if (this.hostVisible && this.getStaleEcoSnapshotIds().size > 0) {
-      this.scheduleEcoResizeRefresh();
+      this.scheduleEcoRefresh();
     } else if (this.rects.size === 0 && this.ecoResizeTimer) {
       clearTimeout(this.ecoResizeTimer);
       this.ecoResizeTimer = null;
     }
   }
 
-  private scheduleInitialSnapshot(id: string, rt: RuntimeEntry): void {
-    if (rt.initialSnapTimer || rt.loading || !this.hostVisible || this.snapshots.has(id)) return;
-    const rect = this.rects.get(id);
-    if (!rect?.ecoPaused) return;
-    rt.initialSnapTimer = setTimeout(() => {
-      rt.initialSnapTimer = null;
-      const latest = this.rects.get(id);
-      if (this.runtimes.get(id) !== rt || rt.loading || !this.hostVisible || !latest?.ecoPaused || this.snapshots.has(id)) {
-        return;
-      }
-      rt.view.webContents.setBackgroundThrottling(false);
-      this.syncViewBounds(rt, latest);
-      rt.view.setVisible(true);
-      rt.initialSnapTimer = setTimeout(() => {
-        rt.initialSnapTimer = null;
-        void this.captureViewImage(id, rt, latest.width).finally(() => {
-          const after = this.rects.get(id);
-          if (!this.hostVisible || !after || after.ecoPaused) {
-            rt.visible = false;
-            rt.view.setVisible(false);
-            this.applyEco(id);
-          }
-        });
-      }, 260);
-    }, INITIAL_SNAP_DELAY_MS);
-  }
-
-  setHostVisible(visible: boolean): void {
-    this.hostVisible = Boolean(visible);
+  setHostVisible(visible: boolean): boolean {
+    const next = Boolean(visible);
+    if (this.hostVisible === next) return false;
+    this.hostVisible = next;
     if (!this.hostVisible) {
       if (this.ecoResizeTimer) {
         clearTimeout(this.ecoResizeTimer);
         this.ecoResizeTimer = null;
       }
       this.ecoResizePending = false;
+    } else {
+      for (const rt of this.runtimes.values()) {
+        rt.snapW = 0;
+        rt.snapH = 0;
+      }
     }
     this.refresh();
     this.syncEcoTimer();
+    if (this.hostVisible) this.scheduleEcoRefresh();
+    return true;
+  }
+
+  private captureAndHideView(id: string, rt: RuntimeEntry, width: number, retryOnEmpty: boolean): void {
+    if (Date.now() - rt.visibleSince < 300) {
+      rt.view.setVisible(false);
+      this.applyEco(id);
+      if (retryOnEmpty) this.scheduleEcoRefresh();
+      return;
+    }
+    void this.captureViewImage(id, rt, width)
+      .then((ok) => {
+        if (!ok && retryOnEmpty && this.hostVisible && this.rects.get(id)?.ecoPaused && !this.snapshots.has(id)) {
+          this.scheduleEcoRefresh();
+        }
+      })
+      .finally(() => {
+        if (this.runtimes.get(id) !== rt) return;
+        const latest = this.rects.get(id);
+        if (!this.hostVisible || !latest || (latest.ecoPaused && !rt.warming)) {
+          rt.view.setVisible(false);
+          this.applyEco(id);
+        }
+      });
   }
 
   refresh(): void {
@@ -1040,39 +1053,30 @@ export class Slots {
         this.syncViewBounds(rt, rect);
         if (!rt.visible) {
           rt.visible = true;
+          rt.visibleSince = Date.now();
           rt.view.setVisible(true);
           this.applyEco(id);
         }
       } else if (rect && shouldPauseEco) {
         if (rt.visible) {
           rt.visible = false;
-          void this.captureViewImage(id, rt, rect.width).finally(() => {
-            const latest = this.rects.get(id);
-            if (!this.hostVisible || !latest || (latest.ecoPaused && !rt.warming)) {
-              rt.view.setVisible(false);
-              this.applyEco(id);
-            }
-          });
-        } else {
-          this.scheduleInitialSnapshot(id, rt);
+          this.captureAndHideView(id, rt, rect.width, true);
+        } else if (!this.snapshots.has(id)) {
+          this.scheduleEcoRefresh();
         }
       } else if (rt.visible) {
         rt.visible = false;
-        this.applyEco(id);
         const slot = this.getSlot(id);
         if (this.hostVisible && slot?.ecoMode === 'eco') {
           const width = rt.view.getBounds().width || 640;
-          void this.captureViewImage(id, rt, width).finally(() => {
-            const latest = this.rects.get(id);
-            if (!this.hostVisible || !latest || latest.ecoPaused) {
-              rt.view.setVisible(false);
-            }
-          });
+          this.captureAndHideView(id, rt, width, false);
         } else {
           rt.view.setVisible(false);
+          this.applyEco(id);
         }
       } else if (this.capturingEco) {
         rt.view.setVisible(false);
+        this.applyEco(id);
       }
     }
   }

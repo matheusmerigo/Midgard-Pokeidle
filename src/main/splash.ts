@@ -42,7 +42,7 @@ export function createSplashWindow(
     alwaysOnTop: true,
     center: true,
     show: false,
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#00000000',
     icon,
     webPreferences: {
       sandbox: true,

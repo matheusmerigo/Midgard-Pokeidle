@@ -102,6 +102,7 @@ function syncEcoIdleTimer(): void {
   if (ui.activePage !== 'workspace' || ui.viewMode !== 'grid' || !ui.activeSlotId) return;
   const active = allSlots.find((s) => s.id === ui.activeSlotId);
   if (!active || active.ecoMode !== 'eco') return;
+  if (!slots || !slots.isRunning(active.id)) return;
 
   const targetId = active.id;
   ecoIdleTimer = setTimeout(() => {
@@ -247,7 +248,7 @@ function createTray(): void {
   tray.on('click', () => {
     closeTrayMenu();
     if (!win || win.isDestroyed()) return;
-    if (win.isVisible()) win.hide();
+    if (win.isVisible() && !win.isMinimized()) win.hide();
     else showWindow();
   });
   tray.on('right-click', () => {
@@ -886,13 +887,19 @@ function createWindow(): void {
     });
   }
 
+  const validWidth = typeof savedBounds?.width === 'number' && savedBounds.width >= 400 ? savedBounds.width : 1320;
+  const validHeight = typeof savedBounds?.height === 'number' && savedBounds.height >= 300 ? savedBounds.height : 820;
+  const validPos =
+    typeof savedBounds?.x === 'number' &&
+    typeof savedBounds?.y === 'number' &&
+    savedBounds.x > -10000 &&
+    savedBounds.y > -10000;
+
   win = new BrowserWindow({
     title: 'Midgard',
-    width: savedBounds?.width ?? 1320,
-    height: savedBounds?.height ?? 820,
-    ...(typeof savedBounds?.x === 'number' && typeof savedBounds?.y === 'number'
-      ? { x: savedBounds.x, y: savedBounds.y }
-      : {}),
+    width: validWidth,
+    height: validHeight,
+    ...(validPos ? { x: savedBounds!.x, y: savedBounds!.y } : {}),
     minWidth: 960,
     minHeight: 600,
     show: false,
@@ -910,6 +917,7 @@ function createWindow(): void {
 
   if (process.platform === 'win32') {
     win.hookWindowMessage(0x00a1, (wParam) => {
+      if (quitting) return;
       const hitTest = wParam.length >= 4 ? wParam.readUInt32LE(0) : 0;
       if (hitTest !== 2) return;
       const cur = store.get().ui;
@@ -929,7 +937,7 @@ function createWindow(): void {
       clearTimeout(boundsSaveTimer);
       boundsSaveTimer = null;
     }
-    if (!win || win.isDestroyed()) return;
+    if (!win || win.isDestroyed() || win.isMinimized()) return;
     const isMax = win.isMaximized();
     const prev = store.get().ui.windowBounds;
     const normal = isMax ? win.getNormalBounds() : win.getBounds();
@@ -978,19 +986,26 @@ function createWindow(): void {
   const updateHostVisibility = () => {
     if (!win || win.isDestroyed()) return;
     const visible = win.isVisible() && !win.isMinimized();
-    slots.setHostVisible(visible);
-    if (visible) pushState(true);
+    if (slots.setHostVisible(visible) && visible) pushState(true);
   };
 
   win.on('show', updateHostVisibility);
   win.on('hide', updateHostVisibility);
   win.on('minimize', updateHostVisibility);
-  win.on('restore', updateHostVisibility);
+  win.on('restore', () => {
+    updateHostVisibility();
+    if (win && !win.isDestroyed() && win.isMinimized()) {
+      setImmediate(updateHostVisibility);
+    }
+  });
+  win.on('focus', updateHostVisibility);
   win.on('maximize', () => {
+    updateHostVisibility();
     persistWindowBounds();
     win?.webContents.send('midgard:maximized', true);
   });
   win.on('unmaximize', () => {
+    updateHostVisibility();
     persistWindowBounds();
     win?.webContents.send('midgard:maximized', false);
   });

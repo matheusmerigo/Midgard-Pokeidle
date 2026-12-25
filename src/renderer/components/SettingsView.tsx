@@ -31,22 +31,25 @@ function SettingToggleButton({ checked, onClick, label }: { checked: boolean; on
 
 export function SettingsView({ snapshot }: SettingsViewProps) {
   const { settings } = snapshot;
-  const [twitchText, setTwitchText] = useState((settings.twitchChannels || []).join(', '));
-  const [kickText, setKickText] = useState((settings.kickChannels || []).join(', '));
+  const twitchJoined = (settings.twitchChannels || []).join(', ');
+  const kickJoined = (settings.kickChannels || []).join(', ');
+  const [twitchText, setTwitchText] = useState(twitchJoined);
+  const [kickText, setKickText] = useState(kickJoined);
 
   useEffect(() => {
-    setTwitchText((settings.twitchChannels || []).join(', '));
-  }, [settings.twitchChannels]);
+    setTwitchText(twitchJoined);
+  }, [twitchJoined]);
 
   useEffect(() => {
-    setKickText((settings.kickChannels || []).join(', '));
-  }, [settings.kickChannels]);
+    setKickText(kickJoined);
+  }, [kickJoined]);
 
   const saveChannels = (key: 'twitchChannels' | 'kickChannels', raw: string) => {
     const list = raw
       .split(/[,\n]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+    if (list.join(', ') === (key === 'twitchChannels' ? twitchJoined : kickJoined)) return;
     void window.midgard.updateSettings({ [key]: list });
   };
 

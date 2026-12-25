@@ -117,6 +117,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
   const renderSlotCard = (slot: Slot, focusMode: boolean) => {
     const rt = snapshot.runtime[slot.id];
     const running = Boolean(rt);
+    const isMuted = slot.muted || snapshot.settings.muteAll;
     const isActive = activeSlot?.id === slot.id;
     const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !isActive && !rt?.warming;
     const snapUrl = ecoSnapshots[slot.id];
@@ -189,10 +190,10 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
             <button
               type="button"
               onClick={() => void window.midgard.toggleSlotMute(slot.id)}
-              title={slot.muted ? 'Ativar som' : 'Silenciar'}
+              title={isMuted ? 'Ativar som' : 'Silenciar'}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              {slot.muted ? (
+              {isMuted ? (
                 <Icon icon="solar:volume-cross-bold-duotone" className="w-3.5 h-3.5 text-white/35" />
               ) : (
                 <Icon icon="solar:volume-loud-bold-duotone" className="w-3.5 h-3.5 text-cyan-400" />

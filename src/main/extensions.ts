@@ -147,10 +147,17 @@ export async function searchChromeWebStore(query: string): Promise<WebStoreSearc
   try {
     searchWin.webContents.setAudioMuted(true);
     const searchUrl = `https://chromewebstore.google.com/search/${encodeURIComponent(trimmed)}`;
-    await Promise.race([
-      searchWin.loadURL(searchUrl),
-      new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
-    ]);
+    let loadTimeout: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        searchWin.loadURL(searchUrl),
+        new Promise<void>((resolve) => {
+          loadTimeout = setTimeout(resolve, 10_000);
+        }),
+      ]);
+    } finally {
+      if (loadTimeout) clearTimeout(loadTimeout);
+    }
 
     const results = (await searchWin.webContents.executeJavaScript(`
       new Promise((resolve) => {

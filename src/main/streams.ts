@@ -46,7 +46,7 @@ export class StreamManager {
   private readonly authInflight = new Map<string, Promise<{ twitch: boolean; kick: boolean }>>();
   private readonly syncSeq = new Map<string, number>();
   private readonly liveChannelCache = new Map<'twitch' | 'kick', { key: string; url: string | null; at: number }>();
-  private readonly liveResolveInflight = new Map<'twitch' | 'kick', Promise<string | null>>();
+  private readonly liveResolveInflight = new Map<'twitch' | 'kick', { key: string; promise: Promise<string | null> }>();
   private checkTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(opts: StreamManagerOptions) {
@@ -220,7 +220,7 @@ export class StreamManager {
     }
 
     const inflight = this.liveResolveInflight.get(platform);
-    if (inflight) return inflight;
+    if (inflight && inflight.key === cacheKey) return inflight.promise;
 
     const job = (async () => {
       const results = await Promise.all(list.map((candidate) => this.isChannelLive(platform, candidate)));
@@ -229,11 +229,11 @@ export class StreamManager {
       this.liveChannelCache.set(platform, { key: cacheKey, url: chosen, at: Date.now() });
       return chosen;
     })().finally(() => {
-      if (this.liveResolveInflight.get(platform) === job) {
+      if (this.liveResolveInflight.get(platform)?.promise === job) {
         this.liveResolveInflight.delete(platform);
       }
     });
-    this.liveResolveInflight.set(platform, job);
+    this.liveResolveInflight.set(platform, { key: cacheKey, promise: job });
     return job;
   }
 
@@ -489,18 +489,20 @@ export class StreamManager {
     if (!slot) return;
     const auth = await this.refreshAuth(id);
     if (this.opts.hostWin.isDestroyed()) return;
+    const latest = this.opts.getSlot(id);
+    if (!latest) return;
     const loggedIn = auth[platform];
     const fallbackUrl = platform === 'twitch' ? 'https://www.twitch.tv' : 'https://kick.com';
     const settings = this.opts.getSettings();
     const firstGlobal = (platform === 'twitch' ? settings.twitchChannels : settings.kickChannels)[0];
     const resolvedGlobal = firstGlobal ? this.normalizeChannelUrl(platform, firstGlobal) : null;
-    const targetUrl = overrideUrl || (platform === 'twitch' ? slot.twitchUrl : slot.kickUrl) || resolvedGlobal || fallbackUrl;
+    const targetUrl = overrideUrl || (platform === 'twitch' ? latest.twitchUrl : latest.kickUrl) || resolvedGlobal || fallbackUrl;
     const desiredUrl = !loggedIn && platform === 'twitch' ? 'https://www.twitch.tv/login' : targetUrl;
     const key = `${id}:${platform}`;
     const existing = this.windows.get(key);
 
     if (!existing || existing.isDestroyed()) {
-      this.createWindow(id, platform, slot.name, desiredUrl, true);
+      this.createWindow(id, platform, latest.name, desiredUrl, true);
       return;
     }
 

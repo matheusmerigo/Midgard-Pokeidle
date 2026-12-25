@@ -32,6 +32,14 @@ export function AccountsView({
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
 
+  const groupSlots =
+    snapshot.groups.length === 0
+      ? snapshot.slots
+      : snapshot.slots.filter((s) => s.groupId === snapshot.ui.activeGroupId);
+  const draggedIdx = draggedId ? groupSlots.findIndex((s) => s.id === draggedId) : -1;
+  const showPreviewAt = (idx: number) =>
+    draggedId !== null && dropIndex === idx && idx !== draggedIdx && idx !== draggedIdx + 1;
+
   const commitRenameGroup = () => {
     if (!editingGroupId) return;
     const trimmed = editingGroupName.trim();
@@ -176,10 +184,6 @@ export function AccountsView({
             setDropIndex(null);
             return;
           }
-          const groupSlots =
-            snapshot.groups.length === 0
-              ? snapshot.slots
-              : snapshot.slots.filter((s) => s.groupId === snapshot.ui.activeGroupId);
           const fromIndex = groupSlots.findIndex((s) => s.id === draggedId);
           if (fromIndex !== -1) {
             const targetIndex = fromIndex < dropIndex ? dropIndex - 1 : dropIndex;
@@ -191,27 +195,16 @@ export function AccountsView({
           setDropIndex(null);
         }}
       >
-        {(() => {
-          const groupSlots =
-            snapshot.groups.length === 0
-              ? snapshot.slots
-              : snapshot.slots.filter((s) => s.groupId === snapshot.ui.activeGroupId);
-          if (groupSlots.length === 0) {
-            return (
-              <div className="rounded-md bg-[#141414] border border-white/[0.06] p-10 text-center text-xs text-white/45">
-                Nenhuma conta neste grupo. Clique em <strong>Nova conta</strong> para adicionar.
-              </div>
-            );
-          }
-          const draggedIdx = draggedId ? groupSlots.findIndex((s) => s.id === draggedId) : -1;
-          const showPreviewAt = (idx: number) =>
-            draggedId !== null && dropIndex === idx && idx !== draggedIdx && idx !== draggedIdx + 1;
-
-          return (
+        {groupSlots.length === 0 ? (
+          <div className="rounded-md bg-[#141414] border border-white/[0.06] p-10 text-center text-xs text-white/45">
+            Nenhuma conta neste grupo. Clique em <strong>Nova conta</strong> para adicionar.
+          </div>
+        ) : (
             <>
               {groupSlots.map((slot, index) => {
                 const rt = snapshot.runtime[slot.id];
                 const running = Boolean(rt);
+                const isMuted = slot.muted || snapshot.settings.muteAll;
                 const isDragging = draggedId === slot.id;
                 return (
                   <div key={slot.id} className="space-y-3">
@@ -324,10 +317,10 @@ export function AccountsView({
                   <button
                     type="button"
                     onClick={() => void window.midgard.toggleSlotMute(slot.id)}
-                    title={slot.muted ? 'Ativar som' : 'Silenciar'}
+                    title={isMuted ? 'Ativar som' : 'Silenciar'}
                     className="mg-btn-icon"
                   >
-                    {slot.muted ? (
+                    {isMuted ? (
                       <Icon icon="solar:volume-cross-bold-duotone" className="w-[18px] h-[18px] text-white/35" />
                     ) : (
                       <Icon icon="solar:volume-loud-bold-duotone" className="w-[18px] h-[18px] text-cyan-400" />
@@ -431,12 +424,12 @@ export function AccountsView({
                 <div className="h-[62px] rounded-md border-2 border-dashed border-white/25 bg-[#0A0A0A]/40 pointer-events-none" />
               )}
             </>
-          );
-        })()}
+        )}
       </div>
 
       {groupModal && (
         <GroupNameModal
+          key={groupModal.id ?? 'create'}
           mode={groupModal.mode}
           initialName={groupModal.initialName}
           onSubmit={async (name) => {

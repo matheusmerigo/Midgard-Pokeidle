@@ -109,7 +109,7 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
     if (isGroupScope) {
       const targetMuted = !allMuted;
       for (const s of groupSlots) {
-        if (s.muted !== targetMuted) {
+        if ((s.muted || snapshot.settings.muteAll) !== targetMuted) {
           void window.midgard.toggleSlotMute(s.id);
         }
       }
@@ -122,12 +122,16 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
     if (isGroupScope) {
       const nextEco = ECO_ORDER[(ECO_ORDER.indexOf(refEco) + 1) % ECO_ORDER.length];
       for (const s of groupSlots) {
-        void window.midgard.updateSlot(s.id, { ecoMode: nextEco });
+        if (s.ecoMode !== nextEco) {
+          void window.midgard.updateSlot(s.id, { ecoMode: nextEco });
+        }
       }
       return;
     }
     if (activeSlot) void window.midgard.cycleEcoMode(activeSlot.id);
   };
+
+  const hasTargets = isGroupScope ? groupSlots.length > 0 : Boolean(activeSlot);
 
   return (
     <aside className="w-10 shrink-0 pt-0 pb-0 flex flex-col items-center justify-between select-none">
@@ -156,13 +160,9 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
       </nav>
 
       <div className="flex flex-col items-center gap-2 w-full">
-        {(() => {
-          const hasTargets = isGroupScope ? groupSlots.length > 0 : Boolean(activeSlot);
-          return (
-            <>
-              <button
-                type="button"
-                onClick={handleTogglePower}
+        <button
+          type="button"
+          onClick={handleTogglePower}
                 disabled={!hasTargets}
                 title={
                   isGroupScope
@@ -251,10 +251,7 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
                 <Icon icon="solar:widget-4-bold-duotone" className="w-[18px] h-[18px]" />
               </button>
 
-              <div className="w-5 h-px bg-white/[0.06]" />
-            </>
-          );
-        })()}
+        <div className="w-5 h-px bg-white/[0.06]" />
 
         <button
           type="button"

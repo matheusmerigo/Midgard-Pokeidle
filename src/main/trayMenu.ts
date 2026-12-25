@@ -191,9 +191,14 @@ export function updateTrayMenu(state: TrayMenuState): void {
     const bounds = trayWin.getBounds();
     const nextHeight = computeMenuHeight(visibleCount);
     if (bounds.height !== nextHeight) {
+      const wa = screen.getDisplayMatching(bounds).workArea;
+      const clampedY = Math.max(
+        wa.y + 8,
+        Math.min(wa.y + wa.height - nextHeight - 8, bounds.y + (bounds.height - nextHeight)),
+      );
       trayWin.setBounds({
         x: bounds.x,
-        y: bounds.y + (bounds.height - nextHeight),
+        y: clampedY,
         width: bounds.width,
         height: nextHeight,
       });
@@ -204,7 +209,7 @@ export function updateTrayMenu(state: TrayMenuState): void {
   const inner = renderInnerHtml(state, logoDataUrl);
   void trayWin.webContents
     .executeJavaScript(
-      `(() => { const p = document.getElementById('panel'); if (p) p.innerHTML = ${JSON.stringify(inner)}; })()`,
+      `(() => { const p = document.getElementById('panel'); if (!p) return; const prev = p.querySelector('.slots'); const scrollTop = prev ? prev.scrollTop : 0; p.innerHTML = ${JSON.stringify(inner)}; if (scrollTop) { const next = p.querySelector('.slots'); if (next) next.scrollTop = scrollTop; } })()`,
       true,
     )
     .catch(() => {});

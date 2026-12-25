@@ -7,11 +7,11 @@
 
 ## Structure
 
-- `src/main/` — Electron main process (`main.ts`), isolated `WebContentsView` & stream manager (`slots.ts`), JSON config store (`store.ts`), and popup menu (`popup.ts`)
-- `src/preload/` — Context-isolated preload scripts (`preload.ts`, `slotPreload.ts`, `streamPreload.ts`, `popupPreload.ts`)
+- `src/main/` — Electron main process (`main.ts`), isolated `WebContentsView` manager (`slots.ts`), stream watcher/player (`streams.ts`), Chrome extension installer (`extensions.ts`), splash window (`splash.ts`), tray menu (`trayMenu.ts`), and JSON config store (`store.ts`)
+- `src/preload/` — Context-isolated preload scripts (`preload.ts`, `slotPreload.ts`, `streamPreload.ts`, `trayPreload.ts`)
 - `src/renderer/` — React UI (`App.tsx`, `components/`, `index.css`)
 - `src/shared/types.ts` — Shared IPC and config types
-- `assets/` — App icons and logo (`avatar.png`, `icon.png`, `logo.png`)
+- `assets/` — App icons, logo, and splash frames (`avatar.png`, `icon.png`, `logo.png`, `splash-25.png`, `splash-50.png`, `splash-75.png`, `splash-100.png`)
 
 ## Commands
 
