@@ -9,6 +9,9 @@ export interface WebStoreSearchResult {
 }
 
 const WEBSTORE_ID_RE = /(?:\/detail\/(?:[^/?#]+\/)?|^)([a-p]{32})(?:[/?#]|$)/i;
+const MAX_CRX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_CRX_ENTRIES = 2000;
+const MAX_CRX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
 
 export function extractWebStoreId(input: string): string | null {
   const match = WEBSTORE_ID_RE.exec(input.trim());
@@ -45,23 +48,27 @@ function extractZipFromCrx(buffer: Buffer): Buffer {
   if (buffer.length < 16) {
     throw new Error('Arquivo CRX inválido ou vazio.');
   }
-
-  let zipOffset = -1;
-  if (buffer.toString('ascii', 0, 4) === 'Cr24') {
-    const version = buffer.readUInt32LE(4);
-    if (version === 3) {
-      zipOffset = 12 + buffer.readUInt32LE(8);
-    } else if (version === 2) {
-      zipOffset = 16 + buffer.readUInt32LE(8) + buffer.readUInt32LE(12);
-    }
+  if (buffer.toString('ascii', 0, 4) !== 'Cr24') {
+    throw new Error('Formato CRX inválido (cabeçalho Cr24 ausente).');
   }
 
-  if (zipOffset < 0 || zipOffset + 4 > buffer.length || buffer[zipOffset] !== 0x50 || buffer[zipOffset + 1] !== 0x4b) {
-    const pkIndex = buffer.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
-    if (pkIndex < 0) {
-      throw new Error('Formato CRX não reconhecido.');
-    }
-    zipOffset = pkIndex;
+  const version = buffer.readUInt32LE(4);
+  let zipOffset = -1;
+  if (version === 3) {
+    zipOffset = 12 + buffer.readUInt32LE(8);
+  } else if (version === 2) {
+    zipOffset = 16 + buffer.readUInt32LE(8) + buffer.readUInt32LE(12);
+  } else {
+    throw new Error(`Versão CRX não suportada (${version}).`);
+  }
+
+  if (
+    zipOffset < 12 ||
+    zipOffset + 4 > buffer.length ||
+    buffer[zipOffset] !== 0x50 ||
+    buffer[zipOffset + 1] !== 0x4b
+  ) {
+    throw new Error('Payload ZIP do CRX inválido.');
   }
 
   return buffer.subarray(zipOffset);
@@ -83,14 +90,46 @@ export async function installChromeWebStoreExtension(
     return { id: extId, name, path: targetDir };
   }
 
+  const chromeVersion = process.versions.chrome || '130.0.0.0';
   const crxUrl =
-    `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=130.0.0.0&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
+    `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
   const res = await net.fetch(crxUrl, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) {
     throw new Error(`Falha ao baixar extensão (HTTP ${res.status}).`);
   }
 
-  const crxBuffer = Buffer.from(await res.arrayBuffer());
+  const contentLength = Number(res.headers.get('content-length') || 0);
+  if (contentLength > MAX_CRX_DOWNLOAD_BYTES) {
+    throw new Error('Extensão excede o limite máximo permitido (25 MB).');
+  }
+
+  let crxBuffer: Buffer;
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks: Buffer[] = [];
+    let downloaded = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        downloaded += value.byteLength;
+        if (downloaded > MAX_CRX_DOWNLOAD_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error('Extensão excede o limite máximo permitido (25 MB).');
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    crxBuffer = Buffer.concat(chunks, downloaded);
+  } else {
+    crxBuffer = Buffer.from(await res.arrayBuffer());
+    if (crxBuffer.length > MAX_CRX_DOWNLOAD_BYTES) {
+      throw new Error('Extensão excede o limite máximo permitido (25 MB).');
+    }
+  }
   const zipBuffer = extractZipFromCrx(crxBuffer);
 
   fs.mkdirSync(extensionsRootDir, { recursive: true });
@@ -98,14 +137,34 @@ export async function installChromeWebStoreExtension(
   try {
     const AdmZip = require('adm-zip') as typeof import('adm-zip');
     const zip = new AdmZip(zipBuffer);
+    const entries = zip.getEntries();
+    if (entries.length > MAX_CRX_ENTRIES) {
+      throw new Error('Extensão contém arquivos demais.');
+    }
     const stageBase = path.resolve(stageDir);
-    for (const entry of zip.getEntries()) {
+    fs.mkdirSync(stageBase, { recursive: true });
+    let actualTotalSize = 0;
+    for (const entry of entries) {
       const resolved = path.resolve(stageBase, entry.entryName);
       if (resolved !== stageBase && !resolved.startsWith(stageBase + path.sep)) {
         throw new Error('Arquivo CRX contém caminho inválido.');
       }
+      if (entry.isDirectory) {
+        fs.mkdirSync(resolved, { recursive: true });
+        continue;
+      }
+      const declaredSize = Math.max(0, entry.header.size || 0);
+      if (declaredSize > MAX_CRX_UNCOMPRESSED_BYTES || actualTotalSize + declaredSize > MAX_CRX_UNCOMPRESSED_BYTES) {
+        throw new Error('Extensão descompactada excede o limite permitido (50 MB).');
+      }
+      const data = entry.getData();
+      actualTotalSize += data.length;
+      if (actualTotalSize > MAX_CRX_UNCOMPRESSED_BYTES) {
+        throw new Error('Extensão descompactada excede o limite permitido (50 MB).');
+      }
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, data);
     }
-    zip.extractAllTo(stageDir, true);
     if (!fs.existsSync(path.join(stageDir, 'manifest.json'))) {
       throw new Error('Extensão baixada não contém manifest.json.');
     }

@@ -4,7 +4,25 @@ import type { AppSnapshot, Slot } from '../../shared/types';
 import { BroomIcon, type ConfirmRequest } from './ConfirmModal';
 import { GroupNameModal } from './GroupNameModal';
 import { getStreamIconClass } from '../streamHelpers';
-import { useMetrics } from '../metricsStore';
+import { useSlotMetrics } from '../metricsStore';
+import type { SlotMetrics } from '../../shared/types';
+
+function SlotMetricsBadge({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
+  const slotMetric = useSlotMetrics(slotId) ?? fallback;
+  return (
+    <div className="hidden sm:inline-flex items-center gap-2 rounded-md bg-[#1A1A1A] border border-white/[0.08] px-2.5 h-7 text-xs text-white/70 tabular-nums shrink-0">
+      <span className="inline-flex items-center gap-1.5">
+        <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+        <strong className="text-white font-medium w-[34px] text-right">{slotMetric.cpuPercent.toFixed(1)}%</strong>
+      </span>
+      <span className="text-white/20">|</span>
+      <span className="inline-flex items-center gap-1.5">
+        <Icon icon="solar:server-square-bold-duotone" className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+        <strong className="text-white font-medium w-[46px] text-right">{slotMetric.memoryMB} MB</strong>
+      </span>
+    </div>
+  );
+}
 
 interface AccountsViewProps {
   snapshot: AppSnapshot;
@@ -27,7 +45,6 @@ export function AccountsView({
   onSelectGroup,
   onRequestConfirm,
 }: AccountsViewProps) {
-  const metrics = useMetrics();
   const [groupModal, setGroupModal] = useState<{ mode: 'create' | 'rename'; id?: string; initialName?: string } | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState('');
@@ -252,27 +269,7 @@ export function AccountsView({
                           >
                             {slot.name}
                           </button>
-                          {rt && (() => {
-                            const slotMetric = metrics.slots[slot.id] ?? rt;
-                            return (
-                            <div className="hidden sm:inline-flex items-center gap-2 rounded-md bg-[#1A1A1A] border border-white/[0.08] px-2.5 h-7 text-xs text-white/70 tabular-nums shrink-0">
-                              <span className="inline-flex items-center gap-1.5">
-                                <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                                <strong className="text-white font-medium w-[34px] text-right">{slotMetric.cpuPercent.toFixed(1)}%</strong>
-                              </span>
-                              <span className="text-white/20">|</span>
-                              <span className="inline-flex items-center gap-1.5">
-                                <Icon icon="solar:server-square-bold-duotone" className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-                                <strong className="text-white font-medium w-[46px] text-right">{slotMetric.memoryMB} MB</strong>
-                              </span>
-                            </div>
-                            );
-                          })()}
-                          {slot.proxy && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-300 border border-sky-500/20 shrink-0">
-                              Proxy
-                            </span>
-                          )}
+                          {rt && <SlotMetricsBadge slotId={slot.id} fallback={rt} />}
                         </div>
                       </div>
 

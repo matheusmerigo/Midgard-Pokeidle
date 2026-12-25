@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '@iconify/react';
+import { MAX_CACHE_CLEAN_MINUTES } from '../../shared/types';
 
 interface CacheCleanModalProps {
   minutes: number;
@@ -19,7 +20,7 @@ export function CacheCleanModal({ minutes, onClose }: CacheCleanModalProps) {
   }, [onClose]);
 
   const setMinutes = (next: number) => {
-    const clamped = Math.max(0, Math.round(next) || 0);
+    const clamped = Math.min(MAX_CACHE_CLEAN_MINUTES, Math.max(0, Math.round(next) || 0));
     if (clamped > 0) setLastEnabledMinutes(clamped);
     void window.midgard.updateSettings({ autoCacheCleanMinutes: clamped });
   };
@@ -92,6 +93,7 @@ export function CacheCleanModal({ minutes, onClose }: CacheCleanModalProps) {
               <input
                 type="number"
                 min={0}
+                max={MAX_CACHE_CLEAN_MINUTES}
                 step={30}
                 value={minutes}
                 onChange={(e) => setMinutes(Number(e.target.value))}

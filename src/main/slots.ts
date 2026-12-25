@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, WebContentsView, nativeImage, net, session, type NativeImage, type WebContents } from 'electron';
+import { BrowserWindow, WebContentsView, nativeImage, net, powerMonitor, session, type NativeImage, type WebContents } from 'electron';
 import type {
   ActivityLogItem,
   LayoutRect,
@@ -56,6 +56,7 @@ const ECO_TRACKER_DOMAINS = [
 ];
 
 const ECO_SNAPSHOT_INTERVAL_MS = 30_000;
+const ECO_AFK_IDLE_SECONDS = 120;
 const ECO_RESIZE_DEBOUNCE_MS = 300;
 const ECO_RAF_VISIBLE_INTERVAL_MS = 33; // ~30 FPS cap while visible in Eco mode after warmup.
 const ECO_RAF_HIDDEN_INTERVAL_MS = 67; // ~15 FPS cap while hidden in background in Eco mode.
@@ -63,41 +64,67 @@ const ECO_REDUCED_MOTION_CSS =
   '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }';
 const POKEIDLE_DARK_BG_CSS = 'html, body { background-color: #0A0A0A !important; }';
 
-// Idempotent main-world rAF throttle; uses negative synthetic IDs to avoid colliding with native IDs.
+// Idempotent main-world rAF throttle sharing one timer and one native rAF per frame.
 const ECO_RAF_SCRIPT = `
   (() => {
     if (!window.__midgardEco) {
       const nativeRaf = window.requestAnimationFrame.bind(window);
       const nativeCancel = window.cancelAnimationFrame.bind(window);
-      const pending = new Map();
+      const queue = new Map();
       const state = { intervalMs: 0 };
+      let timerId = null;
+      let rafId = null;
       let lastRun = 0;
       let nextId = -1;
+
+      const flush = (ts) => {
+        rafId = null;
+        lastRun = ts;
+        const ids = Array.from(queue.keys());
+        for (let i = 0; i < ids.length; i++) {
+          const id = ids[i];
+          const cb = queue.get(id);
+          if (!cb) continue;
+          queue.delete(id);
+          try {
+            cb(ts);
+          } catch (err) {
+            console.error(err);
+          }
+        }
+        if (queue.size > 0) schedule();
+      };
+
+      const schedule = () => {
+        if (timerId !== null || rafId !== null || queue.size === 0) return;
+        const wait = Math.max(0, state.intervalMs - (performance.now() - lastRun));
+        timerId = window.setTimeout(() => {
+          timerId = null;
+          if (queue.size === 0) return;
+          rafId = nativeRaf(flush);
+        }, wait);
+      };
 
       window.requestAnimationFrame = (cb) => {
         if (state.intervalMs <= 0) return nativeRaf(cb);
         const id = nextId--;
-        const wait = Math.max(0, state.intervalMs - (performance.now() - lastRun));
-        const entry = { timer: undefined, raf: undefined };
-        pending.set(id, entry);
-        entry.timer = window.setTimeout(() => {
-          entry.timer = undefined;
-          if (!pending.has(id)) return;
-          entry.raf = nativeRaf((ts) => {
-            pending.delete(id);
-            lastRun = ts;
-            cb(ts);
-          });
-        }, wait);
+        queue.set(id, cb);
+        schedule();
         return id;
       };
 
       window.cancelAnimationFrame = (id) => {
-        const entry = pending.get(id);
-        if (entry) {
-          pending.delete(id);
-          if (entry.timer !== undefined) window.clearTimeout(entry.timer);
-          if (entry.raf !== undefined) nativeCancel(entry.raf);
+        if (queue.delete(id)) {
+          if (queue.size === 0) {
+            if (timerId !== null) {
+              window.clearTimeout(timerId);
+              timerId = null;
+            }
+            if (rafId !== null) {
+              nativeCancel(rafId);
+              rafId = null;
+            }
+          }
           return;
         }
         nativeCancel(id);
@@ -212,7 +239,6 @@ export class Slots {
       isSlotRunning: (id) => this.runtimes.has(id),
       getRunningIds: () => [...this.runtimes.keys()],
       preparePartition: (slotId, partition) => this.prepareSession(slotId, partition),
-      applyProxy: (id) => this.applyProxy(id),
       partitionOf,
       getWindowIcon,
       onChange: this.onChange,
@@ -323,17 +349,6 @@ export class Slots {
     });
   }
 
-  async applyProxy(id: string): Promise<void> {
-    const slot = this.getSlot(id);
-    if (!slot) return;
-    const ses = session.fromPartition(partitionOf(id));
-    if (slot.proxy) {
-      await ses.setProxy({ proxyRules: slot.proxy }).catch(() => {});
-    } else {
-      await ses.setProxy({ mode: 'direct' }).catch(() => {});
-    }
-  }
-
   // [Extensions & Scripts]
   clearSlotExtensionsCache(id: string): void {
     this.loadedExtensions.delete(id);
@@ -383,7 +398,7 @@ export class Slots {
         continue;
       }
       try {
-        const loaded = await ses.extensions.loadExtension(ext.path, { allowFileAccess: true });
+        const loaded = await ses.extensions.loadExtension(ext.path, { allowFileAccess: false });
         loadedMap.set(ext.path, loaded.id);
       } catch {
         this.onLog('crash', slot.name, `Falha ao carregar extensão "${ext.name}"`);
@@ -394,17 +409,32 @@ export class Slots {
   private injectScripts(id: string, rt: RuntimeEntry, wc: WebContents): void {
     const slot = this.getSlot(id);
     const enabledScripts = (slot?.scripts ?? []).filter((s) => s.enabled);
-    if (enabledScripts.length === 0 || wc.isDestroyed()) return;
+    if (!slot || enabledScripts.length === 0 || wc.isDestroyed()) return;
+    let allowedOrigin = '';
+    try {
+      allowedOrigin = new URL(slot.url).origin;
+    } catch {
+      return;
+    }
+    const matchesOrigin = () => {
+      try {
+        return new URL(wc.getURL()).origin === allowedOrigin;
+      } catch {
+        return false;
+      }
+    };
+    if (!matchesOrigin()) return;
+
     for (const script of enabledScripts) {
       void fs.promises
         .readFile(script.path, 'utf8')
         .then((code) => {
-          if (this.runtimes.get(id) === rt && !wc.isDestroyed() && code.trim()) {
+          if (this.runtimes.get(id) === rt && !wc.isDestroyed() && matchesOrigin() && code.trim()) {
             void wc.executeJavaScript(code, true).catch(() => {});
           }
         })
         .catch(() => {
-          if (slot) this.onLog('crash', slot.name, `Falha ao ler script "${script.name}"`);
+          this.onLog('crash', slot.name, `Falha ao ler script "${script.name}"`);
         });
     }
   }
@@ -583,7 +613,7 @@ export class Slots {
       }
     });
 
-    void Promise.all([this.applyProxy(id), this.syncExtensions(id)]).finally(() => {
+    void this.syncExtensions(id).finally(() => {
       if (this.runtimes.get(id) === rt && !wc.isDestroyed()) {
         wc.loadURL(slot.url).catch(() => {});
       }
@@ -950,6 +980,7 @@ export class Slots {
     }
     if (this.ecoTimer) return;
     this.ecoTimer = setInterval(() => {
+      if (powerMonitor.getSystemIdleTime() >= ECO_AFK_IDLE_SECONDS) return;
       void this.refreshEcoSnapshots();
     }, ECO_SNAPSHOT_INTERVAL_MS);
   }

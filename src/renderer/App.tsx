@@ -4,10 +4,15 @@ import { WindowBar } from './components/WindowBar';
 import { Sidebar } from './components/Sidebar';
 import { OverviewView } from './components/OverviewView';
 import { WorkspaceView } from './components/WorkspaceView';
-import { AccountsView } from './components/AccountsView';
-import { SettingsView } from './components/SettingsView';
 import { ConfirmModal, type ConfirmRequest } from './components/ConfirmModal';
 import { setMetrics, syncMetricsFromSnapshot } from './metricsStore';
+
+const AccountsView = lazy(() =>
+  import('./components/AccountsView').then((m) => ({ default: m.AccountsView })),
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
 
 const AccountModal = lazy(() =>
   import('./components/AccountModal').then((m) => ({ default: m.AccountModal })),
@@ -166,19 +171,21 @@ export function App() {
                 onRequestConfirm={setConfirmRequest}
               />
             )}
-            {snapshot.ui.activePage === 'accounts' && (
-              <AccountsView
-                snapshot={snapshot}
-                onAddAccount={openAddModal}
-                onEditAccount={openEditModal}
-                onOpenStream={(slot) => void window.midgard.openStreamHub(slot.id)}
-                onOpenExtensions={setExtensionsSlot}
-                onOpenInWorkspace={openAccountInWorkspace}
-                onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
-                onRequestConfirm={setConfirmRequest}
-              />
-            )}
-            {snapshot.ui.activePage === 'settings' && <SettingsView snapshot={snapshot} />}
+            <Suspense fallback={null}>
+              {snapshot.ui.activePage === 'accounts' && (
+                <AccountsView
+                  snapshot={snapshot}
+                  onAddAccount={openAddModal}
+                  onEditAccount={openEditModal}
+                  onOpenStream={(slot) => void window.midgard.openStreamHub(slot.id)}
+                  onOpenExtensions={setExtensionsSlot}
+                  onOpenInWorkspace={openAccountInWorkspace}
+                  onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
+                  onRequestConfirm={setConfirmRequest}
+                />
+              )}
+              {snapshot.ui.activePage === 'settings' && <SettingsView snapshot={snapshot} />}
+            </Suspense>
           </div>
         </main>
       </div>

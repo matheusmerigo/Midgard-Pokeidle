@@ -9,12 +9,12 @@
   "scripts": {
     "dev": "npm run build:main && vite",
     "build:main": "node scripts/build-main.mjs",
-    "build:renderer": "vite build",
+    "build:renderer": "node scripts/generate-icons.mjs && vite build",
     "build": "npm run build:main && npm run build:renderer",
     "build:bytecode": "node scripts/build-bytecode.mjs",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
-    "dist": "npm run build && npm run build:bytecode && electron-builder --publish never"
+    "dist": "npm run typecheck && npm run build && npm run build:bytecode && electron-builder --publish never"
   },
   "build": {
     "appId": "com.midgard.multiidle",
@@ -28,6 +28,14 @@
     "directories": {
       "output": "release"
     },
+    "afterPack": "scripts/after-pack.cjs",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "matheusmerigo",
+        "repo": "Midgard-Pokeidle"
+      }
+    ],
     "win": {
       "icon": "assets/icon.png",
       "target": [
@@ -62,14 +70,18 @@
     }
   },
   "devDependencies": {
+    "@electron/fuses": "^2.1.3",
+    "@iconify-json/ri": "^1.2.10",
+    "@iconify-json/solar": "^1.2.18",
     "@tailwindcss/vite": "^4.3.5",
     "@types/adm-zip": "^0.5.8",
-    "@types/node": "^26.6.12",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "rolldown": "^1.6.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
@@ -78,6 +90,7 @@
     "@iconify/react": "^6.0.5",
     "adm-zip": "^0.6.1",
     "bytenode": "^2.3.0",
+    "electron-updater": "^6.8.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

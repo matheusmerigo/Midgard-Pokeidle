@@ -12,6 +12,7 @@ import type {
   SlotScript,
   StreamHubSelection,
   StreamPlatform,
+  UpdateStatus,
   ViewMode,
 } from '../shared/types';
 
@@ -89,6 +90,13 @@ export interface MidgardApi {
   cycleEcoMode: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
   clearAllCache: () => Promise<{ clearedSlots: number; freedMB: number }>;
+  getUpdateStatus: () => Promise<UpdateStatus>;
+  checkForUpdates: () => Promise<UpdateStatus>;
+  downloadUpdate: () => Promise<UpdateStatus>;
+  installUpdate: () => Promise<boolean>;
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+  exportConfig: () => Promise<{ ok?: boolean; canceled?: boolean; path?: string; error?: string }>;
+  importConfig: () => Promise<{ ok?: boolean; canceled?: boolean; groups?: number; slots?: number; error?: string }>;
   winMinimize: () => Promise<void>;
   winMaximize: () => Promise<void>;
   winClose: () => Promise<void>;
@@ -161,6 +169,17 @@ const api: MidgardApi = {
   cycleEcoMode: (id) => ipcRenderer.invoke('midgard:cycleEcoMode', id),
   updateSettings: (patch) => ipcRenderer.invoke('midgard:updateSettings', patch),
   clearAllCache: () => ipcRenderer.invoke('midgard:clearAllCache'),
+  getUpdateStatus: () => ipcRenderer.invoke('midgard:getUpdateStatus'),
+  checkForUpdates: () => ipcRenderer.invoke('midgard:checkForUpdates'),
+  downloadUpdate: () => ipcRenderer.invoke('midgard:downloadUpdate'),
+  installUpdate: () => ipcRenderer.invoke('midgard:installUpdate'),
+  onUpdateStatus: (callback) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: UpdateStatus) => callback(status);
+    ipcRenderer.on('midgard:updateStatus', handler);
+    return () => ipcRenderer.removeListener('midgard:updateStatus', handler);
+  },
+  exportConfig: () => ipcRenderer.invoke('midgard:exportConfig'),
+  importConfig: () => ipcRenderer.invoke('midgard:importConfig'),
   winMinimize: () => ipcRenderer.invoke('midgard:winMinimize'),
   winMaximize: () => ipcRenderer.invoke('midgard:winMaximize'),
   winClose: () => ipcRenderer.invoke('midgard:winClose'),

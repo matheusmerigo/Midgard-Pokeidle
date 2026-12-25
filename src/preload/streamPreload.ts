@@ -35,10 +35,22 @@ applyLowestQualityStorage();
 function tickStreamHelpers(): void {
   const host = window.location.hostname.toLowerCase();
 
+  let mainVideo: HTMLVideoElement | null = null;
+  let mainArea = -1;
   for (const video of document.querySelectorAll('video')) {
-    if (video.error && tryReloadErroredPlayer()) return;
-    if (video.paused && video.readyState >= 2) {
-      void video.play().catch(() => {});
+    if (video.videoWidth === 0 && video.readyState < 2 && !video.error) continue;
+    const rect = video.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    const area = rect.width * rect.height;
+    if (area >= mainArea) {
+      mainArea = area;
+      mainVideo = video;
+    }
+  }
+  if (mainVideo) {
+    if (mainVideo.error && tryReloadErroredPlayer()) return;
+    if (mainVideo.paused && mainVideo.readyState >= 2) {
+      void mainVideo.play().catch(() => {});
     }
   }
 

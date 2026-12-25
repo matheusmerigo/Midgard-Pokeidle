@@ -3,7 +3,25 @@ import { Icon } from '@iconify/react';
 import type { AppSnapshot, GridPreset, LayoutRect, Slot } from '../../shared/types';
 import type { ConfirmRequest } from './ConfirmModal';
 import { getStreamIconClass } from '../streamHelpers';
-import { useMetrics } from '../metricsStore';
+import { useSlotMetrics } from '../metricsStore';
+import type { SlotMetrics } from '../../shared/types';
+
+function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
+  const slotMetric = useSlotMetrics(slotId) ?? fallback;
+  return (
+    <div className="hidden md:inline-flex items-center gap-1.5 rounded bg-[#1A1A1A] border border-white/[0.08] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
+      <span className="inline-flex items-center gap-1">
+        <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3 h-3 shrink-0 text-emerald-400" />
+        <span className="text-white/90 font-medium w-[30px] text-right">{slotMetric.cpuPercent.toFixed(1)}%</span>
+      </span>
+      <span className="text-white/20">|</span>
+      <span className="inline-flex items-center gap-1">
+        <Icon icon="solar:server-square-bold-duotone" className="w-3 h-3 shrink-0 text-sky-400" />
+        <span className="text-white/90 font-medium w-[42px] text-right">{slotMetric.memoryMB} MB</span>
+      </span>
+    </div>
+  );
+}
 
 function resolveGridDimensions(preset: GridPreset, count: number): { cols: number; rows: number } {
   const match = /^(\d+)x(\d+)$/.exec(preset);
@@ -29,7 +47,6 @@ interface WorkspaceViewProps {
 }
 
 export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount, onOpenStream, onOpenExtensions, onSetUi, onRequestConfirm }: WorkspaceViewProps) {
-  const metrics = useMetrics();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef(snapshot.runtime);
   runtimeRef.current = snapshot.runtime;
@@ -150,22 +167,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {rt && (() => {
-              const slotMetric = metrics.slots[slot.id] ?? rt;
-              return (
-              <div className="hidden md:inline-flex items-center gap-1.5 rounded bg-[#1A1A1A] border border-white/[0.08] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
-                <span className="inline-flex items-center gap-1">
-                  <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3 h-3 shrink-0 text-emerald-400" />
-                  <span className="text-white/90 font-medium w-[30px] text-right">{slotMetric.cpuPercent.toFixed(1)}%</span>
-                </span>
-                <span className="text-white/20">|</span>
-                <span className="inline-flex items-center gap-1">
-                  <Icon icon="solar:server-square-bold-duotone" className="w-3 h-3 shrink-0 text-sky-400" />
-                  <span className="text-white/90 font-medium w-[42px] text-right">{slotMetric.memoryMB} MB</span>
-                </span>
-              </div>
-              );
-            })()}
+            {rt && <SlotMetricsPill slotId={slot.id} fallback={rt} />}
             <button
               type="button"
               onClick={() =>

@@ -49,6 +49,10 @@ export function isTrayMenuOpen(): boolean {
   return Boolean(trayWin && !trayWin.isDestroyed());
 }
 
+export function isTrayWebContents(wc: Electron.WebContents): boolean {
+  return Boolean(trayWin && !trayWin.isDestroyed() && trayWin.webContents === wc);
+}
+
 export function closeTrayMenu(): void {
   if (trayWin && !trayWin.isDestroyed()) {
     lastClosedAt = Date.now();

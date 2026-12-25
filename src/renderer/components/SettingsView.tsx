@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '@iconify/react';
-import type { AppSnapshot } from '../../shared/types';
+import type { AppSnapshot, UpdateStatus } from '../../shared/types';
 
 interface SettingsViewProps {
   snapshot: AppSnapshot;
@@ -31,6 +31,16 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
   const kickJoined = (settings.kickChannels || []).join(', ');
   const [twitchText, setTwitchText] = useState(twitchJoined);
   const [kickText, setKickText] = useState(kickJoined);
+  const [backupMessage, setBackupMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
+    status: 'idle',
+    currentVersion: '0.1.0',
+  });
+
+  useEffect(() => {
+    void window.midgard.getUpdateStatus().then(setUpdateStatus);
+    return window.midgard.onUpdateStatus(setUpdateStatus);
+  }, []);
 
   useEffect(() => {
     setTwitchText(twitchJoined);
@@ -217,6 +227,121 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
               className="w-full rounded-md bg-[#141414] border border-white/[0.08] px-3 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
             />
           </div>
+        </div>
+      </div>
+
+      <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
+            <Icon icon="solar:folder-with-files-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-white">Backup de configurações</div>
+            <div className="text-xs text-white/45 truncate">
+              {backupMessage ? (
+                <span className={backupMessage.kind === 'error' ? 'text-rose-400' : 'text-emerald-400'}>
+                  {backupMessage.text}
+                </span>
+              ) : (
+                'Exporte ou importe contas, grupos e canais em JSON'
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={async () => {
+              setBackupMessage(null);
+              const res = await window.midgard.exportConfig();
+              if (res.canceled) return;
+              if (res.error) setBackupMessage({ kind: 'error', text: res.error });
+              else setBackupMessage({ kind: 'ok', text: 'Backup exportado com sucesso.' });
+            }}
+            className="h-8 px-3 rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] hover:border-white/[0.16] text-xs font-medium text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Icon icon="solar:download-minimalistic-bold-duotone" className="w-4 h-4 text-emerald-400" />
+            Exportar
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              setBackupMessage(null);
+              const res = await window.midgard.importConfig();
+              if (res.canceled) return;
+              if (res.error) setBackupMessage({ kind: 'error', text: res.error });
+              else {
+                setBackupMessage({
+                  kind: 'ok',
+                  text: `Importado: ${res.groups ?? 0} grupo(s) e ${res.slots ?? 0} conta(s).`,
+                });
+              }
+            }}
+            className="h-8 px-3 rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] hover:border-white/[0.16] text-xs font-medium text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Icon icon="solar:folder-with-files-bold-duotone" className="w-4 h-4 text-sky-400" />
+            Importar
+          </button>
+        </div>
+      </div>
+
+      <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
+            <Icon icon="solar:refresh-circle-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-white">
+              Atualizações <span className="text-xs font-normal text-white/40">v{updateStatus.currentVersion}</span>
+            </div>
+            <div className="text-xs text-white/45 truncate">
+              {updateStatus.status === 'checking' && 'Verificando novas versões...'}
+              {updateStatus.status === 'available' && `Nova versão disponível: v${updateStatus.version}`}
+              {updateStatus.status === 'downloading' && `Baixando atualização... ${updateStatus.percent ?? 0}%`}
+              {updateStatus.status === 'downloaded' && `Versão v${updateStatus.version} pronta para instalar.`}
+              {updateStatus.status === 'up-to-date' && (updateStatus.message || 'Você já está na versão mais recente.')}
+              {updateStatus.status === 'error' && (
+                <span className="text-rose-400">{updateStatus.message || 'Falha ao verificar atualizações.'}</span>
+              )}
+              {updateStatus.status === 'idle' && 'Verifique novas versões publicadas no GitHub Releases.'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {updateStatus.status === 'available' ? (
+            <button
+              type="button"
+              onClick={() => void window.midgard.downloadUpdate()}
+              className="h-8 px-3 rounded-md bg-[#1A1A1A] border border-emerald-500/30 hover:bg-emerald-500/15 text-xs font-medium text-emerald-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Icon icon="solar:download-minimalistic-bold-duotone" className="w-4 h-4" />
+              Baixar
+            </button>
+          ) : updateStatus.status === 'downloaded' ? (
+            <button
+              type="button"
+              onClick={() => void window.midgard.installUpdate()}
+              className="h-8 px-3 rounded-md bg-[#1A1A1A] border border-emerald-500/30 hover:bg-emerald-500/15 text-xs font-medium text-emerald-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Icon icon="solar:restart-bold-duotone" className="w-4 h-4" />
+              Reiniciar e atualizar
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={updateStatus.status === 'checking' || updateStatus.status === 'downloading'}
+              onClick={() => void window.midgard.checkForUpdates()}
+              className="h-8 px-3 rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] hover:border-white/[0.16] disabled:opacity-40 text-xs font-medium text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Icon
+                icon="solar:refresh-bold-duotone"
+                className={`w-4 h-4 text-sky-400 ${updateStatus.status === 'checking' ? 'animate-spin' : ''}`}
+              />
+              Verificar
+            </button>
+          )}
         </div>
       </div>
     </div>

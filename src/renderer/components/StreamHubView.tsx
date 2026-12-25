@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Icon } from '@iconify/react';
 import {
   MAX_STREAMS_PER_SLOT,
-  type AppSnapshot,
+  type HubSnapshot,
   type StreamHubSelection,
   type StreamItemStatus,
   type StreamPlatform,
@@ -22,7 +22,7 @@ interface StreamHubViewProps {
 }
 
 export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
-  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
   const [slotId, setSlotId] = useState(initialSlotId);
   const [tab, setTab] = useState<StreamPlatform>('twitch');
   const [selection, setSelection] = useState<StreamHubSelection | null>(null);

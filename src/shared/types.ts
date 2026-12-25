@@ -28,6 +28,7 @@ export interface SlotScript {
 export type StreamPlatform = 'twitch' | 'kick';
 
 export const MAX_STREAMS_PER_SLOT = 6;
+export const MAX_CACHE_CLEAN_MINUTES = 10_080;
 
 export interface SlotStream {
   id: string;
@@ -46,7 +47,6 @@ export interface Slot {
   ecoMode: EcoMode;
   zoomFactor: number;
   focusZoomFactor?: number;
-  proxy?: string;
   streams?: SlotStream[];
   extensions?: SlotExtension[];
   scripts?: SlotScript[];
@@ -162,10 +162,27 @@ export interface MetricsUpdate {
   slots: Record<string, SlotMetrics>;
 }
 
+export interface HubSlotInfo {
+  id: string;
+  name: string;
+}
+
+export interface HubSnapshot {
+  slots: HubSlotInfo[];
+  streamStatus: Record<string, SlotStreamStatus>;
+}
+
+export interface UpdateStatus {
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error';
+  currentVersion: string;
+  version?: string;
+  percent?: number;
+  message?: string;
+}
+
 export interface SlotInput {
   groupId?: string;
   name: string;
   url: string;
   ecoMode?: EcoMode;
-  proxy?: string;
 }

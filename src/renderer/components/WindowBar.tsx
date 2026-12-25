@@ -1,6 +1,6 @@
 import { Icon } from '@iconify/react';
 import type { AppSnapshot } from '../../shared/types';
-import { useMetrics } from '../metricsStore';
+import { useTotalMetrics } from '../metricsStore';
 import logoUrl from '../../../assets/logo.png';
 
 interface WindowBarProps {
@@ -9,7 +9,7 @@ interface WindowBarProps {
 }
 
 export function WindowBar({ snapshot, maximized = false }: WindowBarProps) {
-  const metrics = useMetrics();
+  const metrics = useTotalMetrics();
   const runningCount = snapshot.slots.filter((s) => Boolean(snapshot.runtime[s.id])).length;
 
   return (

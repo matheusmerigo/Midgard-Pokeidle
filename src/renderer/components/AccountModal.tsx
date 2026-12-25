@@ -15,7 +15,6 @@ interface AccountModalProps {
     url: string;
     groupId: string;
     ecoMode: EcoMode;
-    proxy?: string;
   }) => Promise<{ ok?: boolean; error?: string } | void>;
 }
 
@@ -31,7 +30,6 @@ export function AccountModal({
   const [url, setUrl] = useState(editingSlot?.url ?? 'https://pokeidle.io');
   const [groupId, setGroupId] = useState(editingSlot?.groupId ?? defaultGroupId);
   const [ecoMode, setEcoMode] = useState<EcoMode>(editingSlot?.ecoMode ?? defaultEcoMode);
-  const [proxy, setProxy] = useState(editingSlot?.proxy ?? '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -54,7 +52,6 @@ export function AccountModal({
         url,
         groupId,
         ecoMode,
-        proxy,
       });
       if (res && 'error' in res && res.error) {
         setError(res.error);
@@ -130,19 +127,6 @@ export function AccountModal({
                 onChange={setEcoMode}
               />
             </div>
-          </div>
-
-          <div>
-            <label className="block text-xs text-white/60 mb-1.5">
-              Proxy isolado <span className="text-white/35">(opcional)</span>
-            </label>
-            <input
-              type="text"
-              value={proxy}
-              onChange={(e) => setProxy(e.target.value)}
-              placeholder="http://user:pass@host:porta ou socks5://host:porta"
-              className="w-full rounded-md bg-[#0A0A0A] border border-white/[0.08] px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
-            />
           </div>
 
           {error && <p className="text-xs text-rose-400">{error}</p>}

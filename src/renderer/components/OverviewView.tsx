@@ -1,6 +1,17 @@
 import { Icon } from '@iconify/react';
 import type { AppSnapshot } from '../../shared/types';
-import { useMetrics } from '../metricsStore';
+import { useSlotMetrics, useTotalMetrics } from '../metricsStore';
+import type { SlotMetrics } from '../../shared/types';
+
+function TotalMetricValue({ kind }: { kind: 'ram' | 'cpu' }) {
+  const metrics = useTotalMetrics();
+  return <>{kind === 'ram' ? metrics.totalMemoryMB : metrics.totalCpu.toFixed(1)}</>;
+}
+
+function SlotMetricSubtitle({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
+  const slotMetric = useSlotMetrics(slotId) ?? fallback;
+  return <>{`${slotMetric.memoryMB} MB · ${slotMetric.cpuPercent.toFixed(1)}% CPU`}</>;
+}
 
 interface OverviewViewProps {
   snapshot: AppSnapshot;
@@ -15,7 +26,6 @@ function formatTime(ts: number): string {
 }
 
 export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAccounts }: OverviewViewProps) {
-  const metrics = useMetrics();
   const totalSlots = snapshot.slots.length;
   const onlineSlots = snapshot.slots.filter((s) => Boolean(snapshot.runtime[s.id]));
   const offlineCount = totalSlots - onlineSlots.length;
@@ -67,7 +77,7 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
                 <Icon icon="solar:server-square-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
-                {metrics.totalMemoryMB}
+                <TotalMetricValue kind="ram" />
                 <span className="absolute left-full bottom-0.5 ml-1 text-xs text-white/45 font-normal whitespace-nowrap">
                   MB
                 </span>
@@ -80,7 +90,7 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
                 <Icon icon="solar:cpu-bolt-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
-                {metrics.totalCpu.toFixed(1)}
+                <TotalMetricValue kind="cpu" />
                 <span className="absolute left-full bottom-0.5 ml-0.5 text-xs text-white/45 font-normal whitespace-nowrap">
                   %
                 </span>
@@ -133,7 +143,6 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
             <div className={`flex-1 min-h-0 space-y-1.5 overflow-y-auto ${snapshot.slots.length > 4 ? 'pr-1' : ''}`}>
               {snapshot.slots.map((slot) => {
                 const rt = snapshot.runtime[slot.id];
-                const slotMetric = metrics.slots[slot.id] ?? rt;
                 const running = Boolean(rt);
                 return (
                   <button
@@ -145,7 +154,7 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-white truncate">{slot.name}</div>
                       <div className="text-[11px] text-white/40 truncate">
-                        {running && slotMetric ? `${slotMetric.memoryMB} MB · ${slotMetric.cpuPercent.toFixed(1)}% CPU` : slot.url}
+                        {running && rt ? <SlotMetricSubtitle slotId={slot.id} fallback={rt} /> : slot.url}
                       </div>
                     </div>
                     <span

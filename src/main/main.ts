@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, Tray, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, session } from 'electron';
 import {
+  MAX_CACHE_CLEAN_MINUTES,
   MAX_STREAMS_PER_SLOT,
   type ActivityLogItem,
   type AppSnapshot,
   type EcoMode,
   type GridPreset,
+  type HubSnapshot,
   type LayoutRect,
   type MetricsUpdate,
   type NavPage,
@@ -18,6 +21,7 @@ import {
   type SlotScript,
   type StreamHubSelection,
   type StreamPlatform,
+  type UpdateStatus,
   type ViewMode,
 } from '../shared/types';
 import {
@@ -33,7 +37,15 @@ import {
 import { Slots, partitionOf } from './slots';
 import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
 import { createSplashWindow, type SplashController } from './splash';
-import { closeTrayMenu, isTrayMenuOpen, openTrayMenu, updateTrayMenu } from './trayMenu';
+import { closeTrayMenu, isTrayMenuOpen, isTrayWebContents, openTrayMenu, updateTrayMenu } from './trayMenu';
+import {
+  checkForUpdates,
+  downloadUpdate,
+  getUpdateStatus,
+  initUpdater,
+  installUpdate,
+  isInstallingUpdate,
+} from './updater';
 import type { TrayAction } from '../preload/trayPreload';
 
 const IS_MAC = process.platform === 'darwin';
@@ -48,8 +60,8 @@ app?.commandLine?.appendSwitch('no-pings');
 const MAX_LOGS = 40;
 const ECO_IDLE_DESELECT_MS = 120_000;
 const STAGGER_START_MS = 5_000;
-const MEMORY_GUARD_COOLDOWN_MS = 60_000;
-const MEMORY_GUARD_HITS_REQUIRED = 2;
+const MEMORY_GUARD_COOLDOWN_MS = 180_000;
+const MEMORY_GUARD_HITS_REQUIRED = 10;
 const MEMORY_GUARD_WINDOW_MS = 10 * 60_000;
 const MEMORY_GUARD_MAX_RELOADS = 3;
 
@@ -71,6 +83,7 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
 let cacheTrimTimer: ReturnType<typeof setInterval> | null = null;
 let cacheTrimIntervalMin = 0;
+let cacheCleanInFlight: Promise<{ clearedSlots: number; freedMB: number }> | null = null;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let resumeTimer: ReturnType<typeof setTimeout> | null = null;
 let powerBlockerId: number | null = null;
@@ -192,6 +205,14 @@ function buildSnapshot(): AppSnapshot {
   };
 }
 
+function buildHubSnapshot(): HubSnapshot {
+  const cfg = store.get();
+  return {
+    slots: cfg.slots.map((s) => ({ id: s.id, name: s.name })),
+    streamStatus: slots ? slots.getStreamStatus(cfg.slots) : {},
+  };
+}
+
 function isHostActive(): boolean {
   return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
 }
@@ -227,12 +248,11 @@ function broadcastState(): void {
   const sendMain = isHostActive();
   const sendHub = isStreamHubActive();
   if (!sendMain && !sendHub) return;
-  const snap = buildSnapshot();
   if (sendMain) {
-    win!.webContents.send('midgard:state', snap);
+    win!.webContents.send('midgard:state', buildSnapshot());
   }
   if (sendHub) {
-    streamHubWin!.webContents.send('midgard:state', snap);
+    streamHubWin!.webContents.send('midgard:hubState', buildHubSnapshot());
   }
 }
 
@@ -352,6 +372,8 @@ function pollMetrics(): void {
   totalCpu = Number(appCpu.toFixed(1));
   totalMemoryMB = appMem;
 
+  let reloadedThisTick = false;
+  const recoveryLimit = guardLimit * 0.85;
   const slotMetrics: Record<string, SlotMetrics> = {};
   for (const [slotId, pid] of slots.getPids()) {
     const m = byPid.get(pid);
@@ -361,8 +383,10 @@ function pollMetrics(): void {
     if (guardLimit > 0 && !slots.isLoading(slotId) && !slots.isWarming(slotId)) {
       if (m.memMB <= guardLimit) {
         memoryGuardHits.delete(slotId);
-        memoryGuardPaused.delete(slotId);
-      } else {
+        if (m.memMB <= recoveryLimit) {
+          memoryGuardPaused.delete(slotId);
+        }
+      } else if (!reloadedThisTick) {
         const hits = (memoryGuardHits.get(slotId) ?? 0) + 1;
         memoryGuardHits.set(slotId, hits);
         const now = Date.now();
@@ -381,6 +405,7 @@ function pollMetrics(): void {
             }
             pushState();
           } else {
+            reloadedThisTick = true;
             memoryGuardReloadHistory.set(
               slotId,
               withinWindow ? { count: hist.count + 1, firstAt: hist.firstAt } : { count: 1, firstAt: now },
@@ -402,10 +427,76 @@ function pollMetrics(): void {
   }
 }
 
-function registerIpc(): void {
-  ipcMain.handle('midgard:getSnapshot', () => buildSnapshot());
+function isTrustedUiUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  const devUrl = !app.isPackaged ? process.env.VITE_DEV_SERVER_URL : undefined;
+  if (devUrl) {
+    try {
+      return parsed.origin === new URL(devUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+  if (parsed.protocol !== 'file:') return false;
+  try {
+    const actual = path.resolve(fileURLToPath(parsed));
+    const expected = path.resolve(__dirname, '../../dist/index.html');
+    return process.platform === 'win32'
+      ? actual.toLowerCase() === expected.toLowerCase()
+      : actual === expected;
+  } catch {
+    return false;
+  }
+}
 
-  ipcMain.handle(
+function isTrustedUiSender(
+  event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
+  scope: 'main' | 'both',
+): boolean {
+  const sender = event.sender;
+  const frame = event.senderFrame;
+  if (!frame || frame !== sender.mainFrame) return false;
+  if (!isTrustedUiUrl(frame.url)) return false;
+  if (win && !win.isDestroyed() && sender === win.webContents) return true;
+  if (scope === 'both' && streamHubWin && !streamHubWin.isDestroyed() && sender === streamHubWin.webContents) {
+    return true;
+  }
+  return false;
+}
+
+function handleUiIpc<A extends unknown[], R>(
+  channel: string,
+  handler: (event: Electron.IpcMainInvokeEvent, ...args: A) => R,
+  scope: 'main' | 'both' = 'main',
+): void {
+  ipcMain.handle(channel, (event, ...args: unknown[]) => {
+    if (!isTrustedUiSender(event, scope)) {
+      throw new Error(`Unauthorized IPC sender on ${channel}`);
+    }
+    return handler(event, ...(args as A));
+  });
+}
+
+function lockUiNavigation(wc: Electron.WebContents): void {
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (event, targetUrl) => {
+    if (!isTrustedUiUrl(targetUrl)) {
+      event.preventDefault();
+    }
+  });
+}
+
+function registerIpc(): void {
+  handleUiIpc('midgard:getSnapshot', () => buildSnapshot());
+  handleUiIpc('midgard:getHubSnapshot', () => buildHubSnapshot(), 'both');
+
+  handleUiIpc(
     'midgard:setUi',
     (
       _e,
@@ -449,7 +540,7 @@ function registerIpc(): void {
     },
   );
 
-  ipcMain.handle('midgard:setLayout', (_e, rects: LayoutRect[]) => {
+  handleUiIpc('midgard:setLayout', (_e, rects: LayoutRect[]) => {
     slots.setLayout(rects);
   });
 
@@ -458,7 +549,7 @@ function registerIpc(): void {
     syncEcoIdleTimer();
   });
 
-  ipcMain.handle('midgard:addGroup', (_e, name: string) => {
+  handleUiIpc('midgard:addGroup', (_e, name: string) => {
     const id = newId();
     store.update((c) => {
       const wasEmpty = c.groups.length === 0;
@@ -473,7 +564,7 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:renameGroup', (_e, id: string, name: string) => {
+  handleUiIpc('midgard:renameGroup', (_e, id: string, name: string) => {
     store.update((c) => {
       const group = c.groups.find((g) => g.id === id);
       if (!group) return;
@@ -482,7 +573,7 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:removeGroup', async (_e, id: string) => {
+  handleUiIpc('midgard:removeGroup', async (_e, id: string) => {
     const cfg = store.get();
     const group = cfg.groups.find((g) => g.id === id);
     if (!group) return;
@@ -503,7 +594,7 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:addSlot', (_e, input: SlotInput) => {
+  handleUiIpc('midgard:addSlot', (_e, input: SlotInput) => {
     const url = cleanUrl(input.url);
     if (!url) return { error: 'URL inválida. Use algo como https://pokeidle.io' };
     const id = newId();
@@ -523,7 +614,6 @@ function registerIpc(): void {
         ecoMode: cleanEcoMode(input.ecoMode, c.settings.defaultEcoMode),
         zoomFactor: 1,
         focusZoomFactor: 1,
-        proxy: input.proxy?.trim() || undefined,
       });
       c.ui.activeSlotId = id;
     });
@@ -533,7 +623,7 @@ function registerIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle(
+  handleUiIpc(
     'midgard:updateSlot',
     async (
       _e,
@@ -552,7 +642,6 @@ function registerIpc(): void {
     if (!existing) return;
     let urlChanged = false;
     let cleanedUrl: string | undefined;
-    let proxyChanged = false;
     let extensionsChanged = false;
     let scriptsChanged = false;
     if (patch.url !== undefined) {
@@ -570,11 +659,6 @@ function registerIpc(): void {
       if (patch.ecoMode) s.ecoMode = cleanEcoMode(patch.ecoMode, s.ecoMode);
       if (typeof patch.zoomFactor === 'number') s.zoomFactor = Math.min(2, Math.max(0.4, patch.zoomFactor));
       if (typeof patch.focusZoomFactor === 'number') s.focusZoomFactor = Math.min(2, Math.max(0.4, patch.focusZoomFactor));
-      if (patch.proxy !== undefined) {
-        const nextProxy = patch.proxy.trim() || undefined;
-        proxyChanged = nextProxy !== s.proxy;
-        s.proxy = nextProxy;
-      }
       if (Array.isArray(patch.extensions)) {
         extensionsChanged = true;
         s.extensions = cleanExtensions(patch.extensions);
@@ -589,7 +673,6 @@ function registerIpc(): void {
       syncEcoIdleTimer();
     }
     if (typeof patch.zoomFactor === 'number' || typeof patch.focusZoomFactor === 'number') slots.applyZoom(id);
-    if (proxyChanged) void slots.applyProxy(id);
     if (extensionsChanged) {
       await slots.syncExtensions(id);
       if (slots.isRunning(id) && !urlChanged) slots.reload(id, 'Extensões atualizadas');
@@ -601,7 +684,7 @@ function registerIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle('midgard:pickExtensionFolder', async () => {
+  handleUiIpc('midgard:pickExtensionFolder', async () => {
     if (!win || win.isDestroyed()) return { canceled: true };
     const res = await dialog.showOpenDialog(win, {
       title: 'Selecionar pasta da extensão (manifest.json)',
@@ -617,7 +700,7 @@ function registerIpc(): void {
     return { ok: true, name, path: dir };
   });
 
-  ipcMain.handle('midgard:searchExtensions', async (_e, query: string) => {
+  handleUiIpc('midgard:searchExtensions', async (_e, query: string) => {
     try {
       const results = await searchChromeWebStore(String(query ?? ''));
       return { ok: true, results };
@@ -626,7 +709,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('midgard:installWebStoreExtension', async (_e, idOrUrl: string, preferredName?: string) => {
+  handleUiIpc('midgard:installWebStoreExtension', async (_e, idOrUrl: string, preferredName?: string) => {
     try {
       const rootDir = path.join(app.getPath('userData'), 'extensions');
       const installed = await installChromeWebStoreExtension(String(idOrUrl ?? ''), rootDir, preferredName);
@@ -637,7 +720,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle('midgard:pickScriptFile', async () => {
+  handleUiIpc('midgard:pickScriptFile', async () => {
     if (!win || win.isDestroyed()) return { canceled: true };
     const res = await dialog.showOpenDialog(win, {
       title: 'Selecionar Userscript (.user.js / .js)',
@@ -648,16 +731,23 @@ function registerIpc(): void {
     const file = res.filePaths[0];
     let name = path.basename(file).replace(/\.user\.js$/i, '').replace(/\.js$/i, '');
     try {
-      const head = fs.readFileSync(file, 'utf8').slice(0, 2048);
-      const match = head.match(/@name\s+([^\r\n]+)/i);
-      if (match?.[1]) name = cleanName(match[1], name);
+      const fh = await fs.promises.open(file, 'r');
+      try {
+        const buf = Buffer.alloc(2048);
+        const { bytesRead } = await fh.read(buf, 0, 2048, 0);
+        const head = buf.subarray(0, bytesRead).toString('utf8');
+        const match = head.match(/@name\s+([^\r\n]+)/i);
+        if (match?.[1]) name = cleanName(match[1], name);
+      } finally {
+        await fh.close();
+      }
     } catch {
       // Fallback to filename.
     }
     return { ok: true, name, path: file };
   });
 
-  ipcMain.handle('midgard:removeSlot', async (_e, id: string) => {
+  handleUiIpc('midgard:removeSlot', async (_e, id: string) => {
     const slot = findSlot(id);
     if (!slot) return;
     cleanupSlotResources(id);
@@ -672,7 +762,7 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:reorderSlot', (_e, id: string, toIndex: number) => {
+  handleUiIpc('midgard:reorderSlot', (_e, id: string, toIndex: number) => {
     store.update((c) => {
       const slot = c.slots.find((s) => s.id === id);
       if (!slot) return;
@@ -688,20 +778,25 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:clearSlotData', async (_e, id: string) => {
+  handleUiIpc('midgard:clearSlotData', async (_e, id: string) => {
     const slot = findSlot(id);
     if (!slot) return;
     const wasRunning = slots.isRunning(id);
     if (wasRunning) slots.stop(id);
-    await session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
-    slots.clearSlotStreamAuth(id);
-    void slots.refreshStreamAuth(id);
-    addLog('reload', slot.name, 'Dados da sessão apagados');
-    if (wasRunning) slots.start(id);
-    pushState(true);
+    try {
+      await session.fromPartition(partitionOf(id)).clearStorageData();
+      slots.clearSlotStreamAuth(id);
+      void slots.refreshStreamAuth(id);
+      addLog('reload', slot.name, 'Dados da sessão apagados');
+    } catch {
+      addLog('crash', slot.name, 'Falha ao apagar dados da sessão');
+    } finally {
+      if (wasRunning && findSlot(id)?.running) slots.start(id);
+      pushState(true);
+    }
   });
 
-  ipcMain.handle('midgard:toggleSlotRunning', (_e, id: string, running?: boolean) => {
+  handleUiIpc('midgard:toggleSlotRunning', (_e, id: string, running?: boolean) => {
     const slot = findSlot(id);
     if (!slot) return;
     const next = running !== undefined ? running : !slots.isRunning(id);
@@ -719,7 +814,7 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:setSlotsRunning', (_e, ids: string[], running: boolean) => {
+  handleUiIpc('midgard:setSlotsRunning', (_e, ids: string[], running: boolean) => {
     const validIds = Array.isArray(ids)
       ? [...new Set(ids)].filter((id) => typeof id === 'string' && Boolean(findSlot(id)))
       : [];
@@ -751,12 +846,12 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:reloadSlot', (_e, id: string) => {
+  handleUiIpc('midgard:reloadSlot', (_e, id: string) => {
     slots.reload(id);
     pushState(true);
   });
 
-  ipcMain.handle('midgard:toggleSlotMute', (_e, id: string) => {
+  handleUiIpc('midgard:toggleSlotMute', (_e, id: string) => {
     let applyAll = false;
     store.update((c) => {
       const s = c.slots.find((one) => one.id === id);
@@ -777,16 +872,19 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:openStreamHub', (_e, slotId: string, selection?: StreamHubSelection) => {
+  handleUiIpc('midgard:openStreamHub', (_e, slotId: string, selection?: StreamHubSelection) => {
     openStreamHubWindow(slotId, selection);
   });
 
-  ipcMain.handle(
+  handleUiIpc(
     'midgard:addSlotStream',
     (_e, slotId: string, platform: StreamPlatform, rawUrlOrChannel: string) => {
       const slot = findSlot(slotId);
       if (!slot) return { error: 'Conta não encontrada.' };
       const normalized = normalizeStreamUrl(platform, rawUrlOrChannel);
+      if (String(rawUrlOrChannel ?? '').trim() && !normalized) {
+        return { error: `Link inválido para ${platform === 'twitch' ? 'Twitch' : 'Kick'}.` };
+      }
       const existing = (slot.streams ?? []).find((st) => st.platform === platform && st.url === normalized);
       if (existing) {
         store.update((c) => {
@@ -811,9 +909,10 @@ function registerIpc(): void {
       pushState(true);
       return { ok: true, streamId };
     },
+    'both',
   );
 
-  ipcMain.handle('midgard:toggleSlotStream', (_e, slotId: string, streamId: string, enabled?: boolean) => {
+  handleUiIpc('midgard:toggleSlotStream', (_e, slotId: string, streamId: string, enabled?: boolean) => {
     const slot = findSlot(slotId);
     if (!slot) return;
     store.update((c) => {
@@ -823,9 +922,9 @@ function registerIpc(): void {
     });
     slots.syncStream(slotId);
     pushState(true);
-  });
+  }, 'both');
 
-  ipcMain.handle('midgard:removeSlotStream', (_e, slotId: string, streamId: string) => {
+  handleUiIpc('midgard:removeSlotStream', (_e, slotId: string, streamId: string) => {
     const slot = findSlot(slotId);
     if (!slot) return;
     store.update((c) => {
@@ -834,9 +933,9 @@ function registerIpc(): void {
     });
     slots.syncStream(slotId);
     pushState(true);
-  });
+  }, 'both');
 
-  ipcMain.handle(
+  handleUiIpc(
     'midgard:setStreamHubView',
     (
       _e,
@@ -847,36 +946,38 @@ function registerIpc(): void {
       if (!slots) return;
       slots.setStreamHubView(streamHubWin, slotId, selection, rect);
     },
+    'both',
   );
 
-  ipcMain.handle(
+  handleUiIpc(
     'midgard:controlStreamHubView',
     (_e, slotId: string, selection: StreamHubSelection, action: 'back' | 'reload' | 'home') => {
       slots?.controlStreamHubView(slotId, selection, action);
     },
+    'both',
   );
 
-  ipcMain.handle('midgard:streamHubMinimize', () => {
+  handleUiIpc('midgard:streamHubMinimize', () => {
     if (streamHubWin && !streamHubWin.isDestroyed()) streamHubWin.minimize();
-  });
+  }, 'both');
 
-  ipcMain.handle('midgard:streamHubMaximize', () => {
+  handleUiIpc('midgard:streamHubMaximize', () => {
     if (!streamHubWin || streamHubWin.isDestroyed()) return;
     if (streamHubWin.isMaximized()) streamHubWin.unmaximize();
     else streamHubWin.maximize();
-  });
+  }, 'both');
 
-  ipcMain.handle('midgard:streamHubClose', () => {
+  handleUiIpc('midgard:streamHubClose', () => {
     if (streamHubWin && !streamHubWin.isDestroyed()) streamHubWin.close();
-  });
+  }, 'both');
 
-  ipcMain.handle('midgard:refreshStreamAuth', async (_e, id: string) => {
+  handleUiIpc('midgard:refreshStreamAuth', async (_e, id: string) => {
     if (!slots || !findSlot(id)) return;
     await slots.refreshStreamAuth(id);
     pushState(true);
-  });
+  }, 'both');
 
-  ipcMain.handle('midgard:cycleEcoMode', (_e, id: string) => {
+  handleUiIpc('midgard:cycleEcoMode', (_e, id: string) => {
     const order: EcoMode[] = ['normal', 'eco'];
     store.update((c) => {
       const s = c.slots.find((one) => one.id === id);
@@ -889,14 +990,14 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:updateSettings', (_e, patch: Partial<Settings>) => {
+  handleUiIpc('midgard:updateSettings', (_e, patch: Partial<Settings>) => {
     store.update((c) => {
       c.settings = {
         ...c.settings,
         ...patch,
         autoCacheCleanMinutes:
           patch.autoCacheCleanMinutes !== undefined
-            ? Math.max(0, Math.round(Number(patch.autoCacheCleanMinutes) || 0))
+            ? Math.min(MAX_CACHE_CLEAN_MINUTES, Math.max(0, Math.round(Number(patch.autoCacheCleanMinutes) || 0)))
             : c.settings.autoCacheCleanMinutes,
         twitchChannels: Array.isArray(patch.twitchChannels)
           ? patch.twitchChannels.map((s) => String(s).trim()).filter(Boolean)
@@ -921,27 +1022,91 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:clearAllCache', () => clearAllSessionsCache(true));
+  handleUiIpc('midgard:clearAllCache', () => clearAllSessionsCache(true));
 
-  ipcMain.handle('midgard:winMinimize', () => {
+  handleUiIpc('midgard:getUpdateStatus', () => getUpdateStatus());
+  handleUiIpc('midgard:checkForUpdates', () => checkForUpdates());
+  handleUiIpc('midgard:downloadUpdate', () => downloadUpdate());
+  handleUiIpc('midgard:installUpdate', () => {
+    if (getUpdateStatus().status !== 'downloaded') return false;
+    store?.flushSync();
+    return installUpdate();
+  });
+
+  handleUiIpc('midgard:exportConfig', async () => {
+    if (!win || win.isDestroyed()) return { canceled: true };
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Exportar backup do Midgard',
+      defaultPath: 'midgard-backup.json',
+      filters: [{ name: 'Backup JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    const cfg = store.get();
+    const payload = {
+      version: app.getVersion(),
+      exportedAt: new Date().toISOString(),
+      groups: cfg.groups,
+      slots: cfg.slots,
+      settings: cfg.settings,
+    };
+    await fs.promises.writeFile(res.filePath, JSON.stringify(payload, null, 2), 'utf8');
+    return { ok: true, path: res.filePath };
+  });
+
+  handleUiIpc('midgard:importConfig', async () => {
+    if (!win || win.isDestroyed()) return { canceled: true };
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Importar backup do Midgard',
+      properties: ['openFile'],
+      filters: [{ name: 'Backup JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    try {
+      const text = await fs.promises.readFile(res.filePaths[0], 'utf8');
+      const parsed = JSON.parse(text) as unknown;
+      const validated = store.validateBackup(parsed);
+      clearAllPendingStarts();
+      for (const s of store.get().slots) {
+        clearMemoryGuardState(s.id);
+      }
+      slots.stopAll();
+      const summary = store.applyBackup(validated);
+      applyLoginItem();
+      syncCacheTrimTimer();
+      slots.syncReconnectTimer();
+      const runningIds = store.get().slots.filter((s) => s.running).map((s) => s.id);
+      startSlotsStaggered(runningIds);
+      syncEcoIdleTimer();
+      pushState(true);
+      return { ok: true, groups: summary.groups, slots: summary.slots };
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : 'Não foi possível importar o arquivo de backup.',
+      };
+    }
+  });
+
+  handleUiIpc('midgard:winMinimize', () => {
     if (win && !win.isDestroyed()) win.minimize();
   });
 
-  ipcMain.handle('midgard:winMaximize', () => {
+  handleUiIpc('midgard:winMaximize', () => {
     if (!win || win.isDestroyed()) return;
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
   });
 
-  ipcMain.handle('midgard:winClose', () => {
+  handleUiIpc('midgard:winClose', () => {
     if (win && !win.isDestroyed()) win.close();
   });
 
-  ipcMain.on('midgard:trayClose', () => {
+  ipcMain.on('midgard:trayClose', (event) => {
+    if (!isTrayWebContents(event.sender)) return;
     closeTrayMenu();
   });
 
-  ipcMain.on('midgard:trayAction', (_e, action: TrayAction, slotId?: string) => {
+  ipcMain.on('midgard:trayAction', (event, action: TrayAction, slotId?: string) => {
+    if (!isTrayWebContents(event.sender)) return;
     if (quitting || !slots) return;
     if (action === 'toggle-mute-all') {
       store.update((c) => {
@@ -1069,13 +1234,14 @@ function openStreamHubWindow(slotId: string, selection?: StreamHubSelection): vo
     icon,
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.resolve(__dirname, '../preload/preload.js'),
+      preload: path.resolve(__dirname, '../preload/hubPreload.js'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
   streamHubWin = hub;
+  lockUiNavigation(hub.webContents);
 
   hub.on('show', () => broadcastState());
   hub.on('restore', () => broadcastState());
@@ -1103,7 +1269,7 @@ function openStreamHubWindow(slotId: string, selection?: StreamHubSelection): vo
     hub.webContents.send('midgard:streamHubFocus', { slotId, selection });
   });
 
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const devUrl = !app.isPackaged ? process.env.VITE_DEV_SERVER_URL : undefined;
   if (devUrl) {
     const url = new URL(devUrl);
     url.searchParams.set('view', 'stream-hub');
@@ -1256,8 +1422,12 @@ function createWindow(): void {
   const updateHostVisibility = () => {
     if (!win || win.isDestroyed()) return;
     const visible = win.isVisible() && !win.isMinimized();
-    if (slots.setHostVisible(visible) && visible) pushState(true);
+    if (slots.setHostVisible(visible) && visible) {
+      pushState(true);
+      win.webContents.send('midgard:updateStatus', getUpdateStatus());
+    }
   };
+  lockUiNavigation(win.webContents);
 
   win.on('show', updateHostVisibility);
   win.on('hide', updateHostVisibility);
@@ -1289,13 +1459,16 @@ function createWindow(): void {
 
   win.on('close', (event) => {
     persistWindowBounds();
-    if (!quitting && store.get().settings.closeToTray) {
+    if (!quitting && !isInstallingUpdate() && store.get().settings.closeToTray) {
       event.preventDefault();
       win?.hide();
+    } else if (!quitting && !IS_MAC) {
+      quitting = true;
+      app.quit();
     }
   });
 
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const devUrl = !app.isPackaged ? process.env.VITE_DEV_SERVER_URL : undefined;
   const loadMainUi = () => {
     if (!win || win.isDestroyed()) return Promise.resolve();
     const ready = new Promise<void>((resolve) => {
@@ -1324,30 +1497,20 @@ function createWindow(): void {
     return;
   }
 
-  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
   void (async () => {
-    // Stage 1 (25%): splash visible while main process settles.
-    await sleep(500);
-    if (quitting) return;
-
-    // Stage 2 (50%): load and render main React UI offscreen.
+    // Stage 2 (50%): load and render main React UI offscreen immediately.
     splash?.setStage(50);
     await loadMainUi();
     if (quitting) return;
 
-    // Stage 3 (75%): initialize first account session, proxy, and extensions.
+    // Stage 3 (75%): initialize first account session and extensions.
     splash?.setStage(75);
     startSlotsStaggered(runningIds);
     updateHostVisibility();
-    await sleep(900);
-    if (quitting) return;
 
-    // Stage 4 (100%): final state sync and reveal main window cleanly.
+    // Stage 4 (100%): final state sync and reveal main window immediately.
     splash?.setStage(100);
     pushState(true);
-    await sleep(500);
-    if (quitting) return;
 
     if (win && !win.isDestroyed()) {
       if (savedBounds?.maximized) win.maximize();
@@ -1375,37 +1538,62 @@ function getTotalAppMemoryMB(): number {
   return mem;
 }
 
-async function clearAllSessionsCache(manual = false): Promise<{ clearedSlots: number; freedMB: number }> {
-  const beforeMB = getTotalAppMemoryMB();
-  const allSlots = store.get().slots;
-  const sessions = [
-    session.defaultSession,
-    ...allSlots.map((s) => session.fromPartition(partitionOf(s.id))),
-  ];
-  await Promise.all(
-    sessions.map(async (ses) => {
-      await ses.clearCache().catch(() => {});
-      await ses.clearStorageData({ storages: ['shadercache', 'cachestorage'] }).catch(() => {});
-    }),
-  );
-  const afterMB = getTotalAppMemoryMB();
-  const freedMB = Math.max(0, beforeMB - afterMB);
-  if (manual || freedMB > 0) {
-    addLog(
-      'memory',
-      'Sistema',
-      freedMB > 0
-        ? `Cache limpo (${freedMB} MB liberados)`
-        : 'Cache de sessões limpo (logins preservados)',
-    );
+function clearAllSessionsCache(manual = false): Promise<{ clearedSlots: number; freedMB: number }> {
+  if (cacheCleanInFlight) {
+    if (!manual) return cacheCleanInFlight;
+    return cacheCleanInFlight.then(() => clearAllSessionsCache(true));
   }
-  pollMetrics();
-  pushState(true);
-  return { clearedSlots: allSlots.length, freedMB };
+  cacheCleanInFlight = (async () => {
+    const beforeMB = getTotalAppMemoryMB();
+    const targetSlots = manual
+      ? store.get().slots
+      : store.get().slots.filter((s) => slots.isRunning(s.id));
+    const sessions = [
+      session.defaultSession,
+      ...targetSlots.map((s) => session.fromPartition(partitionOf(s.id))),
+    ];
+    const storages: ('shadercache' | 'cachestorage')[] = manual
+      ? ['shadercache', 'cachestorage']
+      : ['cachestorage'];
+    let okCount = 0;
+    let failCount = 0;
+    await Promise.all(
+      sessions.map(async (ses) => {
+        try {
+          await ses.clearCache();
+          await ses.clearStorageData({ storages });
+          okCount += 1;
+        } catch {
+          failCount += 1;
+        }
+      }),
+    );
+    const afterMB = getTotalAppMemoryMB();
+    const freedMB = Math.max(0, beforeMB - afterMB);
+    if (manual || freedMB > 0 || failCount > 0) {
+      const suffix = failCount > 0 ? ` · ${failCount} falha(s)` : '';
+      addLog(
+        'memory',
+        'Sistema',
+        freedMB > 0
+          ? `Cache limpo (${freedMB} MB liberados${suffix})`
+          : `Cache de sessões limpo (logins preservados${suffix})`,
+      );
+    }
+    pollMetrics();
+    pushState(true);
+    return { clearedSlots: Math.max(0, okCount - 1), freedMB };
+  })().finally(() => {
+    cacheCleanInFlight = null;
+  });
+  return cacheCleanInFlight;
 }
 
 function syncCacheTrimTimer(): void {
-  const minutes = Math.max(0, Math.round(store.get().settings.autoCacheCleanMinutes || 0));
+  const minutes = Math.min(
+    MAX_CACHE_CLEAN_MINUTES,
+    Math.max(0, Math.round(store.get().settings.autoCacheCleanMinutes || 0)),
+  );
   if (quitting || minutes <= 0) {
     if (cacheTrimTimer) {
       clearInterval(cacheTrimTimer);
@@ -1428,6 +1616,11 @@ app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
   applyLoginItem();
   registerIpc();
+  initUpdater((next: UpdateStatus) => {
+    if (isHostActive()) {
+      win!.webContents.send('midgard:updateStatus', next);
+    }
+  });
   createWindow();
   createTray();
   metricsTimer = setInterval(pollMetrics, 3000);
@@ -1445,6 +1638,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
+  store?.flushSync();
   clearAllPendingStarts();
   if (resumeTimer) {
     clearTimeout(resumeTimer);
