@@ -297,6 +297,10 @@ export class StreamManager {
     }
     const url = await this.resolveStreamUrl(slot, platform);
     if (this.syncSeq.get(key) !== seq) return;
+    if (this.opts.hostWin.isDestroyed()) {
+      this.close(key);
+      return;
+    }
     if (!url || !this.opts.isSlotRunning(id)) {
       this.close(key);
       return;
@@ -340,6 +344,10 @@ export class StreamManager {
     if (!existing || existing.isDestroyed()) {
       this.createWindow(id, platform, slot.name, url, true);
     } else {
+      if (overrideUrl && this.targetUrls.get(key) !== overrideUrl) {
+        this.targetUrls.set(key, overrideUrl);
+        void existing.loadURL(overrideUrl).catch(() => {});
+      }
       const bounds = existing.getBounds();
       if (bounds.width < 800 || bounds.height < 500) {
         existing.setSize(960, 580);

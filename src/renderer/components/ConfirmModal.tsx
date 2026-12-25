@@ -42,7 +42,7 @@ interface ConfirmModalProps extends ConfirmRequest {
 export function ConfirmModal({
   message,
   detail,
-  icon = 'iconaut:broom-duotone',
+  icon = 'solar:danger-triangle-bold-duotone',
   iconClassName = 'text-amber-400',
   onConfirm,
   onClose,

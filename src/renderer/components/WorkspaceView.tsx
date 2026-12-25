@@ -268,9 +268,14 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               title={focusMode ? 'Voltar para grade' : 'Expandir (Foco)'}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 flex items-center justify-center transition-colors cursor-pointer"
             >
-              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-                <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-              </svg>
+              <Icon
+                icon={
+                  focusMode
+                    ? 'solar:minimize-square-minimalistic-bold-duotone'
+                    : 'solar:full-screen-square-bold-duotone'
+                }
+                className="w-[13px] h-[13px]"
+              />
             </button>
             <button
               type="button"
@@ -375,7 +380,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                     title="Adicionar conta"
                     className="mg-btn-icon opacity-65 hover:opacity-100"
                   >
-                    <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px]" />
+                    <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
                   </button>
                 </div>
               );

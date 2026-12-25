@@ -170,7 +170,7 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
                   title="Nova conta"
                   className="mg-btn-icon"
                 >
-                  <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px]" />
+                  <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
                 </button>
                 <button
                   type="button"
@@ -178,7 +178,7 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
                   title="Gerenciar contas"
                   className="mg-btn-icon"
                 >
-                  <Icon icon="solar:tuning-2-bold-duotone" className="w-[18px] h-[18px]" />
+                  <Icon icon="solar:tuning-2-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
                 </button>
               </div>
             </div>
@@ -248,7 +248,7 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
 
       {/* Footer note */}
       <div className="shrink-0 flex items-center gap-2 text-[11px] text-white/35">
-        <Icon icon="solar:shield-check-bold-duotone" className="w-4 h-4" />
+        <Icon icon="solar:shield-check-bold-duotone" className="w-4 h-4 text-emerald-400" />
         Sessões isoladas por conta · Anti-throttling ativo · Zero renderização em contas ocultas
       </div>
     </div>

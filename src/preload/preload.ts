@@ -54,6 +54,7 @@ export interface MidgardApi {
   reorderSlot: (id: string, toIndex: number) => Promise<void>;
   clearSlotData: (id: string) => Promise<void>;
   toggleSlotRunning: (id: string, running?: boolean) => Promise<void>;
+  setSlotsRunning: (ids: string[], running: boolean) => Promise<void>;
   reloadSlot: (id: string) => Promise<void>;
   toggleSlotMute: (id: string) => Promise<void>;
   cycleEcoMode: (id: string) => Promise<void>;
@@ -93,6 +94,7 @@ const api: MidgardApi = {
   reorderSlot: (id, toIndex) => ipcRenderer.invoke('midgard:reorderSlot', id, toIndex),
   clearSlotData: (id) => ipcRenderer.invoke('midgard:clearSlotData', id),
   toggleSlotRunning: (id, running) => ipcRenderer.invoke('midgard:toggleSlotRunning', id, running),
+  setSlotsRunning: (ids, running) => ipcRenderer.invoke('midgard:setSlotsRunning', ids, running),
   reloadSlot: (id) => ipcRenderer.invoke('midgard:reloadSlot', id),
   toggleSlotMute: (id) => ipcRenderer.invoke('midgard:toggleSlotMute', id),
   cycleEcoMode: (id) => ipcRenderer.invoke('midgard:cycleEcoMode', id),

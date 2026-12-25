@@ -113,11 +113,13 @@ interface RuntimeEntry {
   boundsKey: string;
   warmTimer: ReturnType<typeof setTimeout> | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  crashReloadTimer: ReturnType<typeof setTimeout> | null;
   reconnectAttempts: number;
   lastReconnectAt: number;
   ecoCssKey: string | null;
   ecoCssApplied: boolean;
   ecoCssGen: number;
+  ecoRafIntervalMs: number | null;
   snapW: number;
   snapH: number;
   cpuPercent: number;
@@ -188,6 +190,10 @@ export class Slots {
 
   isRunning(id: string): boolean {
     return this.runtimes.has(id);
+  }
+
+  getRunningCount(): number {
+    return this.runtimes.size;
   }
 
   isLoading(id: string): boolean {
@@ -337,19 +343,21 @@ export class Slots {
     }
   }
 
-  private injectScripts(id: string, wc: WebContents): void {
+  private injectScripts(id: string, rt: RuntimeEntry, wc: WebContents): void {
     const slot = this.getSlot(id);
     const enabledScripts = (slot?.scripts ?? []).filter((s) => s.enabled);
     if (enabledScripts.length === 0 || wc.isDestroyed()) return;
     for (const script of enabledScripts) {
-      try {
-        const code = fs.readFileSync(script.path, 'utf8');
-        if (code.trim()) {
-          void wc.executeJavaScript(code, true).catch(() => {});
-        }
-      } catch {
-        if (slot) this.onLog('crash', slot.name, `Falha ao ler script "${script.name}"`);
-      }
+      void fs.promises
+        .readFile(script.path, 'utf8')
+        .then((code) => {
+          if (this.runtimes.get(id) === rt && !wc.isDestroyed() && code.trim()) {
+            void wc.executeJavaScript(code, true).catch(() => {});
+          }
+        })
+        .catch(() => {
+          if (slot) this.onLog('crash', slot.name, `Falha ao ler script "${script.name}"`);
+        });
     }
   }
 
@@ -388,11 +396,13 @@ export class Slots {
       boundsKey: '',
       warmTimer: null,
       reconnectTimer: null,
+      crashReloadTimer: null,
       reconnectAttempts: 0,
       lastReconnectAt: 0,
       ecoCssKey: null,
       ecoCssApplied: false,
       ecoCssGen: 0,
+      ecoRafIntervalMs: null,
       snapW: 0,
       snapH: 0,
       cpuPercent: 0,
@@ -438,10 +448,15 @@ export class Slots {
         clearTimeout(rt.reconnectTimer);
         rt.reconnectTimer = null;
       }
+      if (rt.crashReloadTimer) {
+        clearTimeout(rt.crashReloadTimer);
+        rt.crashReloadTimer = null;
+      }
       rt.warming = true;
       rt.ecoCssKey = null;
       rt.ecoCssApplied = false;
       rt.ecoCssGen++;
+      rt.ecoRafIntervalMs = null;
       this.applyEco(id);
     });
     wc.on('dom-ready', () => {
@@ -449,7 +464,7 @@ export class Slots {
       if (wc.getURL().toLowerCase().includes('pokeidle')) {
         void wc.insertCSS(POKEIDLE_DARK_BG_CSS).catch(() => {});
       }
-      this.injectScripts(id, wc);
+      this.injectScripts(id, rt, wc);
     });
     wc.on('did-finish-load', () => {
       if (!wc.getURL().startsWith('chrome-error://')) {
@@ -493,11 +508,14 @@ export class Slots {
       }
       this.onLog('crash', slot.name, 'Processo travou; recarregando automaticamente');
       this.onChange();
-      setTimeout(() => {
-        if (this.runtimes.get(id) === rt && !wc.isDestroyed()) {
-          this.reload(id, 'Recarregando após crash');
-        }
-      }, 2500);
+      if (!rt.crashReloadTimer) {
+        rt.crashReloadTimer = setTimeout(() => {
+          rt.crashReloadTimer = null;
+          if (this.runtimes.get(id) === rt && !wc.isDestroyed()) {
+            this.reload(id, 'Recarregando após crash');
+          }
+        }, 2500);
+      }
     });
 
     void Promise.all([this.applyProxy(id), this.syncExtensions(id)]).finally(() => {
@@ -518,6 +536,10 @@ export class Slots {
     const slot = this.getSlot(id);
     if (rt.warmTimer) clearTimeout(rt.warmTimer);
     if (rt.reconnectTimer) clearTimeout(rt.reconnectTimer);
+    if (rt.crashReloadTimer) {
+      clearTimeout(rt.crashReloadTimer);
+      rt.crashReloadTimer = null;
+    }
     if (rt.initialSnapTimer) {
       clearTimeout(rt.initialSnapTimer);
       rt.initialSnapTimer = null;
@@ -719,9 +741,14 @@ export class Slots {
     if (wc.isDestroyed()) return;
 
     const intervalMs = rafActive ? ECO_RAF_INTERVAL_MS : 0;
-    void wc
-      .executeJavaScript(`${ECO_RAF_SCRIPT} if (window.__midgardEco) window.__midgardEco.intervalMs = ${intervalMs};`, true)
-      .catch(() => {});
+    if (rt.ecoRafIntervalMs !== intervalMs) {
+      rt.ecoRafIntervalMs = intervalMs;
+      void wc
+        .executeJavaScript(`${ECO_RAF_SCRIPT} if (window.__midgardEco) window.__midgardEco.intervalMs = ${intervalMs};`, true)
+        .catch(() => {
+          if (this.runtimes.get(id) === rt) rt.ecoRafIntervalMs = null;
+        });
+    }
 
     if (cssActive && !rt.ecoCssApplied) {
       rt.ecoCssApplied = true;
@@ -1008,13 +1035,18 @@ export class Slots {
       } else if (rt.visible) {
         rt.visible = false;
         this.applyEco(id);
-        const width = rt.view.getBounds().width || 640;
-        void this.captureViewImage(id, rt, width).finally(() => {
-          const latest = this.rects.get(id);
-          if (!this.hostVisible || !latest || latest.ecoPaused) {
-            rt.view.setVisible(false);
-          }
-        });
+        const slot = this.getSlot(id);
+        if (this.hostVisible && slot?.ecoMode === 'eco') {
+          const width = rt.view.getBounds().width || 640;
+          void this.captureViewImage(id, rt, width).finally(() => {
+            const latest = this.rects.get(id);
+            if (!this.hostVisible || !latest || latest.ecoPaused) {
+              rt.view.setVisible(false);
+            }
+          });
+        } else {
+          rt.view.setVisible(false);
+        }
       } else if (this.capturingEco) {
         rt.view.setVisible(false);
       }

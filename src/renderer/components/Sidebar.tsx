@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, EcoMode, NavPage, Slot } from '../../shared/types';
 import type { ConfirmRequest } from './ConfirmModal';
@@ -22,13 +21,6 @@ const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
 const ECO_ORDER: EcoMode[] = ['normal', 'eco'];
 
 export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGroupPicker, onOpenGridPicker, onRequestConfirm }: SidebarProps) {
-  const bulkTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const clearBulkTimers = () => {
-    for (const timer of bulkTimersRef.current) clearTimeout(timer);
-    bulkTimersRef.current = [];
-  };
-  useEffect(() => clearBulkTimers, []);
-
   const activeGroup = snapshot.groups.find((g) => g.id === snapshot.ui.activeGroupId);
   const isGroupScope = activePage !== 'workspace' || snapshot.ui.viewMode === 'grid';
   const groupSlots =
@@ -43,12 +35,16 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
       : false;
 
   const allMuted = isGroupScope
-    ? groupSlots.length > 0 && groupSlots.every((s) => s.muted)
+    ? groupSlots.length > 0 && groupSlots.every((s) => s.muted || snapshot.settings.muteAll)
     : activeSlot
-      ? activeSlot.muted
+      ? activeSlot.muted || snapshot.settings.muteAll
       : false;
 
-  const refEco: EcoMode = (isGroupScope ? groupSlots[0]?.ecoMode : activeSlot?.ecoMode) ?? 'eco';
+  const refEco: EcoMode = isGroupScope
+    ? groupSlots.length > 0 && groupSlots.every((s) => s.ecoMode === 'eco')
+      ? 'eco'
+      : 'normal'
+    : activeSlot?.ecoMode ?? 'eco';
 
   const handleTogglePower = () => {
     if (isGroupScope) {
@@ -64,24 +60,11 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
         icon: target ? 'solar:play-bold-duotone' : 'solar:power-bold-duotone',
         iconClassName: target ? 'text-emerald-400' : 'text-rose-400',
         onConfirm: () => {
-          clearBulkTimers();
           const targets = groupSlots.filter((s) => Boolean(snapshot.runtime[s.id]) !== target);
-          if (!target) {
-            for (const s of targets) {
-              void window.midgard.toggleSlotRunning(s.id, false);
-            }
-            return;
-          }
-          targets.forEach((s, index) => {
-            if (index === 0) {
-              void window.midgard.toggleSlotRunning(s.id, true);
-              return;
-            }
-            const timer = setTimeout(() => {
-              void window.midgard.toggleSlotRunning(s.id, true);
-            }, index * 5000);
-            bulkTimersRef.current.push(timer);
-          });
+          void window.midgard.setSlotsRunning(
+            targets.map((s) => s.id),
+            target,
+          );
         },
       });
       return;

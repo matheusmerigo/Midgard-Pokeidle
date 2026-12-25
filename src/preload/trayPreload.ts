@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 export type TrayAction =
-  | 'toggle-window'
   | 'toggle-mute-all'
   | 'toggle-eco-all'
   | 'reload-all'

@@ -144,7 +144,7 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
             title="Diminuir 128 MB"
             className="mg-btn-icon"
           >
-            <Icon icon="solar:minus-circle-bold-duotone" className="w-[18px] h-[18px] text-white/75" />
+            <Icon icon="solar:minus-circle-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
           </button>
           <input
             type="number"
@@ -166,7 +166,7 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
             title="Aumentar 128 MB"
             className="mg-btn-icon"
           >
-            <Icon icon="solar:add-circle-bold-duotone" className="w-[18px] h-[18px] text-white/75" />
+            <Icon icon="solar:add-circle-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           </button>
         </div>
       </div>

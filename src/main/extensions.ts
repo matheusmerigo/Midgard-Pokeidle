@@ -98,6 +98,13 @@ export async function installChromeWebStoreExtension(
   const stageDir = path.join(extensionsRootDir, `.tmp-${extId}-${Date.now()}`);
   try {
     const zip = new AdmZip(zipBuffer);
+    const stageBase = path.resolve(stageDir);
+    for (const entry of zip.getEntries()) {
+      const resolved = path.resolve(stageBase, entry.entryName);
+      if (resolved !== stageBase && !resolved.startsWith(stageBase + path.sep)) {
+        throw new Error('Arquivo CRX contém caminho inválido.');
+      }
+    }
     zip.extractAllTo(stageDir, true);
     if (!fs.existsSync(path.join(stageDir, 'manifest.json'))) {
       throw new Error('Extensão baixada não contém manifest.json.');

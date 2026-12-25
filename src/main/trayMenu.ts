@@ -13,7 +13,6 @@ export interface TraySlotItem {
 
 export interface TrayMenuState {
   logoPath: string;
-  windowVisible: boolean;
   muteAll: boolean;
   allEco: boolean;
   totalCpu: number;

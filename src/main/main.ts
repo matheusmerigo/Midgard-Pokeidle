@@ -227,7 +227,6 @@ function buildTrayMenuState() {
   const runtimeSnap = slots ? slots.getSnapshot() : {};
   return {
     logoPath: getAssetPath('logo.png'),
-    windowVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
     muteAll: cfg.slots.length > 0 ? cfg.slots.every((s) => s.muted || cfg.settings.muteAll) : cfg.settings.muteAll,
     allEco: cfg.slots.length > 0 && cfg.slots.every((s) => s.ecoMode === 'eco'),
     totalCpu,
@@ -264,8 +263,7 @@ function refreshTray(): void {
   if (isTrayMenuOpen()) updateTrayMenu(buildTrayMenuState());
   const cfg = store.get();
   const runningCount = cfg.slots.filter((s) => slots.isRunning(s.id)).length;
-  const visible = Boolean(win?.isVisible());
-  const nextKey = `${visible}:${runningCount}:${cfg.slots.length}:${cfg.settings.muteAll}`;
+  const nextKey = `${runningCount}:${cfg.slots.length}`;
   if (nextKey === lastTrayKey) return;
   lastTrayKey = nextKey;
 
@@ -309,7 +307,7 @@ function pollMetrics(): void {
     }
   }
 
-  const activeCount = store.get().slots.filter((s) => slots.isRunning(s.id)).length;
+  const activeCount = slots.getRunningCount();
   metricsHistory.push({
     timestamp: Date.now(),
     totalCpu,
@@ -657,17 +655,61 @@ function registerIpc(): void {
     pushState(true);
   });
 
+  ipcMain.handle('midgard:setSlotsRunning', (_e, ids: string[], running: boolean) => {
+    const validIds = Array.isArray(ids)
+      ? [...new Set(ids)].filter((id) => typeof id === 'string' && Boolean(findSlot(id)))
+      : [];
+    if (validIds.length === 0) return;
+
+    if (!running) {
+      store.update((c) => {
+        const set = new Set(validIds);
+        for (const s of c.slots) {
+          if (set.has(s.id)) s.running = false;
+        }
+      });
+      for (const id of validIds) {
+        clearPendingStart(id);
+        lastMemoryGuardReload.delete(id);
+        slots.stop(id);
+      }
+    } else {
+      store.update((c) => {
+        const set = new Set(validIds);
+        for (const s of c.slots) {
+          if (set.has(s.id)) s.running = true;
+        }
+      });
+      const toStart = validIds.filter((id) => !slots.isRunning(id));
+      startSlotsStaggered(toStart);
+    }
+    syncEcoIdleTimer();
+    pushState(true);
+  });
+
   ipcMain.handle('midgard:reloadSlot', (_e, id: string) => {
     slots.reload(id);
     pushState(true);
   });
 
   ipcMain.handle('midgard:toggleSlotMute', (_e, id: string) => {
+    let applyAll = false;
     store.update((c) => {
       const s = c.slots.find((one) => one.id === id);
-      if (s) s.muted = !s.muted;
+      if (!s) return;
+      const currentlyMuted = s.muted || c.settings.muteAll;
+      const nextMuted = !currentlyMuted;
+      if (!nextMuted && c.settings.muteAll) {
+        for (const other of c.slots) {
+          if (other.id !== id) other.muted = true;
+        }
+        c.settings.muteAll = false;
+        applyAll = true;
+      }
+      s.muted = nextMuted;
     });
-    slots.applyMute(id);
+    if (applyAll) slots.applyMute();
+    else slots.applyMute(id);
     pushState(true);
   });
 
@@ -731,18 +773,6 @@ function registerIpc(): void {
 
   ipcMain.on('midgard:trayAction', (_e, action: TrayAction, slotId?: string) => {
     if (quitting || !slots) return;
-    if (action === 'toggle-window') {
-      if (win && !win.isDestroyed()) {
-        if (win.isVisible()) {
-          win.hide();
-          updateTrayMenu(buildTrayMenuState());
-        } else {
-          closeTrayMenu();
-          showWindow();
-        }
-      }
-      return;
-    }
     if (action === 'toggle-mute-all') {
       store.update((c) => {
         const currentlyAllMuted =
@@ -774,8 +804,7 @@ function registerIpc(): void {
     }
     if (action === 'reload-slot' && slotId) {
       if (slots.isRunning(slotId)) {
-        slots.reload(slotId);
-        addLog('reload', `Conta recarregada pela bandeja.`, slotId);
+        slots.reload(slotId, 'Recarregada pela bandeja');
       }
       pushState(true);
       return;

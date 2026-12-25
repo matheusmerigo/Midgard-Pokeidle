@@ -97,6 +97,29 @@ export function createSplashWindow(
 </body>
 </html>`;
 
+  let ready = false;
+  let pendingStage: SplashStage | null = null;
+  const applyStage = (stage: SplashStage) => {
+    if (splash.isDestroyed() || splash.webContents.isDestroyed()) return;
+    const js = `
+      (() => {
+        for (const s of [25, 50, 75, 100]) {
+          const el = document.getElementById('s' + s);
+          if (el) el.classList.toggle('active', s === ${stage});
+        }
+      })();
+    `;
+    void splash.webContents.executeJavaScript(js, true).catch(() => {});
+  };
+
+  splash.webContents.once('did-finish-load', () => {
+    ready = true;
+    if (pendingStage !== null) {
+      const next = pendingStage;
+      pendingStage = null;
+      applyStage(next);
+    }
+  });
   splash.once('ready-to-show', () => {
     if (!splash.isDestroyed()) splash.show();
   });
@@ -104,16 +127,11 @@ export function createSplashWindow(
 
   return {
     setStage: (stage: SplashStage) => {
-      if (splash.isDestroyed() || splash.webContents.isDestroyed()) return;
-      const js = `
-        (() => {
-          for (const s of [25, 50, 75, 100]) {
-            const el = document.getElementById('s' + s);
-            if (el) el.classList.toggle('active', s === ${stage});
-          }
-        })();
-      `;
-      void splash.webContents.executeJavaScript(js, true).catch(() => {});
+      if (!ready) {
+        pendingStage = stage;
+        return;
+      }
+      applyStage(stage);
     },
     close: () => {
       if (!splash.isDestroyed()) splash.destroy();

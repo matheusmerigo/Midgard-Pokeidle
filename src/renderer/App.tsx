@@ -105,7 +105,7 @@ export function App() {
         maximized ? 'p-1.5' : 'p-2'
       }`}
     >
-      <WindowBar snapshot={snapshot} />
+      <WindowBar snapshot={snapshot} maximized={maximized} />
 
       <div className="flex-1 flex min-h-0 overflow-hidden gap-2">
         <Sidebar
