@@ -157,10 +157,22 @@ export async function searchChromeWebStore(query: string): Promise<WebStoreSearc
             if (!match) continue;
             const id = match[1].toLowerCase();
             if (seen.has(id)) continue;
-            const lines = (a.innerText || '').split('\\n').map((s) => s.trim()).filter(Boolean);
-            const name = lines[0] || a.getAttribute('aria-label') || id;
-            const img = a.querySelector('img');
-            const iconUrl = img && img.src && img.src.startsWith('http') ? img.src : undefined;
+            const card = a.closest('[data-item-id], [role="listitem"]') || a.parentElement?.parentElement || a.parentElement || a;
+            const heading = card.querySelector('h2, h3, [role="heading"]');
+            const headingText = (heading?.textContent || '').trim();
+            const cardLines = (card.textContent || '')
+              .split('\\n')
+              .map((s) => s.trim())
+              .filter((s) => s.length > 1 && s.length < 80);
+            const slugMatch = href.match(/\\/detail\\/([^/?#]+)\\/[a-p]{32}/i);
+            const slugName = slugMatch ? decodeURIComponent(slugMatch[1]).replace(/[-_]+/g, ' ').trim() : '';
+            const name = headingText || a.getAttribute('aria-label') || cardLines[0] || slugName || id;
+            const imgs = Array.from(card.querySelectorAll('img'));
+            const iconImg = imgs.find((im) => {
+              const s = im.currentSrc || im.src || im.getAttribute('data-src') || '';
+              return s.startsWith('http') && !s.includes('data:image');
+            });
+            const iconUrl = iconImg ? (iconImg.currentSrc || iconImg.src || iconImg.getAttribute('data-src') || undefined) : undefined;
             seen.add(id);
             out.push({ id, name: name.slice(0, 64), iconUrl });
             if (out.length >= 12) break;

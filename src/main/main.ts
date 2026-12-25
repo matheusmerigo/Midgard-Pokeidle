@@ -27,7 +27,6 @@ const START_HIDDEN = process.argv.includes('--hidden');
 app?.commandLine?.appendSwitch('disk-cache-size', '67108864');
 app?.commandLine?.appendSwitch('media-cache-size', '16777216');
 app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=384');
-app?.commandLine?.appendSwitch('enable-low-end-device-mode');
 const MAX_LOGS = 40;
 const MAX_HISTORY = 30;
 const ECO_IDLE_DESELECT_MS = 120_000;

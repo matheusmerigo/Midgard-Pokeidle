@@ -190,7 +190,7 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
                 className="mg-btn-icon shrink-0"
               >
                 <Icon
-                  icon={searching ? 'solar:refresh-bold-duotone' : 'solar:magnifer-bold-duotone'}
+                  icon={searching ? 'solar:refresh-bold-duotone' : 'ph:magnifying-glass-duotone'}
                   className={`w-[18px] h-[18px] text-sky-400 ${searching ? 'animate-spin' : ''}`}
                 />
               </button>
@@ -225,18 +225,16 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
                         title={alreadyAdded ? 'Já adicionada' : 'Instalar nesta conta'}
                         className="mg-btn-icon shrink-0"
                       >
-                        <Icon
-                          icon={
-                            busy
-                              ? 'solar:refresh-bold-duotone'
-                              : alreadyAdded
-                                ? 'solar:check-circle-bold-duotone'
-                                : 'solar:download-minimalistic-bold-duotone'
-                          }
-                          className={`w-[18px] h-[18px] ${
-                            alreadyAdded ? 'text-white/35' : 'text-emerald-400'
-                          } ${busy ? 'animate-spin' : ''}`}
-                        />
+                        {alreadyAdded && !busy ? (
+                          <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+                          </svg>
+                        ) : (
+                          <Icon
+                            icon={busy ? 'solar:refresh-bold-duotone' : 'solar:download-minimalistic-bold-duotone'}
+                            className={`w-[18px] h-[18px] text-emerald-400 ${busy ? 'animate-spin' : ''}`}
+                          />
+                        )}
                       </button>
                     </div>
                   );
@@ -301,7 +299,7 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
                 title="Adicionar arquivo .user.js ou .js"
                 className="mg-btn-icon"
               >
-                <Icon icon="solar:add-square-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+                <Icon icon="solar:folder-with-files-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
               </button>
             </div>
 
