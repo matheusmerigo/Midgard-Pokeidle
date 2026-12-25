@@ -1,21 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, Tray, dialog, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, session } from 'electron';
-import type {
-  ActivityLogItem,
-  AppSnapshot,
-  EcoMode,
-  GridPreset,
-  LayoutRect,
-  NavPage,
-  Settings,
-  Slot,
-  SlotExtension,
-  SlotInput,
-  SlotScript,
-  ViewMode,
+import {
+  MAX_STREAMS_PER_SLOT,
+  type ActivityLogItem,
+  type AppSnapshot,
+  type EcoMode,
+  type GridPreset,
+  type LayoutRect,
+  type MetricsUpdate,
+  type NavPage,
+  type Settings,
+  type Slot,
+  type SlotExtension,
+  type SlotInput,
+  type SlotMetrics,
+  type SlotScript,
+  type StreamHubSelection,
+  type StreamPlatform,
+  type ViewMode,
 } from '../shared/types';
-import { Store, cleanEcoMode, cleanExtensions, cleanName, cleanScripts, cleanUrl, newId } from './store';
+import {
+  Store,
+  cleanEcoMode,
+  cleanExtensions,
+  cleanName,
+  cleanScripts,
+  cleanUrl,
+  newId,
+  normalizeStreamUrl,
+} from './store';
 import { Slots, partitionOf } from './slots';
 import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
 import { createSplashWindow, type SplashController } from './splash';
@@ -28,16 +42,26 @@ const START_HIDDEN = process.argv.includes('--hidden');
 // Cap per-partition disk cache and V8 heap to keep multi-account RAM/disk bounded.
 app?.commandLine?.appendSwitch('disk-cache-size', '67108864');
 app?.commandLine?.appendSwitch('media-cache-size', '16777216');
-app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=384');
+app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=384 --compact-code-space');
+app?.commandLine?.appendSwitch('v8-cache-options', 'code');
+app?.commandLine?.appendSwitch('no-pings');
 const MAX_LOGS = 40;
 const ECO_IDLE_DESELECT_MS = 120_000;
 const STAGGER_START_MS = 5_000;
 const MEMORY_GUARD_COOLDOWN_MS = 60_000;
+const MEMORY_GUARD_HITS_REQUIRED = 2;
+const MEMORY_GUARD_WINDOW_MS = 10 * 60_000;
+const MEMORY_GUARD_MAX_RELOADS = 3;
 
-// Keep background timers at ~1Hz instead of Chromium's 1/min intensive throttling after 5 min.
-app?.commandLine?.appendSwitch('disable-features', 'IntensiveWakeUpThrottling');
+// Keep background timers at ~1Hz instead of Chromium's 1/min intensive throttling after 5 min,
+// and disable unused Chromium background features to trim RAM/CPU.
+app?.commandLine?.appendSwitch(
+  'disable-features',
+  'IntensiveWakeUpThrottling,Translate,MediaRouter,OptimizationHints',
+);
 
 let win: BrowserWindow | null = null;
+let streamHubWin: BrowserWindow | null = null;
 let splash: SplashController | null = null;
 let tray: Tray | null = null;
 let store: Store;
@@ -45,11 +69,23 @@ let slots: Slots;
 let quitting = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
+let cacheTrimTimer: ReturnType<typeof setInterval> | null = null;
+let cacheTrimIntervalMin = 0;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let resumeTimer: ReturnType<typeof setTimeout> | null = null;
 let powerBlockerId: number | null = null;
 const pendingStartTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const lastMemoryGuardReload = new Map<string, number>();
+const memoryGuardHits = new Map<string, number>();
+const memoryGuardReloadHistory = new Map<string, { count: number; firstAt: number }>();
+const memoryGuardPaused = new Set<string>();
+
+function clearMemoryGuardState(id: string): void {
+  lastMemoryGuardReload.delete(id);
+  memoryGuardHits.delete(id);
+  memoryGuardReloadHistory.delete(id);
+  memoryGuardPaused.delete(id);
+}
 
 function clearPendingStart(id: string): void {
   const timer = pendingStartTimers.get(id);
@@ -66,7 +102,7 @@ function clearAllPendingStarts(): void {
 
 function cleanupSlotResources(id: string): void {
   clearPendingStart(id);
-  lastMemoryGuardReload.delete(id);
+  clearMemoryGuardState(id);
   slots.clearSlotExtensionsCache(id);
   slots.clearSlotStreamAuth(id);
   slots.stop(id);
@@ -160,6 +196,12 @@ function isHostActive(): boolean {
   return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
 }
 
+function isStreamHubActive(): boolean {
+  return Boolean(
+    streamHubWin && !streamHubWin.isDestroyed() && streamHubWin.isVisible() && !streamHubWin.isMinimized(),
+  );
+}
+
 function syncPowerSaveBlocker(): void {
   const hasRunning = Boolean(slots && store.get().slots.some((s) => slots.isRunning(s.id)));
   const shouldBlock = !quitting && store.get().settings.preventSleep && hasRunning;
@@ -172,6 +214,25 @@ function syncPowerSaveBlocker(): void {
       powerSaveBlocker.stop(powerBlockerId);
     }
     powerBlockerId = null;
+  }
+}
+
+function broadcastMetrics(update: MetricsUpdate): void {
+  if (isHostActive()) {
+    win!.webContents.send('midgard:metrics', update);
+  }
+}
+
+function broadcastState(): void {
+  const sendMain = isHostActive();
+  const sendHub = isStreamHubActive();
+  if (!sendMain && !sendHub) return;
+  const snap = buildSnapshot();
+  if (sendMain) {
+    win!.webContents.send('midgard:state', snap);
+  }
+  if (sendHub) {
+    streamHubWin!.webContents.send('midgard:state', snap);
   }
 }
 
@@ -189,18 +250,14 @@ function pushState(immediate = false): void {
       clearTimeout(pushTimer);
       pushTimer = null;
     }
-    if (isHostActive()) {
-      win!.webContents.send('midgard:state', buildSnapshot());
-    }
+    broadcastState();
     refreshTray();
     return;
   }
   if (pushTimer) return;
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    if (isHostActive()) {
-      win!.webContents.send('midgard:state', buildSnapshot());
-    }
+    broadcastState();
     refreshTray();
   }, 60);
 }
@@ -273,7 +330,9 @@ function refreshTray(): void {
 function pollMetrics(): void {
   if (!slots) return;
   const guardLimit = store.get().settings.memoryGuardMB;
-  if (!isHostActive() && !isTrayMenuOpen() && guardLimit <= 0) return;
+  const hostActive = isHostActive();
+  const trayOpen = isTrayMenuOpen();
+  if (!hostActive && !trayOpen && guardLimit <= 0) return;
 
   const metrics = app.getAppMetrics();
   const byPid = new Map<number, { cpu: number; memMB: number }>();
@@ -293,20 +352,54 @@ function pollMetrics(): void {
   totalCpu = Number(appCpu.toFixed(1));
   totalMemoryMB = appMem;
 
+  const slotMetrics: Record<string, SlotMetrics> = {};
   for (const [slotId, pid] of slots.getPids()) {
     const m = byPid.get(pid);
     if (!m) continue;
     slots.updateMetrics(slotId, m.cpu, m.memMB);
-    if (guardLimit > 0 && m.memMB > guardLimit && !slots.isLoading(slotId)) {
-      const now = Date.now();
-      if (now - (lastMemoryGuardReload.get(slotId) ?? 0) >= MEMORY_GUARD_COOLDOWN_MS) {
-        lastMemoryGuardReload.set(slotId, now);
-        slots.reload(slotId, `Memory Guard (${m.memMB} MB > ${guardLimit} MB)`);
+    slotMetrics[slotId] = { cpuPercent: m.cpu, memoryMB: m.memMB };
+    if (guardLimit > 0 && !slots.isLoading(slotId) && !slots.isWarming(slotId)) {
+      if (m.memMB <= guardLimit) {
+        memoryGuardHits.delete(slotId);
+        memoryGuardPaused.delete(slotId);
+      } else {
+        const hits = (memoryGuardHits.get(slotId) ?? 0) + 1;
+        memoryGuardHits.set(slotId, hits);
+        const now = Date.now();
+        if (
+          hits >= MEMORY_GUARD_HITS_REQUIRED &&
+          !memoryGuardPaused.has(slotId) &&
+          now - (lastMemoryGuardReload.get(slotId) ?? 0) >= MEMORY_GUARD_COOLDOWN_MS
+        ) {
+          const hist = memoryGuardReloadHistory.get(slotId);
+          const withinWindow = hist && now - hist.firstAt < MEMORY_GUARD_WINDOW_MS;
+          if (withinWindow && hist.count >= MEMORY_GUARD_MAX_RELOADS) {
+            memoryGuardPaused.add(slotId);
+            const slot = findSlot(slotId);
+            if (slot) {
+              addLog('memory', slot.name, `Memory Guard pausado (uso base acima de ${guardLimit} MB)`);
+            }
+            pushState();
+          } else {
+            memoryGuardReloadHistory.set(
+              slotId,
+              withinWindow ? { count: hist.count + 1, firstAt: hist.firstAt } : { count: 1, firstAt: now },
+            );
+            lastMemoryGuardReload.set(slotId, now);
+            memoryGuardHits.delete(slotId);
+            slots.reload(slotId, `Memory Guard (${m.memMB} MB > ${guardLimit} MB)`);
+          }
+        }
       }
     }
   }
 
-  pushState();
+  if (hostActive) {
+    broadcastMetrics({ totalCpu, totalMemoryMB, slots: slotMetrics });
+  }
+  if (trayOpen) {
+    updateTrayMenu(buildTrayMenuState());
+  }
 }
 
 function registerIpc(): void {
@@ -482,20 +575,6 @@ function registerIpc(): void {
         proxyChanged = nextProxy !== s.proxy;
         s.proxy = nextProxy;
       }
-      if (patch.twitchUrl !== undefined) {
-        const cleanedTwitch = cleanUrl(patch.twitchUrl);
-        s.twitchUrl = cleanedTwitch || undefined;
-      }
-      if (patch.twitchEnabled !== undefined) {
-        s.twitchEnabled = Boolean(patch.twitchEnabled);
-      }
-      if (patch.kickUrl !== undefined) {
-        const cleanedKick = cleanUrl(patch.kickUrl);
-        s.kickUrl = cleanedKick || undefined;
-      }
-      if (patch.kickEnabled !== undefined) {
-        s.kickEnabled = Boolean(patch.kickEnabled);
-      }
       if (Array.isArray(patch.extensions)) {
         extensionsChanged = true;
         s.extensions = cleanExtensions(patch.extensions);
@@ -508,14 +587,6 @@ function registerIpc(): void {
     if (patch.ecoMode) {
       slots.applyEco(id);
       syncEcoIdleTimer();
-    }
-    if (
-      patch.twitchUrl !== undefined ||
-      patch.twitchEnabled !== undefined ||
-      patch.kickUrl !== undefined ||
-      patch.kickEnabled !== undefined
-    ) {
-      slots.syncStream(id);
     }
     if (typeof patch.zoomFactor === 'number' || typeof patch.focusZoomFactor === 'number') slots.applyZoom(id);
     if (proxyChanged) void slots.applyProxy(id);
@@ -641,7 +712,7 @@ function registerIpc(): void {
     clearPendingStart(id);
     if (next) slots.start(id);
     else {
-      lastMemoryGuardReload.delete(id);
+      clearMemoryGuardState(id);
       slots.stop(id);
     }
     syncEcoIdleTimer();
@@ -663,7 +734,7 @@ function registerIpc(): void {
       });
       for (const id of validIds) {
         clearPendingStart(id);
-        lastMemoryGuardReload.delete(id);
+        clearMemoryGuardState(id);
         slots.stop(id);
       }
     } else {
@@ -706,9 +777,97 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  ipcMain.handle('midgard:openStreamWindow', (_e, id: string, platform: 'twitch' | 'kick', url?: string) => {
-    const cleaned = url ? cleanUrl(url) : null;
-    slots.openStreamWindow(id, platform, cleaned || undefined);
+  ipcMain.handle('midgard:openStreamHub', (_e, slotId: string, selection?: StreamHubSelection) => {
+    openStreamHubWindow(slotId, selection);
+  });
+
+  ipcMain.handle(
+    'midgard:addSlotStream',
+    (_e, slotId: string, platform: StreamPlatform, rawUrlOrChannel: string) => {
+      const slot = findSlot(slotId);
+      if (!slot) return { error: 'Conta não encontrada.' };
+      const normalized = normalizeStreamUrl(platform, rawUrlOrChannel);
+      const existing = (slot.streams ?? []).find((st) => st.platform === platform && st.url === normalized);
+      if (existing) {
+        store.update((c) => {
+          const s = c.slots.find((one) => one.id === slotId);
+          const item = s?.streams?.find((st) => st.id === existing.id);
+          if (item) item.enabled = true;
+        });
+        slots.syncStream(slotId);
+        pushState(true);
+        return { ok: true, streamId: existing.id };
+      }
+      if ((slot.streams?.length ?? 0) >= MAX_STREAMS_PER_SLOT) {
+        return { error: `Limite de ${MAX_STREAMS_PER_SLOT} lives por conta atingido.` };
+      }
+      const streamId = newId();
+      store.update((c) => {
+        const s = c.slots.find((one) => one.id === slotId);
+        if (!s) return;
+        s.streams = [...(s.streams ?? []), { id: streamId, platform, url: normalized, enabled: true }];
+      });
+      slots.syncStream(slotId);
+      pushState(true);
+      return { ok: true, streamId };
+    },
+  );
+
+  ipcMain.handle('midgard:toggleSlotStream', (_e, slotId: string, streamId: string, enabled?: boolean) => {
+    const slot = findSlot(slotId);
+    if (!slot) return;
+    store.update((c) => {
+      const s = c.slots.find((one) => one.id === slotId);
+      const item = s?.streams?.find((st) => st.id === streamId);
+      if (item) item.enabled = enabled !== undefined ? Boolean(enabled) : !item.enabled;
+    });
+    slots.syncStream(slotId);
+    pushState(true);
+  });
+
+  ipcMain.handle('midgard:removeSlotStream', (_e, slotId: string, streamId: string) => {
+    const slot = findSlot(slotId);
+    if (!slot) return;
+    store.update((c) => {
+      const s = c.slots.find((one) => one.id === slotId);
+      if (s?.streams) s.streams = s.streams.filter((st) => st.id !== streamId);
+    });
+    slots.syncStream(slotId);
+    pushState(true);
+  });
+
+  ipcMain.handle(
+    'midgard:setStreamHubView',
+    (
+      _e,
+      slotId: string | null,
+      selection: StreamHubSelection | null,
+      rect: { x: number; y: number; width: number; height: number } | null,
+    ) => {
+      if (!slots) return;
+      slots.setStreamHubView(streamHubWin, slotId, selection, rect);
+    },
+  );
+
+  ipcMain.handle(
+    'midgard:controlStreamHubView',
+    (_e, slotId: string, selection: StreamHubSelection, action: 'back' | 'reload' | 'home') => {
+      slots?.controlStreamHubView(slotId, selection, action);
+    },
+  );
+
+  ipcMain.handle('midgard:streamHubMinimize', () => {
+    if (streamHubWin && !streamHubWin.isDestroyed()) streamHubWin.minimize();
+  });
+
+  ipcMain.handle('midgard:streamHubMaximize', () => {
+    if (!streamHubWin || streamHubWin.isDestroyed()) return;
+    if (streamHubWin.isMaximized()) streamHubWin.unmaximize();
+    else streamHubWin.maximize();
+  });
+
+  ipcMain.handle('midgard:streamHubClose', () => {
+    if (streamHubWin && !streamHubWin.isDestroyed()) streamHubWin.close();
   });
 
   ipcMain.handle('midgard:refreshStreamAuth', async (_e, id: string) => {
@@ -735,6 +894,10 @@ function registerIpc(): void {
       c.settings = {
         ...c.settings,
         ...patch,
+        autoCacheCleanMinutes:
+          patch.autoCacheCleanMinutes !== undefined
+            ? Math.max(0, Math.round(Number(patch.autoCacheCleanMinutes) || 0))
+            : c.settings.autoCacheCleanMinutes,
         twitchChannels: Array.isArray(patch.twitchChannels)
           ? patch.twitchChannels.map((s) => String(s).trim()).filter(Boolean)
           : c.settings.twitchChannels,
@@ -743,14 +906,22 @@ function registerIpc(): void {
           : c.settings.kickChannels,
       };
     });
+    if (patch.memoryGuardMB !== undefined) {
+      memoryGuardHits.clear();
+      memoryGuardReloadHistory.clear();
+      memoryGuardPaused.clear();
+    }
     slots.applyMute();
     slots.syncReconnectTimer();
+    syncCacheTrimTimer();
     applyLoginItem();
     if (patch.twitchChannels !== undefined || patch.kickChannels !== undefined) {
       slots.syncAllStreams();
     }
     pushState(true);
   });
+
+  ipcMain.handle('midgard:clearAllCache', () => clearAllSessionsCache(true));
 
   ipcMain.handle('midgard:winMinimize', () => {
     if (win && !win.isDestroyed()) win.minimize();
@@ -819,7 +990,7 @@ function registerIpc(): void {
       clearPendingStart(slotId);
       if (next) slots.start(slotId);
       else {
-        lastMemoryGuardReload.delete(slotId);
+        clearMemoryGuardState(slotId);
         slots.stop(slotId);
       }
       syncEcoIdleTimer();
@@ -835,7 +1006,7 @@ function registerIpc(): void {
           for (const s of c.slots) s.running = false;
         });
         for (const s of allSlots) {
-          lastMemoryGuardReload.delete(s.id);
+          clearMemoryGuardState(s.id);
           slots.stop(s.id);
         }
       } else {
@@ -873,6 +1044,76 @@ function registerIpc(): void {
       app.quit();
     }
   });
+}
+
+function openStreamHubWindow(slotId: string, selection?: StreamHubSelection): void {
+  if (quitting) return;
+  if (streamHubWin && !streamHubWin.isDestroyed()) {
+    if (streamHubWin.isMinimized()) streamHubWin.restore();
+    streamHubWin.show();
+    streamHubWin.focus();
+    streamHubWin.webContents.send('midgard:streamHubFocus', { slotId, selection });
+    return;
+  }
+
+  const icon = nativeImage.createFromPath(getAssetPath('avatar.png'));
+  const hub = new BrowserWindow({
+    title: 'Midgard · Lives',
+    width: 1120,
+    height: 700,
+    minWidth: 820,
+    minHeight: 520,
+    show: false,
+    frame: false,
+    backgroundColor: '#0A0A0A',
+    icon,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.resolve(__dirname, '../preload/preload.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  streamHubWin = hub;
+
+  hub.on('show', () => broadcastState());
+  hub.on('restore', () => broadcastState());
+  hub.on('maximize', () => {
+    if (!hub.isDestroyed()) hub.webContents.send('midgard:streamHubMaximized', true);
+  });
+  hub.on('unmaximize', () => {
+    if (!hub.isDestroyed()) hub.webContents.send('midgard:streamHubMaximized', false);
+  });
+  hub.on('closed', () => {
+    if (streamHubWin === hub) {
+      slots?.clearStreamHubView();
+      streamHubWin = null;
+    }
+  });
+  hub.once('ready-to-show', () => {
+    if (!hub.isDestroyed()) {
+      hub.show();
+      hub.focus();
+    }
+  });
+  hub.webContents.on('did-finish-load', () => {
+    if (hub.isDestroyed()) return;
+    hub.webContents.send('midgard:streamHubMaximized', hub.isMaximized());
+    hub.webContents.send('midgard:streamHubFocus', { slotId, selection });
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    const url = new URL(devUrl);
+    url.searchParams.set('view', 'stream-hub');
+    url.searchParams.set('slotId', slotId);
+    void hub.loadURL(url.toString());
+  } else {
+    void hub.loadFile(path.resolve(__dirname, '../../dist/index.html'), {
+      query: { view: 'stream-hub', slotId },
+    });
+  }
 }
 
 function createWindow(): void {
@@ -979,6 +1220,35 @@ function createWindow(): void {
       if (win && !win.isDestroyed()) {
         win.webContents.send('midgard:snapshots', snaps);
       }
+    },
+    onOpenStreamFromGame: (slotId, platform, rawUrl) => {
+      const slot = findSlot(slotId);
+      if (!slot) return;
+      const normalized = normalizeStreamUrl(platform, rawUrl);
+      const existing = (slot.streams ?? []).find((st) => st.platform === platform && st.url === normalized);
+      let targetStreamId = existing?.id;
+      if (existing) {
+        if (!existing.enabled) {
+          store.update((c) => {
+            const s = c.slots.find((one) => one.id === slotId);
+            const item = s?.streams?.find((st) => st.id === existing.id);
+            if (item) item.enabled = true;
+          });
+        }
+      } else if ((slot.streams?.length ?? 0) < MAX_STREAMS_PER_SLOT) {
+        targetStreamId = newId();
+        store.update((c) => {
+          const s = c.slots.find((one) => one.id === slotId);
+          if (!s) return;
+          s.streams = [...(s.streams ?? []), { id: targetStreamId!, platform, url: normalized, enabled: true }];
+        });
+      }
+      slots.syncStream(slotId);
+      pushState(true);
+      openStreamHubWindow(
+        slotId,
+        targetStreamId ? { kind: 'stream', streamId: targetStreamId } : undefined,
+      );
     },
     onLog: addLog,
   });
@@ -1096,6 +1366,64 @@ if (!gotLock) {
   app.on('second-instance', () => showWindow());
 }
 
+function getTotalAppMemoryMB(): number {
+  let mem = 0;
+  for (const proc of app.getAppMetrics()) {
+    const memKB = proc.memory.privateBytes ?? proc.memory.workingSetSize;
+    mem += Math.round(memKB / 1024);
+  }
+  return mem;
+}
+
+async function clearAllSessionsCache(manual = false): Promise<{ clearedSlots: number; freedMB: number }> {
+  const beforeMB = getTotalAppMemoryMB();
+  const allSlots = store.get().slots;
+  const sessions = [
+    session.defaultSession,
+    ...allSlots.map((s) => session.fromPartition(partitionOf(s.id))),
+  ];
+  await Promise.all(
+    sessions.map(async (ses) => {
+      await ses.clearCache().catch(() => {});
+      await ses.clearStorageData({ storages: ['shadercache', 'cachestorage'] }).catch(() => {});
+    }),
+  );
+  const afterMB = getTotalAppMemoryMB();
+  const freedMB = Math.max(0, beforeMB - afterMB);
+  if (manual || freedMB > 0) {
+    addLog(
+      'memory',
+      'Sistema',
+      freedMB > 0
+        ? `Cache limpo (${freedMB} MB liberados)`
+        : 'Cache de sessões limpo (logins preservados)',
+    );
+  }
+  pollMetrics();
+  pushState(true);
+  return { clearedSlots: allSlots.length, freedMB };
+}
+
+function syncCacheTrimTimer(): void {
+  const minutes = Math.max(0, Math.round(store.get().settings.autoCacheCleanMinutes || 0));
+  if (quitting || minutes <= 0) {
+    if (cacheTrimTimer) {
+      clearInterval(cacheTrimTimer);
+      cacheTrimTimer = null;
+    }
+    cacheTrimIntervalMin = 0;
+    return;
+  }
+  if (cacheTrimTimer && cacheTrimIntervalMin === minutes) return;
+  if (cacheTrimTimer) clearInterval(cacheTrimTimer);
+  cacheTrimIntervalMin = minutes;
+  cacheTrimTimer = setInterval(() => {
+    if (!quitting && slots && slots.getRunningCount() > 0) {
+      void clearAllSessionsCache(false);
+    }
+  }, minutes * 60_000);
+}
+
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
   applyLoginItem();
@@ -1103,6 +1431,7 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   metricsTimer = setInterval(pollMetrics, 3000);
+  syncCacheTrimTimer();
   powerMonitor.on('resume', () => {
     if (resumeTimer) clearTimeout(resumeTimer);
     resumeTimer = setTimeout(() => {
@@ -1131,6 +1460,14 @@ app.on('before-quit', () => {
     ecoIdleTimer = null;
   }
   if (metricsTimer) clearInterval(metricsTimer);
+  if (cacheTrimTimer) {
+    clearInterval(cacheTrimTimer);
+    cacheTrimTimer = null;
+  }
+  if (streamHubWin && !streamHubWin.isDestroyed()) {
+    streamHubWin.destroy();
+    streamHubWin = null;
+  }
   if (slots) slots.stopAll();
   closeTrayMenu();
   splash?.close();

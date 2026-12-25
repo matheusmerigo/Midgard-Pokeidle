@@ -73,7 +73,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.375rem;
-    transition: background-color 150ms, color 150ms, border-color 150ms;
+    transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 100ms cubic-bezier(0.2, 0.8, 0.2, 1);
     cursor: pointer;
   }
 
@@ -97,7 +97,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background-color 150ms, color 150ms, border-color 150ms, transform 100ms;
+    transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 100ms cubic-bezier(0.2, 0.8, 0.2, 1);
     cursor: pointer;
   }
 
@@ -138,20 +138,54 @@
   @keyframes mg-pop-in {
     from {
       opacity: 0;
-      transform: scale(0.97) translateY(-2px);
+      transform: translate3d(0, -3px, 0) scale(0.98);
     }
     to {
       opacity: 1;
-      transform: scale(1) translateY(0);
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  @keyframes mg-sweep {
+    0% {
+      transform: rotate(0deg);
+    }
+    20% {
+      transform: rotate(-22deg);
+    }
+    45% {
+      transform: rotate(18deg);
+    }
+    70% {
+      transform: rotate(-14deg);
+    }
+    88% {
+      transform: rotate(8deg);
+    }
+    100% {
+      transform: rotate(0deg);
     }
   }
 
   .mg-page-enter {
-    animation: mg-page-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: mg-page-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .mg-pop-enter {
     animation: mg-pop-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .mg-sweep {
+    transform-origin: 75% 25%;
+    animation: mg-sweep 650ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mg-page-enter,
+    .mg-pop-enter,
+    .mg-sweep {
+      animation: none;
+    }
   }
 
   ::-webkit-scrollbar {

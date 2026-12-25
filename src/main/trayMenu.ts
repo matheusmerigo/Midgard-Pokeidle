@@ -24,7 +24,8 @@ export interface TrayMenuState {
 let trayWin: BrowserWindow | null = null;
 let trayReady = false;
 let pendingState: TrayMenuState | null = null;
-let lastRenderedKey = '';
+let lastStructureKey = '';
+let lastMetricsKey = '';
 let lastRenderedSlotCount = -1;
 let lastClosedAt = 0;
 let cachedLogoDataUrl = '';
@@ -56,7 +57,8 @@ export function closeTrayMenu(): void {
   trayWin = null;
   trayReady = false;
   pendingState = null;
-  lastRenderedKey = '';
+  lastStructureKey = '';
+  lastMetricsKey = '';
   lastRenderedSlotCount = -1;
 }
 
@@ -78,12 +80,20 @@ function readLogoDataUrl(logoPath: string): string {
   }
 }
 
-function buildRenderKey(state: TrayMenuState): string {
+function buildStructureKey(state: TrayMenuState): string {
   const visible = state.slots
     .slice(0, 8)
-    .map((s) => `${s.id}:${s.name}:${s.running ? 1 : 0}:${s.eco ? 1 : 0}:${s.cpuPercent.toFixed(1)}:${s.memoryMB}`)
+    .map((s) => `${s.id}:${s.name}:${s.running ? 1 : 0}:${s.eco ? 1 : 0}`)
     .join('|');
-  return `${state.muteAll ? 1 : 0}:${state.allEco ? 1 : 0}:${state.totalCpu.toFixed(1)}:${state.totalMemoryMB}:${state.slots.length}:${visible}`;
+  return `${state.muteAll ? 1 : 0}:${state.allEco ? 1 : 0}:${state.slots.length}:${visible}`;
+}
+
+function buildMetricsKey(state: TrayMenuState): string {
+  const visible = state.slots
+    .slice(0, 8)
+    .map((s) => `${s.id}:${s.cpuPercent.toFixed(1)}:${s.memoryMB}`)
+    .join('|');
+  return `${state.totalCpu.toFixed(1)}:${state.totalMemoryMB}:${visible}`;
 }
 
 function computeMenuHeight(visibleCount: number): number {
@@ -100,12 +110,12 @@ function renderInnerHtml(state: TrayMenuState, logoDataUrl: string): string {
     .map(
       (s) => `
       <div class="slot-row">
-        <button class="slot-main" data-action="focus-slot" data-slot-id="${escapeHtml(s.id)}" title="Abrir ${escapeHtml(s.name)}">
+        <button class="slot-main" data-action="focus-slot" data-slot-id="${escapeHtml(s.id)}">
           <span class="dot ${s.running ? 'dot-on' : 'dot-off'}"></span>
           <span class="slot-name">${escapeHtml(s.name)}</span>
           ${
             s.running
-              ? `<span class="slot-stats"><span class="slot-stat">${CPU_SVG}<span>${s.cpuPercent.toFixed(1)}%</span></span><span class="slot-stat">${RAM_SVG}<span>${s.memoryMB} MB</span></span></span>`
+              ? `<span class="slot-stats"><span class="slot-stat">${CPU_SVG}<span data-slot-cpu="${escapeHtml(s.id)}">${s.cpuPercent.toFixed(1)}%</span></span><span class="slot-stat">${RAM_SVG}<span data-slot-ram="${escapeHtml(s.id)}">${s.memoryMB} MB</span></span></span>`
               : '<span class="slot-stopped">Parada</span>'
           }
         </button>
@@ -114,7 +124,6 @@ function renderInnerHtml(state: TrayMenuState, logoDataUrl: string): string {
             class="mini-btn"
             data-action="reload-slot"
             data-slot-id="${escapeHtml(s.id)}"
-            title="Recarregar conta"
             ${s.running ? '' : 'disabled'}
           >
             ${RESTART_SVG}
@@ -123,7 +132,6 @@ function renderInnerHtml(state: TrayMenuState, logoDataUrl: string): string {
             class="mini-btn"
             data-action="toggle-slot"
             data-slot-id="${escapeHtml(s.id)}"
-            title="${s.running ? 'Desligar conta' : 'Iniciar conta'}"
           >
             ${s.running ? POWER_SVG : PLAY_SVG}
           </button>
@@ -138,37 +146,37 @@ function renderInnerHtml(state: TrayMenuState, logoDataUrl: string): string {
       <div class="metrics">
         <span class="metric-item">
           ${CPU_SVG}
-          <span>${state.totalCpu.toFixed(1)}%</span>
+          <span data-metric="total-cpu">${state.totalCpu.toFixed(1)}%</span>
         </span>
         <span class="sep">|</span>
         <span class="metric-item">
           ${RAM_SVG}
-          <span>${state.totalMemoryMB} MB</span>
+          <span data-metric="total-ram">${state.totalMemoryMB} MB</span>
         </span>
       </div>
     </div>
 
     <div class="actions">
-      <button class="icon-btn" data-action="toggle-mute-all" title="${state.muteAll ? 'Ativar som de todas' : 'Silenciar tudo'}">
+      <button class="icon-btn" data-action="toggle-mute-all">
         ${state.muteAll ? VOL_OFF_SVG : VOL_ON_SVG}
       </button>
 
-      <button class="icon-btn" data-action="toggle-eco-all" title="${state.allEco ? 'Modo Normal em todas' : 'Modo Eco em todas'}">
+      <button class="icon-btn" data-action="toggle-eco-all">
         <svg viewBox="0 0 24 24" fill="none" style="color:${state.allEco ? '#34d399' : 'rgba(255,255,255,0.45)'}"><path fill="currentColor" d="M12 2C12.4992 2 12.9986 2.10821 13.4629 2.3252C14.5712 2.84325 15.5689 3.62056 16.4316 4.56836C17.3062 5.52916 18.0422 6.66557 18.6143 7.88574C19.1839 9.10061 19.5906 10.399 19.8105 11.6895C19.935 12.4197 20 13.1474 20 13.8564C20 18.3539 16.4183 22 12 22V2Z" opacity=".5"/><path fill="currentColor" d="M16.4316 4.56836C17.3062 5.52916 18.0422 6.66557 18.6143 7.88574C19.1839 9.10061 19.5906 10.399 19.8105 11.6895C19.935 12.4197 20 13.1474 20 13.8564C20 18.3539 16.4183 22 12 22V9L16.4316 4.56836Z" opacity=".5"/><path fill="currentColor" d="M18.6143 7.88574C19.1839 9.10061 19.5906 10.399 19.8105 11.6895C19.935 12.4197 20 13.1474 20 13.8564C20 18.3539 16.4183 22 12 22V14.5L18.6143 7.88574Z" opacity=".5"/><path fill="currentColor" d="M19.8105 11.6895C19.935 12.4197 20 13.1474 20 13.8564C20 18.3539 16.4183 22 12 22V19.5L19.8105 11.6895Z" opacity=".5"/><path fill="currentColor" d="M12 22C7.58172 22 4 18.3539 4 13.8564C4.0001 9.39433 6.55344 4.18719 10.5371 2.3252C11.0014 2.10821 11.5008 2 12 2V22Z"/></svg>
       </button>
 
-      <button class="icon-btn" data-action="reload-all" title="Recarregar contas ativas" ${anyRunning ? '' : 'disabled'}>
+      <button class="icon-btn" data-action="reload-all" ${anyRunning ? '' : 'disabled'}>
         ${RESTART_SVG}
       </button>
 
-      <button class="icon-btn" data-action="toggle-all-running" title="${anyRunning ? 'Desligar todas' : 'Iniciar todas'}">
+      <button class="icon-btn" data-action="toggle-all-running">
         ${anyRunning ? POWER_SVG : PLAY_SVG}
       </button>
     </div>
 
     ${visibleSlots.length > 0 ? `<div class="slots">${slotsHtml}</div>` : ''}
 
-    <button class="quit-btn" data-action="open-confirm" title="Sair do Midgard">
+    <button class="quit-btn" data-action="open-confirm">
       <svg viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M9.052 4.5C9 5.07763 9 5.80355 9 6.72183V17.2781C9 18.1964 9 18.9224 9.05201 19.5H8C5.64298 19.5 4.46447 19.5 3.73223 18.7678C3 18.0355 3 16.857 3 14.5V9.5C3 7.14298 3 5.96447 3.73223 5.23223C4.46447 4.5 5.64298 4.5 8 4.5H9.052Z" opacity=".5"/><path fill="currentColor" fill-rule="evenodd" d="M9.70725 2.4087C9 3.03569 9 4.18259 9 6.4764V17.5236C9 19.8174 9 20.9643 9.70725 21.5913C10.4145 22.2183 11.4955 22.0297 13.6576 21.6526L15.9864 21.2465C18.3809 20.8288 19.5781 20.62 20.2891 19.7417C21 18.8635 21 17.5933 21 15.0529V8.94711C21 6.40671 21 5.13652 20.2891 4.25826C19.5781 3.37999 18.3809 3.17118 15.9864 2.75354L13.6576 2.34736C11.4955 1.97026 10.4145 1.78171 9.70725 2.4087ZM12.75 10.9535C12.75 10.52 12.4142 10.1686 12 10.1686C11.5858 10.1686 11.25 10.52 11.25 10.9535V13.0465C11.25 13.48 11.5858 13.8314 12 13.8314C12.4142 13.8314 12.75 13.48 12.75 13.0465V10.9535Z" clip-rule="evenodd"/></svg>
     </button>
   `;
@@ -181,9 +189,32 @@ export function updateTrayMenu(state: TrayMenuState): void {
     return;
   }
 
-  const nextKey = buildRenderKey(state);
-  if (nextKey === lastRenderedKey) return;
-  lastRenderedKey = nextKey;
+  const nextStructureKey = buildStructureKey(state);
+  const nextMetricsKey = buildMetricsKey(state);
+  if (nextStructureKey === lastStructureKey && nextMetricsKey === lastMetricsKey) return;
+
+  if (nextStructureKey === lastStructureKey) {
+    lastMetricsKey = nextMetricsKey;
+    const patch = {
+      totalCpu: `${state.totalCpu.toFixed(1)}%`,
+      totalRam: `${state.totalMemoryMB} MB`,
+      slots: state.slots.slice(0, 8).map((s) => ({
+        id: s.id,
+        cpu: `${s.cpuPercent.toFixed(1)}%`,
+        ram: `${s.memoryMB} MB`,
+      })),
+    };
+    void trayWin.webContents
+      .executeJavaScript(
+        `(() => { const d = ${JSON.stringify(patch)}; const tc = document.querySelector('[data-metric="total-cpu"]'); if (tc) tc.textContent = d.totalCpu; const tr = document.querySelector('[data-metric="total-ram"]'); if (tr) tr.textContent = d.totalRam; for (const s of d.slots) { const sc = document.querySelector('[data-slot-cpu="' + CSS.escape(s.id) + '"]'); if (sc) sc.textContent = s.cpu; const sr = document.querySelector('[data-slot-ram="' + CSS.escape(s.id) + '"]'); if (sr) sr.textContent = s.ram; } })()`,
+        true,
+      )
+      .catch(() => {});
+    return;
+  }
+
+  lastStructureKey = nextStructureKey;
+  lastMetricsKey = nextMetricsKey;
 
   const visibleCount = Math.min(state.slots.length, 8);
   if (visibleCount !== lastRenderedSlotCount) {
@@ -227,7 +258,8 @@ export function openTrayMenu(icon: NativeImage, state: TrayMenuState): void {
   const width = 316;
   const height = computeMenuHeight(visibleCount);
 
-  lastRenderedKey = buildRenderKey(state);
+  lastStructureKey = buildStructureKey(state);
+  lastMetricsKey = buildMetricsKey(state);
   lastRenderedSlotCount = visibleCount;
   trayReady = false;
   pendingState = null;
@@ -592,7 +624,8 @@ export function openTrayMenu(icon: NativeImage, state: TrayMenuState): void {
       trayWin = null;
       trayReady = false;
       pendingState = null;
-      lastRenderedKey = '';
+      lastStructureKey = '';
+      lastMetricsKey = '';
       lastRenderedSlotCount = -1;
     }
   });

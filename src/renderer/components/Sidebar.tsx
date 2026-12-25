@@ -9,6 +9,7 @@ interface SidebarProps {
   onNavigate: (page: NavPage) => void;
   onOpenGroupPicker: () => void;
   onOpenGridPicker: () => void;
+  onOpenCacheClean: () => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
@@ -20,8 +21,7 @@ const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
 
 const ECO_ORDER: EcoMode[] = ['normal', 'eco'];
 
-export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGroupPicker, onOpenGridPicker, onRequestConfirm }: SidebarProps) {
-  const activeGroup = snapshot.groups.find((g) => g.id === snapshot.ui.activeGroupId);
+export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGroupPicker, onOpenGridPicker, onOpenCacheClean, onRequestConfirm }: SidebarProps) {
   const isGroupScope = activePage !== 'workspace' || snapshot.ui.viewMode === 'grid';
   const groupSlots =
     snapshot.groups.length === 0
@@ -143,7 +143,6 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              title={item.label}
               className={`relative w-10 h-10 rounded-md flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
                 active
                   ? 'bg-[#1A1A1A] text-white'
@@ -164,15 +163,6 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
           type="button"
           onClick={handleTogglePower}
                 disabled={!hasTargets}
-                title={
-                  isGroupScope
-                    ? anyRunning
-                      ? 'Parar todas as contas do grupo'
-                      : 'Iniciar todas as contas do grupo'
-                    : anyRunning
-                      ? `Parar ${activeSlot?.name}`
-                      : `Iniciar ${activeSlot?.name}`
-                }
                 className="w-10 h-10 rounded-md hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
               >
                 {anyRunning ? (
@@ -186,7 +176,6 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
                 type="button"
                 onClick={handleReload}
                 disabled={!anyRunning}
-                title={isGroupScope ? 'Recarregar todas do grupo' : `Recarregar ${activeSlot?.name}`}
                 className="w-10 h-10 rounded-md text-white/70 hover:text-white hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
               >
                 <Icon icon="solar:restart-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
@@ -196,15 +185,6 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
                 type="button"
                 onClick={handleToggleMute}
                 disabled={!hasTargets}
-                title={
-                  isGroupScope
-                    ? allMuted
-                      ? 'Ativar som de todas no grupo'
-                      : 'Silenciar todas no grupo'
-                    : allMuted
-                      ? `Ativar som (${activeSlot?.name})`
-                      : `Silenciar (${activeSlot?.name})`
-                }
                 className="w-10 h-10 rounded-md text-white/70 hover:text-white hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
               >
                 {allMuted ? (
@@ -216,13 +196,21 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
 
               <button
                 type="button"
+                onClick={onOpenCacheClean}
+                className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+              >
+                <Icon
+                  icon="solar:broom-bold-duotone"
+                  className={`w-[18px] h-[18px] ${
+                    snapshot.settings.autoCacheCleanMinutes > 0 ? 'text-amber-400' : 'text-white/45'
+                  }`}
+                />
+              </button>
+
+              <button
+                type="button"
                 onClick={handleCycleEco}
                 disabled={!hasTargets}
-                title={
-                  isGroupScope
-                    ? `Modo Eco de todas: ${refEco.toUpperCase()}`
-                    : `Modo de economia (${activeSlot?.name}): ${refEco.toUpperCase()}`
-                }
                 className="w-10 h-10 rounded-md hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
               >
                 <Icon
@@ -236,7 +224,6 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
               <button
                 type="button"
                 onClick={onOpenGroupPicker}
-                title={`Grupo: ${activeGroup?.name ?? ''}`}
                 className="w-10 h-10 rounded-md text-white/40 hover:text-white/85 hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
               >
                 <Icon icon="solar:users-group-two-rounded-bold-duotone" className="w-[18px] h-[18px]" />
@@ -245,7 +232,6 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
               <button
                 type="button"
                 onClick={onOpenGridPicker}
-                title={snapshot.ui.viewMode === 'focus' ? 'Layout: Foco (1 × 1)' : `Layout: ${snapshot.ui.gridPreset || 'auto'}`}
                 className="w-10 h-10 rounded-md text-white/40 hover:text-white/85 hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
               >
                 <Icon icon="solar:widget-4-bold-duotone" className="w-[18px] h-[18px]" />
@@ -256,7 +242,6 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
         <button
           type="button"
           onClick={() => onNavigate('settings')}
-          title="Configurações"
           className={`relative w-10 h-10 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
             activePage === 'settings'
               ? 'bg-[#1A1A1A] text-white'

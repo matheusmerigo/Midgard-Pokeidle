@@ -17,13 +17,9 @@ function SettingToggleButton({ checked, onClick, label }: { checked: boolean; on
       className="mg-btn-icon"
     >
       {checked ? (
-        <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-        </svg>
+        <Icon icon="solar:check-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
       ) : (
-        <svg viewBox="0 0 16 16" className="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-          <path d="M4 4l8 8M12 4l-8 8" />
-        </svg>
+        <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
       )}
     </button>
   );
@@ -148,12 +144,9 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
                 memoryGuardMB: Math.max(0, settings.memoryGuardMB - 128),
               })
             }
-            title="Diminuir 128 MB"
             className="mg-btn-icon"
           >
-            <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M3.5 8h9" />
-            </svg>
+            <Icon icon="solar:minus-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
           </button>
           <input
             type="number"
@@ -172,12 +165,9 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
                 memoryGuardMB: settings.memoryGuardMB + 128,
               })
             }
-            title="Aumentar 128 MB"
             className="mg-btn-icon"
           >
-            <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M8 3.5v9M3.5 8h9" />
-            </svg>
+            <Icon icon="solar:add-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           </button>
         </div>
       </div>

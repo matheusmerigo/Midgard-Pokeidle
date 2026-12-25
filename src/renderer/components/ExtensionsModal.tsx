@@ -29,13 +29,12 @@ function ResourceItemRow({
     <div className="flex items-center justify-between gap-2 rounded-md bg-[#141414] border border-white/[0.06] px-2.5 py-2">
       <div className="min-w-0">
         <p className="text-xs text-white/90 truncate">{item.name}</p>
-        <p className="text-[10px] text-white/35 truncate" title={item.path}>{item.path}</p>
+        <p className="text-[10px] text-white/35 truncate">{item.path}</p>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
           onClick={onToggle}
-          title={item.enabled ? 'Desligar' : 'Ligar'}
           className="mg-btn-icon"
         >
           {item.enabled ? (
@@ -47,7 +46,6 @@ function ResourceItemRow({
         <button
           type="button"
           onClick={onRemove}
-          title="Remover"
           className="mg-btn-icon"
         >
           <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
@@ -207,7 +205,6 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
               <button
                 type="button"
                 onClick={() => void handleAddExtension()}
-                title="Adicionar pasta local (manifest.json)"
                 className="mg-btn-icon"
               >
                 <Icon icon="solar:folder-with-files-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
@@ -232,7 +229,6 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                 type="button"
                 onClick={() => void handleSearch()}
                 disabled={searching || !query.trim()}
-                title="Pesquisar na Chrome Web Store"
                 className="mg-btn-icon shrink-0"
               >
                 {searching ? (
@@ -269,13 +265,10 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                         type="button"
                         disabled={Boolean(installingId) || alreadyAdded}
                         onClick={() => void handleInstallFromStore(item)}
-                        title={alreadyAdded ? 'Já adicionada' : 'Instalar nesta conta'}
                         className="mg-btn-icon shrink-0"
                       >
                         {alreadyAdded && !busy ? (
-                          <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-            </svg>
+                          <Icon icon="solar:check-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
                         ) : (
                           <Icon
                             icon={busy ? 'solar:refresh-bold-duotone' : 'solar:download-minimalistic-bold-duotone'}
@@ -325,7 +318,6 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
               <button
                 type="button"
                 onClick={() => void handleAddScript()}
-                title="Adicionar arquivo .user.js ou .js"
                 className="mg-btn-icon"
               >
                 <Icon icon="solar:folder-with-files-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
@@ -367,27 +359,21 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
         <button
           type="button"
           onClick={onClose}
-          title="Fechar (Esc)"
           className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
         >
-          <svg viewBox="0 0 16 16" className="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
         </button>
 
         <button
           type="submit"
           form="midgard-extensions-form"
           disabled={saving}
-          title={saving ? 'Salvando...' : 'Salvar alterações'}
           className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
         >
           {saving ? (
             <Icon icon="solar:refresh-bold-duotone" className="w-4 h-4 text-emerald-400 animate-spin" />
           ) : (
-            <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-            </svg>
+            <Icon icon="solar:check-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           )}
         </button>
       </div>

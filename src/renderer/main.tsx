@@ -1,10 +1,20 @@
-import { StrictMode } from 'react';
+import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
-import { App } from './App';
+
+const App = lazy(() => import('./App').then((m) => ({ default: m.App })));
+const StreamHubView = lazy(() =>
+  import('./components/StreamHubView').then((m) => ({ default: m.StreamHubView })),
+);
+
+const params = new URLSearchParams(window.location.search);
+const isStreamHub = params.get('view') === 'stream-hub';
+const initialSlotId = params.get('slotId') ?? '';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Suspense fallback={null}>
+      {isStreamHub ? <StreamHubView initialSlotId={initialSlotId} /> : <App />}
+    </Suspense>
   </StrictMode>,
 );

@@ -13,8 +13,8 @@ interface SelectProps<T extends string = string> {
   options: SelectOption<T>[];
   onChange: (value: T) => void;
   icon?: string;
+  align?: 'left' | 'right';
   className?: string;
-  title?: string;
 }
 
 export function Select<T extends string = string>({
@@ -22,8 +22,8 @@ export function Select<T extends string = string>({
   options,
   onChange,
   icon,
+  align = 'left',
   className = '',
-  title,
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -52,7 +52,6 @@ export function Select<T extends string = string>({
     <div ref={rootRef} className={`relative ${className}`}>
       <button
         type="button"
-        title={title ? `${title}: ${selected?.label ?? ''}` : selected?.label}
         onClick={() => setOpen((v) => !v)}
         className={
           icon
@@ -74,7 +73,9 @@ export function Select<T extends string = string>({
       </button>
 
       {open && (
-        <div className="absolute left-0 mt-1.5 min-w-full w-max max-w-56 max-h-48 overflow-y-auto z-50 rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl shadow-black/60 p-1 space-y-0.5 mg-pop-enter">
+        <div
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 min-w-full w-max max-w-56 max-h-48 overflow-y-auto z-50 rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl shadow-black/60 p-1 space-y-0.5 mg-pop-enter`}
+        >
           {options.map((opt) => {
             const active = opt.value === value;
             return (
@@ -92,11 +93,6 @@ export function Select<T extends string = string>({
                 }`}
               >
                 <span className="truncate">{opt.label}</span>
-                {active && (
-                  <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0 text-white/55" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-                  </svg>
-                )}
               </button>
             );
           })}

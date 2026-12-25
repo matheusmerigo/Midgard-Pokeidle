@@ -3,7 +3,8 @@ import { Icon } from '@iconify/react';
 import type { AppSnapshot, Slot } from '../../shared/types';
 import { BroomIcon, type ConfirmRequest } from './ConfirmModal';
 import { GroupNameModal } from './GroupNameModal';
-import { getStreamIconClass } from './StreamModal';
+import { getStreamIconClass } from '../streamHelpers';
+import { useMetrics } from '../metricsStore';
 
 interface AccountsViewProps {
   snapshot: AppSnapshot;
@@ -26,6 +27,7 @@ export function AccountsView({
   onSelectGroup,
   onRequestConfirm,
 }: AccountsViewProps) {
+  const metrics = useMetrics();
   const [groupModal, setGroupModal] = useState<{ mode: 'create' | 'rename'; id?: string; initialName?: string } | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState('');
@@ -120,7 +122,6 @@ export function AccountsView({
           <button
             type="button"
             onClick={() => setGroupModal({ mode: 'create' })}
-            title="Criar grupo"
             className="mg-btn-icon"
           >
             <Icon icon="solar:add-folder-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
@@ -133,10 +134,9 @@ export function AccountsView({
               if (!activeGroup) return;
               setGroupModal({ mode: 'rename', id: activeGroup.id, initialName: activeGroup.name });
             }}
-            title="Renomear grupo atual"
             className="mg-btn-icon disabled:opacity-30"
           >
-            <Icon icon="solar:pen-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
+            <Icon icon="solar:brush-cross-pen-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
           </button>
           <button
             type="button"
@@ -155,7 +155,6 @@ export function AccountsView({
                 onConfirm: () => void window.midgard.removeGroup(activeGroup.id),
               });
             }}
-            title="Remover grupo atual"
             className="mg-btn-icon text-rose-400/70 hover:text-rose-400 disabled:opacity-30"
           >
             <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px]" />
@@ -163,7 +162,6 @@ export function AccountsView({
           <button
             type="button"
             onClick={onAddAccount}
-            title="Nova conta"
             className="mg-btn-icon"
           >
             <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
@@ -236,7 +234,6 @@ export function AccountsView({
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <div
-                          title="Arrastar para reordenar"
                           className="text-white/25 group-hover/row:text-white/55 cursor-grab active:cursor-grabbing shrink-0"
                         >
                           <Icon icon="solar:grip-vertical-bold-duotone" className="w-4 h-4" />
@@ -255,19 +252,22 @@ export function AccountsView({
                           >
                             {slot.name}
                           </button>
-                          {rt && (
+                          {rt && (() => {
+                            const slotMetric = metrics.slots[slot.id] ?? rt;
+                            return (
                             <div className="hidden sm:inline-flex items-center gap-2 rounded-md bg-[#1A1A1A] border border-white/[0.08] px-2.5 h-7 text-xs text-white/70 tabular-nums shrink-0">
-                              <span title="CPU da conta" className="inline-flex items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1.5">
                                 <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                                <strong className="text-white font-medium w-[34px] text-right">{rt.cpuPercent.toFixed(1)}%</strong>
+                                <strong className="text-white font-medium w-[34px] text-right">{slotMetric.cpuPercent.toFixed(1)}%</strong>
                               </span>
                               <span className="text-white/20">|</span>
-                              <span title="RAM da conta" className="inline-flex items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1.5">
                                 <Icon icon="solar:server-square-bold-duotone" className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-                                <strong className="text-white font-medium w-[46px] text-right">{rt.memoryMB} MB</strong>
+                                <strong className="text-white font-medium w-[46px] text-right">{slotMetric.memoryMB} MB</strong>
                               </span>
                             </div>
-                          )}
+                            );
+                          })()}
                           {slot.proxy && (
                             <span className="text-[10px] px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-300 border border-sky-500/20 shrink-0">
                               Proxy
@@ -287,7 +287,6 @@ export function AccountsView({
                         onConfirm: () => void window.midgard.toggleSlotRunning(slot.id),
                       })
                     }
-                    title={running ? 'Parar conta' : 'Iniciar conta'}
                     className="mg-btn-icon"
                   >
                     {running ? (
@@ -308,7 +307,6 @@ export function AccountsView({
                       })
                     }
                     disabled={!running}
-                    title="Recarregar"
                     className="mg-btn-icon"
                   >
                     <Icon icon="solar:restart-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
@@ -317,7 +315,6 @@ export function AccountsView({
                   <button
                     type="button"
                     onClick={() => void window.midgard.toggleSlotMute(slot.id)}
-                    title={isMuted ? 'Ativar som' : 'Silenciar'}
                     className="mg-btn-icon"
                   >
                     {isMuted ? (
@@ -330,7 +327,6 @@ export function AccountsView({
                   <button
                     type="button"
                     onClick={() => void window.midgard.cycleEcoMode(slot.id)}
-                    title={`Modo de economia: ${slot.ecoMode.toUpperCase()}`}
                     className="mg-btn-icon"
                   >
                     <Icon
@@ -344,23 +340,17 @@ export function AccountsView({
                   <button
                     type="button"
                     onClick={() => onOpenStream(slot)}
-                    title={slot.twitchEnabled || slot.kickEnabled ? 'Stream ativa (configurar)' : 'Configurar stream'}
                     className="mg-btn-icon"
                   >
                     <Icon
                       icon="solar:clapperboard-play-bold-duotone"
-                      className={`w-[18px] h-[18px] ${getStreamIconClass(slot.twitchEnabled, slot.kickEnabled)}`}
+                      className={`w-[18px] h-[18px] ${getStreamIconClass(slot.streams)}`}
                     />
                   </button>
 
                   <button
                     type="button"
                     onClick={() => onOpenExtensions(slot)}
-                    title={
-                      slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
-                        ? 'Extensões / Scripts ativos'
-                        : 'Extensões e Scripts'
-                    }
                     className="mg-btn-icon"
                   >
                     <Icon
@@ -376,10 +366,9 @@ export function AccountsView({
                   <button
                     type="button"
                     onClick={() => onEditAccount(slot)}
-                    title="Editar conta"
                     className="mg-btn-icon"
                   >
-                    <Icon icon="solar:pen-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
+                    <Icon icon="solar:brush-cross-pen-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
                   </button>
 
                   <button
@@ -393,7 +382,6 @@ export function AccountsView({
                         onConfirm: () => void window.midgard.clearSlotData(slot.id),
                       })
                     }
-                    title="Limpar cookies/login da conta"
                     className="mg-btn-icon"
                   >
                     <BroomIcon className="w-[18px] h-[18px] text-amber-400" />
@@ -410,7 +398,6 @@ export function AccountsView({
                         onConfirm: () => void window.midgard.removeSlot(slot.id),
                       })
                     }
-                    title="Remover conta"
                     className="mg-btn-icon text-rose-400/70 hover:text-rose-400"
                   >
                     <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px]" />

@@ -1,8 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, WebContentsView, nativeImage, net, session, type NativeImage, type WebContents } from 'electron';
-import type { ActivityLogItem, LayoutRect, Settings, Slot, SlotRuntime, SlotStreamStatus, ViewMode } from '../shared/types';
-import { StreamManager } from './streams';
+import type {
+  ActivityLogItem,
+  LayoutRect,
+  Settings,
+  Slot,
+  SlotRuntime,
+  SlotStreamStatus,
+  StreamHubSelection,
+  StreamPlatform,
+  ViewMode,
+} from '../shared/types';
+import { StreamManager, type HubRect } from './streams';
 
 // [Types & Constants]
 
@@ -20,6 +30,9 @@ const WARMUP_MS = 60_000;
 const RECONNECT_BACKOFF_MS = [15_000, 30_000, 60_000];
 const RECONNECT_CHECK_INTERVAL_MS = 60_000;
 const RECONNECT_COOLDOWN_MS = 60_000;
+const CRASH_BACKOFF_MS = [2_500, 10_000, 30_000];
+const CRASH_WINDOW_MS = 120_000;
+const CRASH_MAX_IN_WINDOW = 5;
 
 const ALLOWED_PERMISSIONS = new Set([
   'fullscreen',
@@ -44,7 +57,8 @@ const ECO_TRACKER_DOMAINS = [
 
 const ECO_SNAPSHOT_INTERVAL_MS = 30_000;
 const ECO_RESIZE_DEBOUNCE_MS = 300;
-const ECO_RAF_INTERVAL_MS = 33; // ~30 FPS cap while Eco mode is active after warmup.
+const ECO_RAF_VISIBLE_INTERVAL_MS = 33; // ~30 FPS cap while visible in Eco mode after warmup.
+const ECO_RAF_HIDDEN_INTERVAL_MS = 67; // ~15 FPS cap while hidden in background in Eco mode.
 const ECO_REDUCED_MOTION_CSS =
   '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }';
 const POKEIDLE_DARK_BG_CSS = 'html, body { background-color: #0A0A0A !important; }';
@@ -102,6 +116,18 @@ export function isHttpUrl(url: string): boolean {
   return /^https?:\/\//i.test(String(url));
 }
 
+function detectStreamPlatformUrl(rawUrl: string): { platform: StreamPlatform; url: string } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'twitch.tv') return { platform: 'twitch', url: rawUrl };
+    if (host === 'kick.com') return { platform: 'kick', url: rawUrl };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 interface RuntimeEntry {
   view: WebContentsView;
   loading: boolean;
@@ -113,6 +139,7 @@ interface RuntimeEntry {
   warmTimer: ReturnType<typeof setTimeout> | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   crashReloadTimer: ReturnType<typeof setTimeout> | null;
+  crashTimestamps: number[];
   reconnectAttempts: number;
   lastReconnectAt: number;
   ecoCssKey: string | null;
@@ -134,6 +161,7 @@ interface SlotsOptions {
   onChange: () => void;
   onFocus?: (id: string) => void;
   onSnapshots?: (snapshots: Record<string, string>) => void;
+  onOpenStreamFromGame?: (slotId: string, platform: StreamPlatform, url: string) => void;
   onLog: (type: ActivityLogItem['type'], slotName: string, message: string) => void;
 }
 
@@ -147,6 +175,7 @@ export class Slots {
   private readonly onChange: () => void;
   private readonly onFocus?: (id: string) => void;
   private readonly onSnapshots?: (snapshots: Record<string, string>) => void;
+  private readonly onOpenStreamFromGame?: (slotId: string, platform: StreamPlatform, url: string) => void;
   private readonly onLog: SlotsOptions['onLog'];
 
   private readonly runtimes = new Map<string, RuntimeEntry>();
@@ -174,6 +203,7 @@ export class Slots {
     this.onChange = opts.onChange;
     this.onFocus = opts.onFocus;
     this.onSnapshots = opts.onSnapshots;
+    this.onOpenStreamFromGame = opts.onOpenStreamFromGame;
     this.onLog = opts.onLog;
     this.streams = new StreamManager({
       hostWin: this.win,
@@ -212,6 +242,10 @@ export class Slots {
 
   isLoading(id: string): boolean {
     return Boolean(this.runtimes.get(id)?.loading);
+  }
+
+  isWarming(id: string): boolean {
+    return Boolean(this.runtimes.get(id)?.warming);
   }
 
   getSnapshot(): Record<string, SlotRuntime> {
@@ -411,6 +445,7 @@ export class Slots {
       warmTimer: null,
       reconnectTimer: null,
       crashReloadTimer: null,
+      crashTimestamps: [],
       reconnectAttempts: 0,
       lastReconnectAt: 0,
       ecoCssKey: null,
@@ -430,6 +465,11 @@ export class Slots {
 
     wc.setWindowOpenHandler(({ url }) => {
       if (!isHttpUrl(url)) return { action: 'deny' };
+      const streamMatch = detectStreamPlatformUrl(url);
+      if (streamMatch && this.onOpenStreamFromGame) {
+        this.onOpenStreamFromGame(id, streamMatch.platform, streamMatch.url);
+        return { action: 'deny' };
+      }
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -522,7 +562,16 @@ export class Slots {
         clearTimeout(rt.reconnectTimer);
         rt.reconnectTimer = null;
       }
-      this.onLog('crash', slot.name, 'Processo travou; recarregando automaticamente');
+      const now = Date.now();
+      rt.crashTimestamps = rt.crashTimestamps.filter((ts) => now - ts < CRASH_WINDOW_MS);
+      rt.crashTimestamps.push(now);
+      if (rt.crashTimestamps.length >= CRASH_MAX_IN_WINDOW) {
+        this.onLog('crash', slot.name, 'Múltiplas quedas seguidas; recarregamento automático pausado');
+        this.onChange();
+        return;
+      }
+      const delay = CRASH_BACKOFF_MS[Math.min(rt.crashTimestamps.length - 1, CRASH_BACKOFF_MS.length - 1)];
+      this.onLog('crash', slot.name, `Processo travou; recarregando em ${Math.round(delay / 1000)}s`);
       this.onChange();
       if (!rt.crashReloadTimer) {
         rt.crashReloadTimer = setTimeout(() => {
@@ -530,7 +579,7 @@ export class Slots {
           if (this.runtimes.get(id) === rt && !wc.isDestroyed()) {
             this.reload(id, 'Recarregando após crash');
           }
-        }, 2500);
+        }, delay);
       }
     });
 
@@ -566,7 +615,11 @@ export class Slots {
     this.rects.delete(id);
     if (this.snapshots.delete(id)) this.emitSnapshots();
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(rt.view);
-    if (!rt.view.webContents.isDestroyed()) rt.view.webContents.close();
+    if (!rt.view.webContents.isDestroyed()) {
+      rt.view.webContents.removeAllListeners();
+      rt.view.webContents.stop();
+      rt.view.webContents.close();
+    }
     this.streams.closeSlot(id);
     this.streams.ensureCheckTimer();
     this.syncReconnectTimer();
@@ -604,8 +657,25 @@ export class Slots {
     this.streams.ensureCheckTimer();
   }
 
-  openStreamWindow(id: string, platform: 'twitch' | 'kick', overrideUrl?: string): void {
-    void this.streams.openWindow(id, platform, overrideUrl);
+  setStreamHubView(
+    hubWin: BrowserWindow | null,
+    slotId: string | null,
+    selection: StreamHubSelection | null,
+    rect: HubRect | null,
+  ): void {
+    this.streams.setHubView(hubWin, slotId, selection, rect);
+  }
+
+  controlStreamHubView(
+    slotId: string,
+    selection: StreamHubSelection,
+    action: 'back' | 'reload' | 'home',
+  ): void {
+    this.streams.controlHubView(slotId, selection, action);
+  }
+
+  clearStreamHubView(): void {
+    this.streams.clearHubView();
   }
 
   // [Auto Reconnect]
@@ -700,6 +770,9 @@ export class Slots {
     const rt = this.runtimes.get(id);
     const slot = this.getSlot(id);
     if (rt && !rt.view.webContents.isDestroyed()) {
+      if (reason === 'Recarregada manualmente') {
+        rt.crashTimestamps = [];
+      }
       rt.view.webContents.reload();
       if (slot) this.onLog('reload', slot.name, reason);
     }
@@ -749,11 +822,10 @@ export class Slots {
   }
 
   // [Eco Snapshots & Layout]
-  private syncEcoPageOptimizations(id: string, rt: RuntimeEntry, rafActive: boolean, cssActive: boolean): void {
+  private syncEcoPageOptimizations(id: string, rt: RuntimeEntry, intervalMs: number, cssActive: boolean): void {
     const wc = rt.view.webContents;
     if (wc.isDestroyed()) return;
 
-    const intervalMs = rafActive ? ECO_RAF_INTERVAL_MS : 0;
     if (rt.ecoRafIntervalMs !== intervalMs) {
       rt.ecoRafIntervalMs = intervalMs;
       void wc
@@ -818,8 +890,13 @@ export class Slots {
       const slot = this.getSlot(one);
       if (!rt || !slot || rt.view.webContents.isDestroyed()) continue;
       const shouldThrottle = slot.ecoMode !== 'normal' && !rt.warming;
+      const rafIntervalMs = !shouldThrottle
+        ? 0
+        : rt.visible
+          ? ECO_RAF_VISIBLE_INTERVAL_MS
+          : ECO_RAF_HIDDEN_INTERVAL_MS;
       rt.view.webContents.setBackgroundThrottling(shouldThrottle);
-      this.syncEcoPageOptimizations(one, rt, shouldThrottle, shouldThrottle && !rt.visible);
+      this.syncEcoPageOptimizations(one, rt, rafIntervalMs, shouldThrottle && !rt.visible);
       this.applyMute(one);
     }
   }

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import AdmZip from 'adm-zip';
 import { BrowserWindow, net } from 'electron';
 
 export interface WebStoreSearchResult {
@@ -97,6 +96,7 @@ export async function installChromeWebStoreExtension(
   fs.mkdirSync(extensionsRootDir, { recursive: true });
   const stageDir = path.join(extensionsRootDir, `.tmp-${extId}-${Date.now()}`);
   try {
+    const { default: AdmZip } = await import('adm-zip');
     const zip = new AdmZip(zipBuffer);
     const stageBase = path.resolve(stageDir);
     for (const entry of zip.getEntries()) {

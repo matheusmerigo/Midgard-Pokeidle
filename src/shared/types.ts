@@ -25,6 +25,17 @@ export interface SlotScript {
   enabled: boolean;
 }
 
+export type StreamPlatform = 'twitch' | 'kick';
+
+export const MAX_STREAMS_PER_SLOT = 6;
+
+export interface SlotStream {
+  id: string;
+  platform: StreamPlatform;
+  url: string;
+  enabled: boolean;
+}
+
 export interface Slot {
   id: string;
   groupId: string;
@@ -36,10 +47,7 @@ export interface Slot {
   zoomFactor: number;
   focusZoomFactor?: number;
   proxy?: string;
-  twitchUrl?: string;
-  twitchEnabled?: boolean;
-  kickUrl?: string;
-  kickEnabled?: boolean;
+  streams?: SlotStream[];
   extensions?: SlotExtension[];
   scripts?: SlotScript[];
 }
@@ -68,6 +76,7 @@ export interface Settings {
   preventSleep: boolean;
   defaultEcoMode: EcoMode;
   memoryGuardMB: number;
+  autoCacheCleanMinutes: number;
   twitchChannels: string[];
   kickChannels: string[];
 }
@@ -98,17 +107,28 @@ export interface AppConfig {
 
 export type StreamState = 'off' | 'waiting-account' | 'loading' | 'watching' | 'no-channel';
 
-export interface StreamPlatformStatus {
-  loggedIn: boolean;
+export interface StreamItemStatus {
+  id: string;
+  platform: StreamPlatform;
+  url: string;
   activeUrl?: string;
   channel?: string;
+  avatarUrl?: string;
+  enabled: boolean;
   state: StreamState;
 }
 
 export interface SlotStreamStatus {
-  twitch: StreamPlatformStatus;
-  kick: StreamPlatformStatus;
+  twitchLoggedIn: boolean;
+  twitchUser?: string;
+  kickLoggedIn: boolean;
+  kickUser?: string;
+  items: StreamItemStatus[];
 }
+
+export type StreamHubSelection =
+  | { kind: 'stream'; streamId: string }
+  | { kind: 'login'; platform: StreamPlatform };
 
 export interface AppSnapshot {
   groups: Group[];
@@ -131,14 +151,21 @@ export interface LayoutRect {
   ecoPaused?: boolean;
 }
 
+export interface SlotMetrics {
+  cpuPercent: number;
+  memoryMB: number;
+}
+
+export interface MetricsUpdate {
+  totalCpu: number;
+  totalMemoryMB: number;
+  slots: Record<string, SlotMetrics>;
+}
+
 export interface SlotInput {
   groupId?: string;
   name: string;
   url: string;
   ecoMode?: EcoMode;
   proxy?: string;
-  twitchUrl?: string;
-  twitchEnabled?: boolean;
-  kickUrl?: string;
-  kickEnabled?: boolean;
 }

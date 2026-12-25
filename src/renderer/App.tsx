@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import type { AppSnapshot, NavPage, Slot } from '../shared/types';
 import { WindowBar } from './components/WindowBar';
 import { Sidebar } from './components/Sidebar';
@@ -6,32 +6,50 @@ import { OverviewView } from './components/OverviewView';
 import { WorkspaceView } from './components/WorkspaceView';
 import { AccountsView } from './components/AccountsView';
 import { SettingsView } from './components/SettingsView';
-import { AccountModal } from './components/AccountModal';
-import { GridLayoutModal } from './components/GridLayoutModal';
-import { GroupPickerModal } from './components/GroupPickerModal';
 import { ConfirmModal, type ConfirmRequest } from './components/ConfirmModal';
-import { StreamModal } from './components/StreamModal';
-import { ExtensionsModal } from './components/ExtensionsModal';
+import { setMetrics, syncMetricsFromSnapshot } from './metricsStore';
+
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({ default: m.AccountModal })),
+);
+const GridLayoutModal = lazy(() =>
+  import('./components/GridLayoutModal').then((m) => ({ default: m.GridLayoutModal })),
+);
+const GroupPickerModal = lazy(() =>
+  import('./components/GroupPickerModal').then((m) => ({ default: m.GroupPickerModal })),
+);
+const ExtensionsModal = lazy(() =>
+  import('./components/ExtensionsModal').then((m) => ({ default: m.ExtensionsModal })),
+);
+const CacheCleanModal = lazy(() =>
+  import('./components/CacheCleanModal').then((m) => ({ default: m.CacheCleanModal })),
+);
 
 export function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [gridModalOpen, setGridModalOpen] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [cacheModalOpen, setCacheModalOpen] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
-  const [streamSlot, setStreamSlot] = useState<Slot | null>(null);
   const [extensionsSlot, setExtensionsSlot] = useState<Slot | null>(null);
   const [ecoSnapshots, setEcoSnapshots] = useState<Record<string, string>>({});
   const [editingSlot, setEditingSlot] = useState<Slot | null>(null);
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
-    void window.midgard.getSnapshot().then(setSnapshot);
-    const offState = window.midgard.onState(setSnapshot);
+    const applySnapshot = (snap: AppSnapshot) => {
+      syncMetricsFromSnapshot(snap);
+      setSnapshot(snap);
+    };
+    void window.midgard.getSnapshot().then(applySnapshot);
+    const offState = window.midgard.onState(applySnapshot);
+    const offMetrics = window.midgard.onMetrics(setMetrics);
     const offSnaps = window.midgard.onSnapshots(setEcoSnapshots);
     const offMax = window.midgard.onMaximized(setMaximized);
     return () => {
       offState();
+      offMetrics();
       offSnaps();
       offMax();
     };
@@ -115,6 +133,7 @@ export function App() {
           onNavigate={navigate}
           onOpenGroupPicker={() => setGroupModalOpen(true)}
           onOpenGridPicker={() => setGridModalOpen(true)}
+          onOpenCacheClean={() => setCacheModalOpen(true)}
           onRequestConfirm={setConfirmRequest}
         />
 
@@ -136,12 +155,12 @@ export function App() {
                   modalOpen ||
                   gridModalOpen ||
                   groupModalOpen ||
+                  cacheModalOpen ||
                   Boolean(confirmRequest) ||
-                  Boolean(streamSlot) ||
                   Boolean(extensionsSlot)
                 }
                 onAddAccount={openAddModal}
-                onOpenStream={setStreamSlot}
+                onOpenStream={(slot) => void window.midgard.openStreamHub(slot.id)}
                 onOpenExtensions={setExtensionsSlot}
                 onSetUi={updateUi}
                 onRequestConfirm={setConfirmRequest}
@@ -152,7 +171,7 @@ export function App() {
                 snapshot={snapshot}
                 onAddAccount={openAddModal}
                 onEditAccount={openEditModal}
-                onOpenStream={setStreamSlot}
+                onOpenStream={(slot) => void window.midgard.openStreamHub(slot.id)}
                 onOpenExtensions={setExtensionsSlot}
                 onOpenInWorkspace={openAccountInWorkspace}
                 onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
@@ -164,70 +183,58 @@ export function App() {
         </main>
       </div>
 
-      {modalOpen && (
-        <AccountModal
-          key={editingSlot?.id ?? 'new'}
-          groups={snapshot.groups}
-          defaultGroupId={snapshot.ui.activeGroupId}
-          defaultEcoMode={snapshot.settings.defaultEcoMode}
-          editingSlot={editingSlot}
-          onClose={() => setModalOpen(false)}
-          onSave={async (data) => {
-            if (data.id) {
-              return window.midgard.updateSlot(data.id, data);
-            }
-            return window.midgard.addSlot(data);
-          }}
-        />
-      )}
-      {gridModalOpen && (
-        <GridLayoutModal
-          viewMode={snapshot.ui.viewMode}
-          value={snapshot.ui.gridPreset || 'auto'}
-          onSelectGrid={(preset) => updateUi({ activePage: 'workspace', viewMode: 'grid', gridPreset: preset })}
-          onClose={() => setGridModalOpen(false)}
-        />
-      )}
-      {groupModalOpen && (
-        <GroupPickerModal
-          groups={snapshot.groups}
-          slots={snapshot.slots}
-          activeGroupId={snapshot.ui.activeGroupId}
-          onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
-          onClose={() => setGroupModalOpen(false)}
-        />
-      )}
-      {streamSlot && (
-        <StreamModal
-          key={streamSlot.id}
-          slot={snapshot.slots.find((s) => s.id === streamSlot.id) ?? streamSlot}
-          streamStatus={snapshot.streamStatus[streamSlot.id]}
-          onSave={async (patch) => {
-            await window.midgard.updateSlot(streamSlot.id, patch);
-          }}
-          onTogglePlatform={async (platform, enabled, url) => {
-            await window.midgard.updateSlot(
-              streamSlot.id,
-              platform === 'twitch'
-                ? { twitchEnabled: enabled, twitchUrl: url }
-                : { kickEnabled: enabled, kickUrl: url },
-            );
-          }}
-          onOpenWindow={(platform, url) => void window.midgard.openStreamWindow(streamSlot.id, platform, url)}
-          onClose={() => setStreamSlot(null)}
-        />
-      )}
-      {extensionsSlot && (
-        <ExtensionsModal
-          key={extensionsSlot.id}
-          slot={snapshot.slots.find((s) => s.id === extensionsSlot.id) ?? extensionsSlot}
-          onSave={async (patch) => {
-            await window.midgard.updateSlot(extensionsSlot.id, patch);
-          }}
-          onRequestConfirm={setConfirmRequest}
-          onClose={() => setExtensionsSlot(null)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {modalOpen && (
+          <AccountModal
+            key={editingSlot?.id ?? 'new'}
+            groups={snapshot.groups}
+            defaultGroupId={snapshot.ui.activeGroupId}
+            defaultEcoMode={snapshot.settings.defaultEcoMode}
+            editingSlot={editingSlot}
+            onClose={() => setModalOpen(false)}
+            onSave={async (data) => {
+              if (data.id) {
+                return window.midgard.updateSlot(data.id, data);
+              }
+              return window.midgard.addSlot(data);
+            }}
+          />
+        )}
+        {gridModalOpen && (
+          <GridLayoutModal
+            viewMode={snapshot.ui.viewMode}
+            value={snapshot.ui.gridPreset || 'auto'}
+            onSelectGrid={(preset) => updateUi({ activePage: 'workspace', viewMode: 'grid', gridPreset: preset })}
+            onClose={() => setGridModalOpen(false)}
+          />
+        )}
+        {groupModalOpen && (
+          <GroupPickerModal
+            groups={snapshot.groups}
+            slots={snapshot.slots}
+            activeGroupId={snapshot.ui.activeGroupId}
+            onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
+            onClose={() => setGroupModalOpen(false)}
+          />
+        )}
+        {extensionsSlot && (
+          <ExtensionsModal
+            key={extensionsSlot.id}
+            slot={snapshot.slots.find((s) => s.id === extensionsSlot.id) ?? extensionsSlot}
+            onSave={async (patch) => {
+              await window.midgard.updateSlot(extensionsSlot.id, patch);
+            }}
+            onRequestConfirm={setConfirmRequest}
+            onClose={() => setExtensionsSlot(null)}
+          />
+        )}
+        {cacheModalOpen && (
+          <CacheCleanModal
+            minutes={snapshot.settings.autoCacheCleanMinutes ?? 120}
+            onClose={() => setCacheModalOpen(false)}
+          />
+        )}
+      </Suspense>
       {confirmRequest && (
         <ConfirmModal
           {...confirmRequest}

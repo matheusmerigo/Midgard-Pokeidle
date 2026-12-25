@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, GridPreset, LayoutRect, Slot } from '../../shared/types';
 import type { ConfirmRequest } from './ConfirmModal';
-import { getStreamIconClass } from './StreamModal';
+import { getStreamIconClass } from '../streamHelpers';
+import { useMetrics } from '../metricsStore';
 
 function resolveGridDimensions(preset: GridPreset, count: number): { cols: number; rows: number } {
   const match = /^(\d+)x(\d+)$/.exec(preset);
@@ -28,6 +29,7 @@ interface WorkspaceViewProps {
 }
 
 export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount, onOpenStream, onOpenExtensions, onSetUi, onRequestConfirm }: WorkspaceViewProps) {
+  const metrics = useMetrics();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef(snapshot.runtime);
   runtimeRef.current = snapshot.runtime;
@@ -123,8 +125,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
     const snapUrl = ecoSnapshots[slot.id];
     const currentZoom = focusMode ? (slot.focusZoomFactor || 1) : (slot.zoomFactor || 1);
     const zoomKey = focusMode ? 'focusZoomFactor' : 'zoomFactor';
-    const zoomLabel = focusMode ? 'Tela cheia' : 'Grade';
-    const zoomPct = Math.round(currentZoom * 100);
     return (
       <div
         key={slot.id}
@@ -150,19 +150,22 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {rt && (
+            {rt && (() => {
+              const slotMetric = metrics.slots[slot.id] ?? rt;
+              return (
               <div className="hidden md:inline-flex items-center gap-1.5 rounded bg-[#1A1A1A] border border-white/[0.08] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
-                <span title="CPU da conta" className="inline-flex items-center gap-1">
+                <span className="inline-flex items-center gap-1">
                   <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3 h-3 shrink-0 text-emerald-400" />
-                  <span className="text-white/90 font-medium w-[30px] text-right">{rt.cpuPercent.toFixed(1)}%</span>
+                  <span className="text-white/90 font-medium w-[30px] text-right">{slotMetric.cpuPercent.toFixed(1)}%</span>
                 </span>
                 <span className="text-white/20">|</span>
-                <span title="RAM da conta" className="inline-flex items-center gap-1">
+                <span className="inline-flex items-center gap-1">
                   <Icon icon="solar:server-square-bold-duotone" className="w-3 h-3 shrink-0 text-sky-400" />
-                  <span className="text-white/90 font-medium w-[42px] text-right">{rt.memoryMB} MB</span>
+                  <span className="text-white/90 font-medium w-[42px] text-right">{slotMetric.memoryMB} MB</span>
                 </span>
               </div>
-            )}
+              );
+            })()}
             <button
               type="button"
               onClick={() =>
@@ -170,7 +173,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                   [zoomKey]: Number((currentZoom - 0.1).toFixed(2)),
                 })
               }
-              title={`Diminuir Zoom (${zoomLabel}: ${zoomPct}%)`}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:magnifer-zoom-out-bold-duotone" className="w-3.5 h-3.5" />
@@ -182,7 +184,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                   [zoomKey]: Number((currentZoom + 0.1).toFixed(2)),
                 })
               }
-              title={`Aumentar Zoom (${zoomLabel}: ${zoomPct}%)`}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:magnifer-zoom-in-bold-duotone" className="w-3.5 h-3.5" />
@@ -190,7 +191,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
             <button
               type="button"
               onClick={() => void window.midgard.toggleSlotMute(slot.id)}
-              title={isMuted ? 'Ativar som' : 'Silenciar'}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               {isMuted ? (
@@ -202,7 +202,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
             <button
               type="button"
               onClick={() => void window.midgard.cycleEcoMode(slot.id)}
-              title={`Modo de economia: ${slot.ecoMode.toUpperCase()}`}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
@@ -215,22 +214,16 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
             <button
               type="button"
               onClick={() => onOpenStream(slot)}
-              title={slot.twitchEnabled || slot.kickEnabled ? 'Stream ativa (configurar)' : 'Configurar stream'}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
                 icon="solar:clapperboard-play-bold-duotone"
-                className={`w-3.5 h-3.5 ${getStreamIconClass(slot.twitchEnabled, slot.kickEnabled)}`}
+                className={`w-3.5 h-3.5 ${getStreamIconClass(slot.streams)}`}
               />
             </button>
             <button
               type="button"
               onClick={() => onOpenExtensions(slot)}
-              title={
-                slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
-                  ? 'Extensões / Scripts ativos'
-                  : 'Extensões e Scripts'
-              }
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
@@ -253,7 +246,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                 })
               }
               disabled={!running}
-              title="Recarregar"
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white disabled:opacity-30 flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:restart-bold-duotone" className="w-3.5 h-3.5 text-sky-400" />
@@ -265,12 +257,12 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                   ? onSetUi({ viewMode: 'grid' })
                   : onSetUi({ activeSlotId: slot.id, viewMode: 'focus' })
               }
-              title={focusMode ? 'Voltar para grade' : 'Expandir (Foco)'}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 flex items-center justify-center transition-colors cursor-pointer"
             >
-              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-                <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-              </svg>
+              <Icon
+                icon={focusMode ? 'solar:minimize-bold-duotone' : 'solar:full-screen-bold-duotone'}
+                className="w-3.5 h-3.5"
+              />
             </button>
             <button
               type="button"
@@ -282,7 +274,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                   onConfirm: () => void window.midgard.toggleSlotRunning(slot.id),
                 })
               }
-              title={running ? 'Parar conta' : 'Iniciar conta'}
               className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               {running ? (
@@ -347,7 +338,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
           <button
             type="button"
             onClick={onAddAccount}
-            title="Adicionar conta"
             className="mg-btn-icon"
           >
             <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
@@ -372,7 +362,6 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                   <button
                     type="button"
                     onClick={onAddAccount}
-                    title="Adicionar conta"
                     className="mg-btn-icon opacity-65 hover:opacity-100"
                   >
                     <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />

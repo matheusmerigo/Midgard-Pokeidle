@@ -1,7 +1,63 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { AppConfig, EcoMode, SlotExtension, SlotScript } from '../shared/types';
+import {
+  MAX_STREAMS_PER_SLOT,
+  type AppConfig,
+  type EcoMode,
+  type SlotExtension,
+  type SlotScript,
+  type SlotStream,
+  type StreamPlatform,
+} from '../shared/types';
+
+export function normalizeStreamUrl(platform: StreamPlatform, raw: unknown): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return cleanUrl(trimmed) ?? '';
+  const slug = trimmed.replace(/^@/, '').replace(/^\/+/, '').split(/[/?#]/)[0]?.trim();
+  if (!slug) return '';
+  return platform === 'twitch' ? `https://www.twitch.tv/${slug}` : `https://kick.com/${slug}`;
+}
+
+export function cleanStreams(
+  raw: unknown,
+  legacy?: { twitchUrl?: unknown; twitchEnabled?: unknown; kickUrl?: unknown; kickEnabled?: unknown },
+): SlotStream[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .filter((item): item is Partial<SlotStream> => Boolean(item && typeof item === 'object'))
+      .slice(0, MAX_STREAMS_PER_SLOT)
+      .map((item) => {
+        const platform: StreamPlatform = item.platform === 'kick' ? 'kick' : 'twitch';
+        return {
+          id: String(item.id || newId()),
+          platform,
+          url: normalizeStreamUrl(platform, item.url),
+          enabled: Boolean(item.enabled),
+        };
+      });
+  }
+  if (!legacy) return [];
+  const migrated: SlotStream[] = [];
+  if (legacy.twitchEnabled || (typeof legacy.twitchUrl === 'string' && legacy.twitchUrl.trim())) {
+    migrated.push({
+      id: newId(),
+      platform: 'twitch',
+      url: normalizeStreamUrl('twitch', legacy.twitchUrl),
+      enabled: Boolean(legacy.twitchEnabled),
+    });
+  }
+  if (legacy.kickEnabled || (typeof legacy.kickUrl === 'string' && legacy.kickUrl.trim())) {
+    migrated.push({
+      id: newId(),
+      platform: 'kick',
+      url: normalizeStreamUrl('kick', legacy.kickUrl),
+      enabled: Boolean(legacy.kickEnabled),
+    });
+  }
+  return migrated;
+}
 
 export function cleanExtensions(raw: unknown): SlotExtension[] {
   if (!Array.isArray(raw)) return [];
@@ -77,6 +133,7 @@ function defaultConfig(): AppConfig {
       preventSleep: true,
       defaultEcoMode: 'eco',
       memoryGuardMB: 0,
+      autoCacheCleanMinutes: 120,
       twitchChannels: [],
       kickChannels: [],
     },
@@ -115,10 +172,7 @@ export class Store {
                 ? s.focusZoomFactor
                 : 1,
             proxy: typeof s.proxy === 'string' && s.proxy.trim() ? s.proxy.trim() : undefined,
-            twitchUrl: typeof s.twitchUrl === 'string' ? cleanUrl(s.twitchUrl) || undefined : undefined,
-            twitchEnabled: Boolean(s.twitchEnabled),
-            kickUrl: typeof s.kickUrl === 'string' ? cleanUrl(s.kickUrl) || undefined : undefined,
-            kickEnabled: Boolean(s.kickEnabled),
+            streams: cleanStreams(s.streams, s as unknown as Record<string, unknown>),
             extensions: cleanExtensions(s.extensions),
             scripts: cleanScripts(s.scripts),
           }))
@@ -126,6 +180,11 @@ export class Store {
       const settings = {
         ...base.settings,
         ...(raw.settings || {}),
+        autoCacheCleanMinutes:
+          typeof raw.settings?.autoCacheCleanMinutes === 'number' &&
+          Number.isFinite(raw.settings.autoCacheCleanMinutes)
+            ? Math.max(0, Math.round(raw.settings.autoCacheCleanMinutes))
+            : base.settings.autoCacheCleanMinutes,
         twitchChannels: Array.isArray(raw.settings?.twitchChannels)
           ? raw.settings.twitchChannels.map((c) => String(c).trim()).filter(Boolean)
           : [],

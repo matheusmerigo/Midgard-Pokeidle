@@ -1,5 +1,6 @@
 import { Icon } from '@iconify/react';
 import type { AppSnapshot } from '../../shared/types';
+import { useMetrics } from '../metricsStore';
 
 interface OverviewViewProps {
   snapshot: AppSnapshot;
@@ -14,6 +15,7 @@ function formatTime(ts: number): string {
 }
 
 export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAccounts }: OverviewViewProps) {
+  const metrics = useMetrics();
   const totalSlots = snapshot.slots.length;
   const onlineSlots = snapshot.slots.filter((s) => Boolean(snapshot.runtime[s.id]));
   const offlineCount = totalSlots - onlineSlots.length;
@@ -26,7 +28,6 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
           <div className="w-full grid grid-cols-3 gap-4">
             <div className="flex flex-col items-center text-center">
               <span
-                title="Online / Total"
                 className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5"
               >
                 <Icon icon="solar:layers-bold-duotone" className="w-[18px] h-[18px] text-white/75" />
@@ -40,7 +41,6 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
             </div>
             <div className="flex flex-col items-center text-center">
               <span
-                title="Ativas"
                 className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5"
               >
                 <Icon icon="solar:users-group-rounded-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
@@ -49,7 +49,6 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
             </div>
             <div className="flex flex-col items-center text-center">
               <span
-                title="Paradas"
                 className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5"
               >
                 <Icon icon="solar:users-group-rounded-bold-duotone" className="w-[18px] h-[18px] text-white/40" />
@@ -63,13 +62,12 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
           <div className="w-full grid grid-cols-3 gap-4">
             <div className="flex flex-col items-center text-center">
               <span
-                title="RAM Total"
                 className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5"
               >
                 <Icon icon="solar:server-square-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
-                {snapshot.totalMemoryMB}
+                {metrics.totalMemoryMB}
                 <span className="absolute left-full bottom-0.5 ml-1 text-xs text-white/45 font-normal whitespace-nowrap">
                   MB
                 </span>
@@ -77,13 +75,12 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
             </div>
             <div className="flex flex-col items-center text-center">
               <span
-                title="CPU Total"
                 className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5"
               >
                 <Icon icon="solar:cpu-bolt-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
-                {snapshot.totalCpu.toFixed(1)}
+                {metrics.totalCpu.toFixed(1)}
                 <span className="absolute left-full bottom-0.5 ml-0.5 text-xs text-white/45 font-normal whitespace-nowrap">
                   %
                 </span>
@@ -91,7 +88,6 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
             </div>
             <div className="flex flex-col items-center text-center">
               <span
-                title="Contas online"
                 className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5"
               >
                 <Icon icon="solar:globe-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
@@ -115,7 +111,6 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
               <button
                 type="button"
                 onClick={onAddAccount}
-                title="Nova conta"
                 className="mg-btn-icon"
               >
                 <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
@@ -123,7 +118,6 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
               <button
                 type="button"
                 onClick={onGoToAccounts}
-                title="Gerenciar contas"
                 className="mg-btn-icon"
               >
                 <Icon icon="solar:tuning-2-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
@@ -139,6 +133,7 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
             <div className={`flex-1 min-h-0 space-y-1.5 overflow-y-auto ${snapshot.slots.length > 4 ? 'pr-1' : ''}`}>
               {snapshot.slots.map((slot) => {
                 const rt = snapshot.runtime[slot.id];
+                const slotMetric = metrics.slots[slot.id] ?? rt;
                 const running = Boolean(rt);
                 return (
                   <button
@@ -150,11 +145,10 @@ export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-white truncate">{slot.name}</div>
                       <div className="text-[11px] text-white/40 truncate">
-                        {running ? `${rt.memoryMB} MB · ${rt.cpuPercent.toFixed(1)}% CPU` : slot.url}
+                        {running && slotMetric ? `${slotMetric.memoryMB} MB · ${slotMetric.cpuPercent.toFixed(1)}% CPU` : slot.url}
                       </div>
                     </div>
                     <span
-                      title={running ? 'Online' : 'Offline'}
                       className={`h-2 w-2 rounded-full shrink-0 ${
                         running ? 'bg-emerald-400' : 'bg-white/25'
                       }`}

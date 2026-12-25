@@ -78,12 +78,9 @@ export function ConfirmModal({
         <button
           type="button"
           onClick={onClose}
-          title="Cancelar (Esc)"
           className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
         >
-          <svg viewBox="0 0 16 16" className="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
         </button>
 
         <button
@@ -92,12 +89,9 @@ export function ConfirmModal({
             onConfirm();
             onClose();
           }}
-          title="Confirmar"
           className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
         >
-          <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-          </svg>
+          <Icon icon="solar:check-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
         </button>
       </div>
     </div>

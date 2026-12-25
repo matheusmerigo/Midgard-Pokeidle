@@ -4,17 +4,21 @@ import type {
   EcoMode,
   GridPreset,
   LayoutRect,
+  MetricsUpdate,
   NavPage,
   Settings,
   SlotExtension,
   SlotInput,
   SlotScript,
+  StreamHubSelection,
+  StreamPlatform,
   ViewMode,
 } from '../shared/types';
 
 export interface MidgardApi {
   getSnapshot: () => Promise<AppSnapshot>;
   onState: (callback: (snapshot: AppSnapshot) => void) => () => void;
+  onMetrics: (callback: (metrics: MetricsUpdate) => void) => () => void;
   onSnapshots: (callback: (snapshots: Record<string, string>) => void) => () => void;
   setUi: (
     patch: Partial<{
@@ -49,7 +53,31 @@ export interface MidgardApi {
     idOrUrl: string,
     preferredName?: string,
   ) => Promise<{ ok?: boolean; error?: string; name?: string; path?: string }>;
-  openStreamWindow: (id: string, platform: 'twitch' | 'kick', url?: string) => Promise<void>;
+  openStreamHub: (slotId: string, selection?: StreamHubSelection) => Promise<void>;
+  addSlotStream: (
+    slotId: string,
+    platform: StreamPlatform,
+    rawUrlOrChannel: string,
+  ) => Promise<{ ok?: boolean; streamId?: string; error?: string }>;
+  toggleSlotStream: (slotId: string, streamId: string, enabled?: boolean) => Promise<void>;
+  removeSlotStream: (slotId: string, streamId: string) => Promise<void>;
+  setStreamHubView: (
+    slotId: string | null,
+    selection: StreamHubSelection | null,
+    rect: { x: number; y: number; width: number; height: number } | null,
+  ) => Promise<void>;
+  controlStreamHubView: (
+    slotId: string,
+    selection: StreamHubSelection,
+    action: 'back' | 'reload' | 'home',
+  ) => Promise<void>;
+  onStreamHubFocus: (
+    callback: (payload: { slotId: string; selection?: StreamHubSelection }) => void,
+  ) => () => void;
+  streamHubMinimize: () => Promise<void>;
+  streamHubMaximize: () => Promise<void>;
+  streamHubClose: () => Promise<void>;
+  onStreamHubMaximized: (callback: (maximized: boolean) => void) => () => void;
   refreshStreamAuth: (id: string) => Promise<void>;
   removeSlot: (id: string) => Promise<void>;
   reorderSlot: (id: string, toIndex: number) => Promise<void>;
@@ -60,6 +88,7 @@ export interface MidgardApi {
   toggleSlotMute: (id: string) => Promise<void>;
   cycleEcoMode: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
+  clearAllCache: () => Promise<{ clearedSlots: number; freedMB: number }>;
   winMinimize: () => Promise<void>;
   winMaximize: () => Promise<void>;
   winClose: () => Promise<void>;
@@ -72,6 +101,11 @@ const api: MidgardApi = {
     const handler = (_event: Electron.IpcRendererEvent, snapshot: AppSnapshot) => callback(snapshot);
     ipcRenderer.on('midgard:state', handler);
     return () => ipcRenderer.removeListener('midgard:state', handler);
+  },
+  onMetrics: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, metrics: MetricsUpdate) => callback(metrics);
+    ipcRenderer.on('midgard:metrics', handler);
+    return () => ipcRenderer.removeListener('midgard:metrics', handler);
   },
   onSnapshots: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, snapshots: Record<string, string>) => callback(snapshots);
@@ -90,7 +124,32 @@ const api: MidgardApi = {
   searchExtensions: (query) => ipcRenderer.invoke('midgard:searchExtensions', query),
   installWebStoreExtension: (idOrUrl, preferredName) =>
     ipcRenderer.invoke('midgard:installWebStoreExtension', idOrUrl, preferredName),
-  openStreamWindow: (id, platform, url) => ipcRenderer.invoke('midgard:openStreamWindow', id, platform, url),
+  openStreamHub: (slotId, selection) => ipcRenderer.invoke('midgard:openStreamHub', slotId, selection),
+  addSlotStream: (slotId, platform, rawUrlOrChannel) =>
+    ipcRenderer.invoke('midgard:addSlotStream', slotId, platform, rawUrlOrChannel),
+  toggleSlotStream: (slotId, streamId, enabled) =>
+    ipcRenderer.invoke('midgard:toggleSlotStream', slotId, streamId, enabled),
+  removeSlotStream: (slotId, streamId) => ipcRenderer.invoke('midgard:removeSlotStream', slotId, streamId),
+  setStreamHubView: (slotId, selection, rect) =>
+    ipcRenderer.invoke('midgard:setStreamHubView', slotId, selection, rect),
+  controlStreamHubView: (slotId, selection, action) =>
+    ipcRenderer.invoke('midgard:controlStreamHubView', slotId, selection, action),
+  onStreamHubFocus: (callback) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      payload: { slotId: string; selection?: StreamHubSelection },
+    ) => callback(payload);
+    ipcRenderer.on('midgard:streamHubFocus', handler);
+    return () => ipcRenderer.removeListener('midgard:streamHubFocus', handler);
+  },
+  streamHubMinimize: () => ipcRenderer.invoke('midgard:streamHubMinimize'),
+  streamHubMaximize: () => ipcRenderer.invoke('midgard:streamHubMaximize'),
+  streamHubClose: () => ipcRenderer.invoke('midgard:streamHubClose'),
+  onStreamHubMaximized: (callback) => {
+    const handler = (_e: Electron.IpcRendererEvent, maximized: boolean) => callback(maximized);
+    ipcRenderer.on('midgard:streamHubMaximized', handler);
+    return () => ipcRenderer.removeListener('midgard:streamHubMaximized', handler);
+  },
   refreshStreamAuth: (id) => ipcRenderer.invoke('midgard:refreshStreamAuth', id),
   removeSlot: (id) => ipcRenderer.invoke('midgard:removeSlot', id),
   reorderSlot: (id, toIndex) => ipcRenderer.invoke('midgard:reorderSlot', id, toIndex),
@@ -101,6 +160,7 @@ const api: MidgardApi = {
   toggleSlotMute: (id) => ipcRenderer.invoke('midgard:toggleSlotMute', id),
   cycleEcoMode: (id) => ipcRenderer.invoke('midgard:cycleEcoMode', id),
   updateSettings: (patch) => ipcRenderer.invoke('midgard:updateSettings', patch),
+  clearAllCache: () => ipcRenderer.invoke('midgard:clearAllCache'),
   winMinimize: () => ipcRenderer.invoke('midgard:winMinimize'),
   winMaximize: () => ipcRenderer.invoke('midgard:winMaximize'),
   winClose: () => ipcRenderer.invoke('midgard:winClose'),
