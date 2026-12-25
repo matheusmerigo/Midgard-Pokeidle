@@ -574,6 +574,7 @@ function registerIpc(): void {
     if (!slot) return;
     clearPendingStart(id);
     lastMemoryGuardReload.delete(id);
+    slots.clearSlotExtensionsCache(id);
     slots.stop(id);
     void session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
     store.update((c) => {

@@ -35,6 +35,11 @@ const ECO_TRACKER_DOMAINS = [
   'facebook.com/tr',
   'analytics.google.com',
 ];
+const STREAM_BLOCKED_DOMAINS = [
+  'irc-ws.chat.twitch.tv',
+  'static-cdn.jtvnw.net/emoticons',
+  'static-cdn.jtvnw.net/badges',
+];
 
 const ECO_SNAPSHOT_INTERVAL_MS = 30_000;
 const INITIAL_SNAP_DELAY_MS = 4_000;
@@ -153,12 +158,15 @@ export class Slots {
 
   private readonly runtimes = new Map<string, RuntimeEntry>();
   private readonly streamWindows = new Map<string, BrowserWindow>();
+  private readonly streamTargetUrls = new Map<string, string>();
   private readonly streamSyncSeq = new Map<string, number>();
   private readonly liveChannelCache = new Map<'twitch' | 'kick', { key: string; url: string | null; at: number }>();
+  private readonly liveResolveInflight = new Map<'twitch' | 'kick', Promise<string | null>>();
   private streamCheckTimer: ReturnType<typeof setInterval> | null = null;
   private rects = new Map<string, LayoutRect>();
   private readonly snapshots = new Map<string, string>();
   private readonly loadedExtensions = new Map<string, Map<string, string>>();
+  private readonly extensionSyncLocks = new Map<string, Promise<void>>();
   private ecoTimer: ReturnType<typeof setInterval> | null = null;
   private ecoResizeTimer: ReturnType<typeof setTimeout> | null = null;
   private ecoResizePending = false;
@@ -233,9 +241,9 @@ export class Slots {
 
     // Eco mode blocks known trackers/ads and non-essential media/fonts while hidden.
     ses.webRequest.onBeforeRequest((details, callback) => {
+      const lowerUrl = details.url.toLowerCase();
       const slot = this.getSlot(slotId);
       if (slot && slot.ecoMode === 'eco') {
-        const lowerUrl = details.url.toLowerCase();
         if (ECO_TRACKER_DOMAINS.some((domain) => lowerUrl.includes(domain))) {
           return callback({ cancel: true });
         }
@@ -249,6 +257,25 @@ export class Slots {
           ECO_BLOCKED_TYPES.has(details.resourceType)
         ) {
           return callback({ cancel: true });
+        }
+      }
+      if (details.webContentsId !== undefined) {
+        for (const platform of ['twitch', 'kick'] as const) {
+          const streamWin = this.streamWindows.get(`${slotId}:${platform}`);
+          if (
+            streamWin &&
+            !streamWin.isDestroyed() &&
+            !streamWin.isVisible() &&
+            streamWin.webContents.id === details.webContentsId
+          ) {
+            if (
+              details.resourceType === 'font' ||
+              STREAM_BLOCKED_DOMAINS.some((domain) => lowerUrl.includes(domain))
+            ) {
+              return callback({ cancel: true });
+            }
+            break;
+          }
         }
       }
       return callback({ cancel: false });
@@ -266,7 +293,25 @@ export class Slots {
     }
   }
 
+  clearSlotExtensionsCache(id: string): void {
+    this.loadedExtensions.delete(id);
+  }
+
   async syncExtensions(id: string): Promise<void> {
+    const prev = this.extensionSyncLocks.get(id) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(() => this.runSyncExtensions(id))
+      .finally(() => {
+        if (this.extensionSyncLocks.get(id) === next) {
+          this.extensionSyncLocks.delete(id);
+        }
+      });
+    this.extensionSyncLocks.set(id, next);
+    return next;
+  }
+
+  private async runSyncExtensions(id: string): Promise<void> {
     const slot = this.getSlot(id);
     if (!slot) return;
     const ses = session.fromPartition(partitionOf(id));
@@ -551,14 +596,25 @@ export class Slots {
     }
 
     let chosen: string = list[0];
-    for (const candidate of list) {
-      if (await this.isChannelLive(platform, candidate)) {
-        chosen = candidate;
-        break;
+    const inflight = this.liveResolveInflight.get(platform);
+    if (inflight) return inflight;
+
+    const job = (async () => {
+      for (const candidate of list) {
+        if (await this.isChannelLive(platform, candidate)) {
+          chosen = candidate;
+          break;
+        }
       }
-    }
-    this.liveChannelCache.set(platform, { key: cacheKey, url: chosen, at: Date.now() });
-    return chosen;
+      this.liveChannelCache.set(platform, { key: cacheKey, url: chosen, at: Date.now() });
+      return chosen;
+    })().finally(() => {
+      if (this.liveResolveInflight.get(platform) === job) {
+        this.liveResolveInflight.delete(platform);
+      }
+    });
+    this.liveResolveInflight.set(platform, job);
+    return job;
   }
 
   private ensureStreamCheckTimer(): void {
@@ -587,6 +643,7 @@ export class Slots {
 
   private closeStream(key: string): void {
     const streamWin = this.streamWindows.get(key);
+    this.streamTargetUrls.delete(key);
     if (!streamWin) return;
     this.streamWindows.delete(key);
     if (!streamWin.isDestroyed()) streamWin.destroy();
@@ -626,12 +683,15 @@ export class Slots {
     });
     created.webContents.setBackgroundThrottling(false);
     created.webContents.setAudioMuted(true);
+    created.webContents.setFrameRate(show ? 60 : 10);
 
     let hiddenCssKey: string | null = null;
     let hiddenCssGen = 0;
     const syncStreamHiddenCss = () => {
       if (created.isDestroyed() || created.webContents.isDestroyed()) return;
-      if (!created.isVisible()) {
+      const visible = created.isVisible();
+      created.webContents.setFrameRate(visible ? 60 : 10);
+      if (!visible) {
         if (hiddenCssKey) return;
         const gen = ++hiddenCssGen;
         void created.webContents
@@ -675,10 +735,16 @@ export class Slots {
         created.hide();
       } else {
         this.streamWindows.delete(key);
+        this.streamTargetUrls.delete(key);
       }
     });
     this.streamWindows.set(key, created);
-    void created.loadURL(url).catch(() => {});
+    this.streamTargetUrls.set(key, url);
+    void this.applyProxy(id).finally(() => {
+      if (!created.isDestroyed()) {
+        void created.loadURL(url).catch(() => {});
+      }
+    });
     return created;
   }
 
@@ -705,7 +771,8 @@ export class Slots {
     }
     const existing = this.streamWindows.get(key);
     if (existing && !existing.isDestroyed()) {
-      if (existing.webContents.getURL() !== url) {
+      if (this.streamTargetUrls.get(key) !== url && !existing.isVisible()) {
+        this.streamTargetUrls.set(key, url);
         void existing.loadURL(url).catch(() => {});
       }
       return;

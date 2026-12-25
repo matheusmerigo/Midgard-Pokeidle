@@ -128,6 +128,7 @@ export async function searchChromeWebStore(query: string): Promise<WebStoreSearc
     show: false,
     skipTaskbar: true,
     webPreferences: {
+      partition: 'temp:webstore-search',
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -146,7 +147,7 @@ export async function searchChromeWebStore(query: string): Promise<WebStoreSearc
 
     const results = (await searchWin.webContents.executeJavaScript(`
       new Promise((resolve) => {
-        const deadline = Date.now() + 4000;
+        const deadline = Date.now() + 6000;
         const scan = () => {
           const links = Array.from(document.querySelectorAll('a[href*="/detail/"]'));
           const seen = new Set();
