@@ -1,6 +1,6 @@
 import { Icon } from '@iconify/react';
 import type { AppSnapshot } from '../../shared/types';
-import { useTotalMetrics } from '../metricsStore';
+import { useTotalMetrics } from '../state/metricsStore';
 import logoUrl from '../../../assets/logo.png';
 
 interface WindowBarProps {

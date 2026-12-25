@@ -1,4 +1,4 @@
-import type { SlotStream, SlotStreamStatus } from '../shared/types';
+import type { SlotStream, SlotStreamStatus } from '../../shared/types';
 
 export function getStreamIconClass(
   streams?: SlotStream[],

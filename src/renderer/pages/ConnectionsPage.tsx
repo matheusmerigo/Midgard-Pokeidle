@@ -8,7 +8,7 @@ import {
   type StreamItemStatus,
   type StreamPlatform,
 } from '../../shared/types';
-import { GoogleIcon } from './GoogleIcon';
+import { GoogleIcon } from '../components/GoogleIcon';
 import logoUrl from '../../../assets/logo.png';
 
 const statusLabels: Record<StreamItemStatus['state'], string> = {
@@ -36,11 +36,11 @@ const loginDetails: Record<LoginPlatform, { label: string; icon: string; color: 
   twitch: { label: 'Twitch', icon: 'ri:twitch-fill', color: 'text-purple-400' },
 };
 
-interface StreamHubViewProps {
+interface ConnectionsPageProps {
   initialSlotId: string;
 }
 
-export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
+export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
   const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
   const [slotId, setSlotId] = useState(initialSlotId);
   const [tab, setTab] = useState<StreamPlatform>('twitch');

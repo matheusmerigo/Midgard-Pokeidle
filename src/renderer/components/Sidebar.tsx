@@ -1,6 +1,6 @@
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, EcoMode, NavPage, Slot } from '../../shared/types';
-import type { ConfirmRequest } from './ConfirmModal';
+import type { ConfirmRequest } from '../modals/ConfirmModal';
 
 interface SidebarProps {
   snapshot: AppSnapshot;

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Icon } from '@iconify/react';
 import type { EcoMode, Group, Slot } from '../../shared/types';
-import { Select } from './Select';
+import { Select } from '../components/Select';
 
 interface AccountModalProps {
   groups: Group[];

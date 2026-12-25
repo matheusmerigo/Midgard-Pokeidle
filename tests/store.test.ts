@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { Store, cleanStreams, cleanUrl, normalizeStreamUrl, sanitizeSettingsPatch } from '../src/main/store';
+import { Store, cleanStreams, cleanUrl, normalizeStreamUrl, sanitizeSettingsPatch } from '../src/main/storage/store';
 import { MAX_CACHE_CLEAN_MINUTES } from '../src/shared/types';
 
 function makeTempDir(): string {

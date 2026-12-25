@@ -2,32 +2,32 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import type { AppSnapshot, NavPage, Slot } from '../shared/types';
 import { WindowBar } from './components/WindowBar';
 import { Sidebar } from './components/Sidebar';
-import { OverviewView } from './components/OverviewView';
-import { WorkspaceView } from './components/WorkspaceView';
-import { ConfirmModal, type ConfirmRequest } from './components/ConfirmModal';
-import { setMetrics, syncMetricsFromSnapshot } from './metricsStore';
+import { OverviewPage } from './pages/OverviewPage';
+import { WorkspacePage } from './pages/WorkspacePage';
+import { ConfirmModal, type ConfirmRequest } from './modals/ConfirmModal';
+import { setMetrics, syncMetricsFromSnapshot } from './state/metricsStore';
 
-const AccountsView = lazy(() =>
-  import('./components/AccountsView').then((m) => ({ default: m.AccountsView })),
+const AccountsPage = lazy(() =>
+  import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })),
 );
-const SettingsView = lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
 
 const AccountModal = lazy(() =>
-  import('./components/AccountModal').then((m) => ({ default: m.AccountModal })),
+  import('./modals/AccountModal').then((m) => ({ default: m.AccountModal })),
 );
 const GridLayoutModal = lazy(() =>
-  import('./components/GridLayoutModal').then((m) => ({ default: m.GridLayoutModal })),
+  import('./modals/GridLayoutModal').then((m) => ({ default: m.GridLayoutModal })),
 );
 const GroupPickerModal = lazy(() =>
-  import('./components/GroupPickerModal').then((m) => ({ default: m.GroupPickerModal })),
+  import('./modals/GroupPickerModal').then((m) => ({ default: m.GroupPickerModal })),
 );
 const ExtensionsModal = lazy(() =>
-  import('./components/ExtensionsModal').then((m) => ({ default: m.ExtensionsModal })),
+  import('./modals/ExtensionsModal').then((m) => ({ default: m.ExtensionsModal })),
 );
 const CacheCleanModal = lazy(() =>
-  import('./components/CacheCleanModal').then((m) => ({ default: m.CacheCleanModal })),
+  import('./modals/CacheCleanModal').then((m) => ({ default: m.CacheCleanModal })),
 );
 
 export function App() {
@@ -154,7 +154,7 @@ export function App() {
         <main className="flex-1 min-w-0 overflow-hidden">
           <div key={snapshot.ui.activePage} className="h-full w-full mg-page-enter">
             {snapshot.ui.activePage === 'overview' && (
-              <OverviewView
+              <OverviewPage
                 snapshot={snapshot}
                 onOpenAccount={openAccountInWorkspace}
                 onAddAccount={openAddModal}
@@ -162,7 +162,7 @@ export function App() {
               />
             )}
             {snapshot.ui.activePage === 'workspace' && (
-              <WorkspaceView
+              <WorkspacePage
                 snapshot={snapshot}
                 ecoSnapshots={ecoSnapshots}
                 modalOpen={
@@ -182,7 +182,7 @@ export function App() {
             )}
             <Suspense fallback={null}>
               {snapshot.ui.activePage === 'accounts' && (
-                <AccountsView
+                <AccountsPage
                   snapshot={snapshot}
                   onEditAccount={openEditModal}
                   onOpenStream={(slot) => void window.midgard.openStreamHub(slot.id)}
@@ -192,7 +192,7 @@ export function App() {
                   onRequestConfirm={setConfirmRequest}
                 />
               )}
-              {snapshot.ui.activePage === 'settings' && <SettingsView snapshot={snapshot} />}
+              {snapshot.ui.activePage === 'settings' && <SettingsPage snapshot={snapshot} />}
             </Suspense>
           </div>
         </main>

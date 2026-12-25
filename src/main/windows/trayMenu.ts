@@ -293,7 +293,7 @@ export function openTrayMenu(icon: NativeImage, state: TrayMenuState): void {
     backgroundColor: '#00000000',
     icon,
     webPreferences: {
-      preload: path.resolve(__dirname, '../preload/trayPreload.js'),
+      preload: path.resolve(__dirname, '../preload/tray.js'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,

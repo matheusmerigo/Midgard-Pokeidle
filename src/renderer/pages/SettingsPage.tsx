@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, UpdateStatus } from '../../shared/types';
 
-interface SettingsViewProps {
+interface SettingsPageProps {
   snapshot: AppSnapshot;
 }
 
@@ -25,7 +25,7 @@ function SettingToggleButton({ checked, onClick, label }: { checked: boolean; on
   );
 }
 
-export function SettingsView({ snapshot }: SettingsViewProps) {
+export function SettingsPage({ snapshot }: SettingsPageProps) {
   const { settings } = snapshot;
   const twitchJoined = (settings.twitchChannels || []).join(', ');
   const kickJoined = (settings.kickChannels || []).join(', ');

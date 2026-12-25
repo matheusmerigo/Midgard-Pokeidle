@@ -1,4 +1,4 @@
-import type { StreamPlatform } from '../shared/types';
+import type { StreamPlatform } from '../../shared/types';
 
 export function platformForHost(host: string): StreamPlatform | null {
   const name = host.toLowerCase().replace(/^\./, '');

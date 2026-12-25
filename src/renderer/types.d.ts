@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
-import type { HubApi } from '../preload/hubPreload';
-import type { MidgardApi } from '../preload/preload';
+import type { HubApi } from '../preload/connections';
+import type { MidgardApi } from '../preload/main';
 
 declare global {
   interface Window {

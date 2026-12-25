@@ -12,7 +12,7 @@ import type {
   StreamHubSelection,
   StreamPlatform,
   ViewMode,
-} from '../shared/types';
+} from '../../shared/types';
 import { StreamManager, type HubRect } from './streams';
 
 // [Types & Constants]
@@ -536,7 +536,7 @@ export class Slots {
     const view = new WebContentsView({
       webPreferences: {
         partition,
-        preload: path.resolve(__dirname, '../preload/slotPreload.js'),
+        preload: path.resolve(__dirname, '../preload/game.js'),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,

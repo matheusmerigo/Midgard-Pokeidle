@@ -1,6 +1,6 @@
 import { Icon } from '@iconify/react';
 import type { AppSnapshot } from '../../shared/types';
-import { useSlotMetrics, useTotalMetrics } from '../metricsStore';
+import { useSlotMetrics, useTotalMetrics } from '../state/metricsStore';
 import type { SlotMetrics } from '../../shared/types';
 
 function TotalMetricValue({ kind }: { kind: 'ram' | 'cpu' }) {
@@ -13,7 +13,7 @@ function SlotMetricSubtitle({ slotId, fallback }: { slotId: string; fallback: Sl
   return <>{`${slotMetric.memoryMB} MB · ${slotMetric.cpuPercent.toFixed(1)}% CPU`}</>;
 }
 
-interface OverviewViewProps {
+interface OverviewPageProps {
   snapshot: AppSnapshot;
   onOpenAccount: (slotId: string) => void;
   onAddAccount: () => void;
@@ -25,7 +25,7 @@ function formatTime(ts: number): string {
   return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-export function OverviewView({ snapshot, onOpenAccount, onAddAccount, onGoToAccounts }: OverviewViewProps) {
+export function OverviewPage({ snapshot, onOpenAccount, onAddAccount, onGoToAccounts }: OverviewPageProps) {
   const totalSlots = snapshot.slots.length;
   const onlineSlots = snapshot.slots.filter((s) => Boolean(snapshot.runtime[s.id]));
   const offlineCount = totalSlots - onlineSlots.length;

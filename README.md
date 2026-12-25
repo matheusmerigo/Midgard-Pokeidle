@@ -16,9 +16,9 @@
 | `scripts/after-pack.cjs` | Applies Electron fuses and verifies their values on the packaged executable |
 | `scripts/generate-icons.mjs` | Generates `src/renderer/icons.ts` with only used Iconify icons |
 | `scripts/test-loader.mjs` | Native Node loader hook for running `tests/*.test.ts` |
-| `src/main/` | Main process (`main.ts`), `WebContentsView` manager (`slots.ts`), stream hub (`streams.ts`), origin policies (`origins.ts`), CRX verifier/worker (`crx.ts`, `extensionWorker.ts`, `extensions.ts`, `manifest.ts`), updater (`updater.ts`), splash (`splash.ts`), tray (`trayMenu.ts`), and store (`store.ts`) |
-| `src/preload/` | Context-isolated preload scripts (`preload.ts`, `hubPreload.ts`, `slotPreload.ts`, `streamPreload.ts`, `trayPreload.ts`) |
-| `src/renderer/` | React UI (`App.tsx`, `metricsStore.ts`, `streamHelpers.ts`, `icons.ts`, `components/`, `index.css`) |
+| `src/main/` | Main process (`main.ts`, `updater.ts`), `runtime/` (`slots.ts`, `streams.ts`, `origins.ts`), `storage/` (`store.ts`, `metricsLogger.ts`), `extensions/` (`crx.ts`, `extensionWorker.ts`, `extensions.ts`, `manifest.ts`), and `windows/` (`splash.ts`, `trayMenu.ts`) |
+| `src/preload/` | Context-isolated preload scripts (`main.ts`, `connections.ts`, `game.ts`, `stream.ts`, `tray.ts`) |
+| `src/renderer/` | React UI (`App.tsx`, `pages/`, `modals/`, `components/`, `state/`, `icons.ts`, `index.css`) |
 | `src/shared/types.ts` | Shared IPC and config types |
 | `tests/` | Automated regression tests (`store.test.ts`, `crx.test.ts`, `runtime.test.ts`, `streams.test.ts`) |
 | `assets/` | App icons, logo, and splash frames (`avatar.png`, `icon.png`, `logo.png`, `splash-*.png`) |

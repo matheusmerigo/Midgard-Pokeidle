@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
 import fs from 'node:fs';
-import { validateManifest } from '../src/main/manifest';
+import { validateManifest } from '../src/main/extensions/manifest';
 import AdmZip from 'adm-zip';
-import { deriveCrxId, verifyAndExtractCrxZip } from '../src/main/crx';
+import { deriveCrxId, verifyAndExtractCrxZip } from '../src/main/extensions/crx';
 
 test('Extension manifests require a supported format, version and name', t => {
   t.mock.method(fs, 'lstatSync', () => ({ isFile: () => true, size: 100 }));

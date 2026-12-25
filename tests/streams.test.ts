@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import test from 'node:test';
-import { allowedPopup, streamOrigin } from '../src/main/origins';
+import { allowedPopup, streamOrigin } from '../src/main/runtime/origins';
 
 const electronMock = `
   import { EventEmitter } from 'node:events';
@@ -29,7 +29,7 @@ registerHooks({
   },
 });
 globalThis.__dirname = import.meta.dirname;
-const { StreamManager } = await import('../src/main/streams');
+const { StreamManager } = await import('../src/main/runtime/streams');
 const { session } = await import('electron');
 
 function setup(t, ids = ['a']) {

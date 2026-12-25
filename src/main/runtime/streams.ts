@@ -11,8 +11,8 @@ import type {
   StreamHubSelection,
   StreamItemStatus,
   StreamPlatform,
-} from '../shared/types';
-import { normalizeStreamUrl } from './store';
+} from '../../shared/types';
+import { normalizeStreamUrl } from '../storage/store';
 
 const VIEW_BACKGROUND = '#0A0A0A';
 
@@ -731,7 +731,7 @@ export class StreamManager {
     const view = new WebContentsView({
       webPreferences: {
         partition,
-        preload: path.resolve(__dirname, '../preload/streamPreload.js'),
+        preload: path.resolve(__dirname, '../preload/stream.js'),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,

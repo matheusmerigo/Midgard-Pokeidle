@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 test('ECO_RAF_SCRIPT: shares one timer, preserves this binding, and honors same-frame cancel', () => {
-  const src = fs.readFileSync(path.resolve(process.cwd(), 'src/main/slots.ts'), 'utf8');
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'src/main/runtime/slots.ts'), 'utf8');
   const startMarker = 'const ECO_RAF_SCRIPT = `';
   const s = src.indexOf(startMarker);
   const e = src.indexOf('`;', s + startMarker.length);

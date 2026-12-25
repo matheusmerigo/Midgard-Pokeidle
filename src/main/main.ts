@@ -34,12 +34,12 @@ import {
   newId,
   normalizeStreamUrl,
   sanitizeSettingsPatch,
-} from './store';
-import { Slots, partitionOf } from './slots';
-import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
-import { createSplashWindow, type SplashController } from './splash';
-import { MetricsLogger } from './metricsLogger';
-import { closeTrayMenu, isTrayMenuOpen, isTrayWebContents, openTrayMenu, updateTrayMenu } from './trayMenu';
+} from './storage/store';
+import { Slots, partitionOf } from './runtime/slots';
+import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions/extensions';
+import { createSplashWindow, type SplashController } from './windows/splash';
+import { MetricsLogger } from './storage/metricsLogger';
+import { closeTrayMenu, isTrayMenuOpen, isTrayWebContents, openTrayMenu, updateTrayMenu } from './windows/trayMenu';
 import {
   checkForUpdates,
   downloadUpdate,
@@ -48,7 +48,7 @@ import {
   installUpdate,
   isInstallingUpdate,
 } from './updater';
-import type { TrayAction } from '../preload/trayPreload';
+import type { TrayAction } from '../preload/tray';
 
 const IS_MAC = process.platform === 'darwin';
 const START_HIDDEN = process.argv.includes('--hidden');
@@ -1272,7 +1272,7 @@ function openStreamHubWindow(slotId: string, selection?: StreamHubSelection): vo
     icon,
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.resolve(__dirname, '../preload/hubPreload.js'),
+      preload: path.resolve(__dirname, '../preload/connections.js'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -1353,7 +1353,7 @@ function createWindow(): void {
     icon,
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.resolve(__dirname, '../preload/preload.js'),
+      preload: path.resolve(__dirname, '../preload/main.js'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,

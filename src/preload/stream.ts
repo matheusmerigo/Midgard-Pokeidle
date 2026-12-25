@@ -1,5 +1,5 @@
 import { ipcRenderer } from 'electron';
-import { streamOrigin } from '../main/origins';
+import { streamOrigin } from '../main/runtime/origins';
 import type { PlaybackState } from '../shared/types';
 
 const platform = streamOrigin(window.location.href);

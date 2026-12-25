@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import type { AppSnapshot, MetricsUpdate, SlotMetrics } from '../shared/types';
+import type { AppSnapshot, MetricsUpdate, SlotMetrics } from '../../shared/types';
 
 export interface TotalMetrics {
   totalCpu: number;

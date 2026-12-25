@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { streamOrigin } from './origins';
+import { streamOrigin } from '../runtime/origins';
 import {
   MAX_CACHE_CLEAN_MINUTES,
   MAX_STREAMS_PER_SLOT,
@@ -12,7 +12,7 @@ import {
   type SlotScript,
   type SlotStream,
   type StreamPlatform,
-} from '../shared/types';
+} from '../../shared/types';
 
 export function sanitizeSettingsPatch(current: Settings, raw: unknown): Settings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {

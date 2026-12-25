@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, GridPreset, LayoutRect, Slot } from '../../shared/types';
-import type { ConfirmRequest } from './ConfirmModal';
-import { getConnectionsIconClass, hasSlotConnection } from '../streamHelpers';
-import { useSlotMetrics } from '../metricsStore';
+import type { ConfirmRequest } from '../modals/ConfirmModal';
+import { getConnectionsIconClass, hasSlotConnection } from '../state/streamHelpers';
+import { useSlotMetrics } from '../state/metricsStore';
 import type { SlotMetrics } from '../../shared/types';
 
 function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
@@ -35,7 +35,7 @@ function resolveGridDimensions(preset: GridPreset, count: number): { cols: numbe
   return { cols, rows };
 }
 
-interface WorkspaceViewProps {
+interface WorkspacePageProps {
   snapshot: AppSnapshot;
   ecoSnapshots: Record<string, string>;
   modalOpen: boolean;
@@ -46,7 +46,7 @@ interface WorkspaceViewProps {
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
-export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount, onOpenStream, onOpenExtensions, onSetUi, onRequestConfirm }: WorkspaceViewProps) {
+export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount, onOpenStream, onOpenExtensions, onSetUi, onRequestConfirm }: WorkspacePageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef(snapshot.runtime);
   runtimeRef.current = snapshot.runtime;

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, Slot } from '../../shared/types';
-import { BroomIcon, type ConfirmRequest } from './ConfirmModal';
-import { GroupNameModal } from './GroupNameModal';
-import { getConnectionsIconClass, hasSlotConnection } from '../streamHelpers';
-import { useSlotMetrics } from '../metricsStore';
+import { BroomIcon, type ConfirmRequest } from '../modals/ConfirmModal';
+import { GroupNameModal } from '../modals/GroupNameModal';
+import { getConnectionsIconClass, hasSlotConnection } from '../state/streamHelpers';
+import { useSlotMetrics } from '../state/metricsStore';
 import type { SlotMetrics } from '../../shared/types';
 
 function SlotMetricsBadge({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
@@ -24,7 +24,7 @@ function SlotMetricsBadge({ slotId, fallback }: { slotId: string; fallback: Slot
   );
 }
 
-interface AccountsViewProps {
+interface AccountsPageProps {
   snapshot: AppSnapshot;
   onEditAccount: (slot: Slot) => void;
   onOpenStream: (slot: Slot) => void;
@@ -34,7 +34,7 @@ interface AccountsViewProps {
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
-export function AccountsView({
+export function AccountsPage({
   snapshot,
   onEditAccount,
   onOpenStream,
@@ -42,7 +42,7 @@ export function AccountsView({
   onOpenInWorkspace,
   onSelectGroup,
   onRequestConfirm,
-}: AccountsViewProps) {
+}: AccountsPageProps) {
   const [groupModal, setGroupModal] = useState<{ mode: 'create' | 'rename'; id?: string; initialName?: string } | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState('');
