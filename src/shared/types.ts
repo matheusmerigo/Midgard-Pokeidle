@@ -60,13 +60,6 @@ export interface ActivityLogItem {
   message: string;
 }
 
-export interface MetricsPoint {
-  timestamp: number;
-  totalCpu: number;
-  totalMemoryMB: number;
-  activeCount: number;
-}
-
 export interface Settings {
   closeToTray: boolean;
   openAtLogin: boolean;
@@ -124,7 +117,6 @@ export interface AppSnapshot {
   settings: Settings;
   runtime: Record<string, SlotRuntime>;
   streamStatus: Record<string, SlotStreamStatus>;
-  metricsHistory: MetricsPoint[];
   logs: ActivityLogItem[];
   totalCpu: number;
   totalMemoryMB: number;

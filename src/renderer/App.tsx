@@ -166,6 +166,7 @@ export function App() {
 
       {modalOpen && (
         <AccountModal
+          key={editingSlot?.id ?? 'new'}
           groups={snapshot.groups}
           defaultGroupId={snapshot.ui.activeGroupId}
           defaultEcoMode={snapshot.settings.defaultEcoMode}
@@ -198,6 +199,7 @@ export function App() {
       )}
       {streamSlot && (
         <StreamModal
+          key={streamSlot.id}
           slot={snapshot.slots.find((s) => s.id === streamSlot.id) ?? streamSlot}
           streamStatus={snapshot.streamStatus[streamSlot.id]}
           onSave={async (patch) => {
@@ -217,6 +219,7 @@ export function App() {
       )}
       {extensionsSlot && (
         <ExtensionsModal
+          key={extensionsSlot.id}
           slot={snapshot.slots.find((s) => s.id === extensionsSlot.id) ?? extensionsSlot}
           onSave={async (patch) => {
             await window.midgard.updateSlot(extensionsSlot.id, patch);

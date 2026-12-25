@@ -150,7 +150,7 @@ export function getStreamIconClass(
 ): string {
   if (twitchEnabled && kickEnabled) return 'text-fuchsia-400';
   if (twitchEnabled) return 'text-purple-400';
-  if (kickEnabled) return 'text-emerald-400';
+  if (kickEnabled) return 'text-pink-400';
   return inactiveClass;
 }
 
@@ -162,10 +162,6 @@ export function StreamModal({ slot, streamStatus, onSave, onTogglePlatform, onOp
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setTwitchUrl(slot.twitchUrl || '');
-    setTwitchEnabled(Boolean(slot.twitchEnabled));
-    setKickUrl(slot.kickUrl || '');
-    setKickEnabled(Boolean(slot.kickEnabled));
     void window.midgard.refreshStreamAuth(slot.id);
   }, [slot.id]);
 

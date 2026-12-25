@@ -100,12 +100,12 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
   useEffect(() => {
     if (!isGrid || !snapshot.ui.activeSlotId || modalOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target || !target.isConnected || target.closest('[data-slot-card]')) return;
+      const target = e.target;
+      if (!(target instanceof Element) || !target.isConnected || target.closest('[data-slot-card]')) return;
       onSetUi({ activeSlotId: null });
     };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
+    document.addEventListener('mousedown', onPointerDown, true);
+    return () => document.removeEventListener('mousedown', onPointerDown, true);
   }, [isGrid, snapshot.ui.activeSlotId, modalOpen, onSetUi]);
 
   useEffect(() => {
@@ -267,14 +267,9 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               title={focusMode ? 'Voltar para grade' : 'Expandir (Foco)'}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Icon
-                icon={
-                  focusMode
-                    ? 'solar:minimize-square-minimalistic-bold-duotone'
-                    : 'solar:full-screen-square-bold-duotone'
-                }
-                className="w-[13px] h-[13px]"
-              />
+              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+              </svg>
             </button>
             <button
               type="button"

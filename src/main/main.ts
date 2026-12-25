@@ -7,7 +7,6 @@ import type {
   EcoMode,
   GridPreset,
   LayoutRect,
-  MetricsPoint,
   NavPage,
   Settings,
   Slot,
@@ -31,7 +30,6 @@ app?.commandLine?.appendSwitch('disk-cache-size', '67108864');
 app?.commandLine?.appendSwitch('media-cache-size', '16777216');
 app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=384');
 const MAX_LOGS = 40;
-const MAX_HISTORY = 30;
 const ECO_IDLE_DESELECT_MS = 120_000;
 const STAGGER_START_MS = 5_000;
 const MEMORY_GUARD_COOLDOWN_MS = 60_000;
@@ -119,7 +117,6 @@ function syncEcoIdleTimer(): void {
 }
 
 const logs: ActivityLogItem[] = [];
-const metricsHistory: MetricsPoint[] = [];
 let totalCpu = 0;
 let totalMemoryMB = 0;
 let lastTrayKey = '';
@@ -152,7 +149,6 @@ function buildSnapshot(): AppSnapshot {
     settings: cfg.settings,
     runtime: slots.getSnapshot(),
     streamStatus: slots ? slots.getStreamStatus(cfg.slots) : {},
-    metricsHistory: [...metricsHistory],
     logs: [...logs],
     totalCpu,
     totalMemoryMB,
@@ -264,7 +260,7 @@ function refreshTray(): void {
   if (!tray || tray.isDestroyed() || quitting) return;
   if (isTrayMenuOpen()) updateTrayMenu(buildTrayMenuState());
   const cfg = store.get();
-  const runningCount = cfg.slots.filter((s) => slots.isRunning(s.id)).length;
+  const runningCount = slots.getRunningCount();
   const nextKey = `${runningCount}:${cfg.slots.length}`;
   if (nextKey === lastTrayKey) return;
   lastTrayKey = nextKey;
@@ -308,15 +304,6 @@ function pollMetrics(): void {
       }
     }
   }
-
-  const activeCount = slots.getRunningCount();
-  metricsHistory.push({
-    timestamp: Date.now(),
-    totalCpu,
-    totalMemoryMB,
-    activeCount,
-  });
-  if (metricsHistory.length > MAX_HISTORY) metricsHistory.shift();
 
   pushState();
 }
@@ -470,6 +457,7 @@ function registerIpc(): void {
     const existing = findSlot(id);
     if (!existing) return;
     let urlChanged = false;
+    let cleanedUrl: string | undefined;
     let proxyChanged = false;
     let extensionsChanged = false;
     let scriptsChanged = false;
@@ -477,13 +465,13 @@ function registerIpc(): void {
       const cleaned = cleanUrl(patch.url);
       if (!cleaned) return { error: 'URL inválida.' };
       urlChanged = cleaned !== existing.url;
-      existing.url = cleaned;
+      cleanedUrl = cleaned;
     }
     store.update((c) => {
       const s = c.slots.find((one) => one.id === id);
       if (!s) return;
       if (patch.name !== undefined) s.name = cleanName(patch.name, s.name);
-      if (patch.url !== undefined) s.url = existing.url;
+      if (cleanedUrl !== undefined) s.url = cleanedUrl;
       if (patch.groupId && c.groups.some((g) => g.id === patch.groupId)) s.groupId = patch.groupId;
       if (patch.ecoMode) s.ecoMode = cleanEcoMode(patch.ecoMode, s.ecoMode);
       if (typeof patch.zoomFactor === 'number') s.zoomFactor = Math.min(2, Math.max(0.4, patch.zoomFactor));
@@ -919,6 +907,21 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
+
+  if (process.platform === 'win32') {
+    win.hookWindowMessage(0x00a1, (wParam) => {
+      const hitTest = wParam.length >= 4 ? wParam.readUInt32LE(0) : 0;
+      if (hitTest !== 2) return;
+      const cur = store.get().ui;
+      if (cur.activePage === 'workspace' && cur.viewMode === 'grid' && cur.activeSlotId) {
+        store.updateMemory((c) => {
+          c.ui.activeSlotId = null;
+        });
+        syncEcoIdleTimer();
+        pushState(true);
+      }
+    });
+  }
 
   let boundsSaveTimer: NodeJS.Timeout | null = null;
   const persistWindowBounds = () => {

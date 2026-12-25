@@ -500,8 +500,15 @@ export function openTrayMenu(icon: NativeImage, state: TrayMenuState): void {
     }
     .confirm-ok:hover { background: rgba(244, 63, 94, 0.24); border-color: rgba(244, 63, 94, 0.55); }
     .confirm-cancel:active, .confirm-ok:active { transform: scale(0.97); }
-    ::-webkit-scrollbar { width: 4px; }
-    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 9999px; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background-color: rgba(255, 255, 255, 0.16);
+      border-radius: 9999px;
+      border: 1.5px solid transparent;
+      background-clip: padding-box;
+    }
+    ::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.3); }
   </style>
 </head>
 <body>

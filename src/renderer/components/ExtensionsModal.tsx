@@ -168,10 +168,13 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setError('');
     setSaving(true);
     try {
       await onSave({ extensions, scripts });
       onClose();
+    } catch {
+      setError('Não foi possível salvar as alterações.');
     } finally {
       setSaving(false);
     }
@@ -247,7 +250,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
             {searchResults.length > 0 && (
               <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5 border-t border-white/[0.06] pt-2">
                 {searchResults.map((item) => {
-                  const alreadyAdded = extensions.some((e) => e.path.endsWith(item.id));
+                  const alreadyAdded = extensions.some((e) => e.path.split(/[\\/]/).pop() === item.id);
                   const busy = installingId === item.id;
                   return (
                     <div

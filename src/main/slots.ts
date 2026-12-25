@@ -845,6 +845,15 @@ export class Slots {
         rt.snapH = bounds.height;
         this.snapshots.set(id, dataUrl);
         if (emit) this.emitSnapshots();
+        const rect = this.rects.get(id);
+        if (
+          this.hostVisible &&
+          !this.capturingEco &&
+          rect?.ecoPaused &&
+          (Math.abs(rect.width - rt.snapW) > 8 || Math.abs(rect.height - rt.snapH) > 8)
+        ) {
+          this.scheduleEcoResizeRefresh();
+        }
         return true;
       }
       return false;
