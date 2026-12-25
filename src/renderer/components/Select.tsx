@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@iconify/react';
+import { useEffect, useRef, useState } from 'react';
 
 export interface SelectOption<T extends string = string> {
   value: T;

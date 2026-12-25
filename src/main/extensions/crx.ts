@@ -176,9 +176,7 @@ export function verifyAndExtractCrxZip(buffer: Buffer, expectedExtId: string): B
 
     const proofs = [...header.rsaProofs, ...header.ecdsaProofs];
     const verified = proofs.some(
-      (proof) =>
-        deriveCrxId(proof.publicKey) === expectedExtId &&
-        verifyProof(proof, signedParts, 'SHA256'),
+      (proof) => deriveCrxId(proof.publicKey) === expectedExtId && verifyProof(proof, signedParts, 'SHA256'),
     );
     if (!verified) {
       throw new Error('Assinatura criptográfica do pacote CRX3 inválida.');

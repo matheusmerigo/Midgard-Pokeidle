@@ -6,7 +6,12 @@ interface GoogleIconProps {
 export function GoogleIcon({ colored = false, className = 'w-4 h-4' }: GoogleIconProps) {
   if (!colored) {
     return (
-      <svg viewBox="0 0 24 24" fill="currentColor" className={`${className} text-white/45`} aria-hidden="true">
+      <svg
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        className={`${className} text-white/45`}
+        aria-hidden="true"
+      >
         <path d="M21.805 10.023H12.2v3.955h5.524c-.238 1.273-.962 2.352-2.05 3.073v2.55h3.318c1.941-1.787 3.063-4.42 3.063-7.55 0-.682-.062-1.36-.25-2.028Z" />
         <path d="M12.2 22c2.775 0 5.102-.92 6.802-2.4l-3.318-2.55c-.92.617-2.096.982-3.484.982-2.679 0-4.948-1.808-5.76-4.24H3.012v2.63C4.702 19.778 8.18 22 12.2 22Z" />
         <path d="M6.44 13.792a5.973 5.973 0 0 1 0-3.584v-2.63H3.012a9.997 9.997 0 0 0 0 8.844l3.428-2.63Z" />

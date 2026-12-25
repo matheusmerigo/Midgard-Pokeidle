@@ -1,7 +1,15 @@
-import { allowedPopup, allowedStorageOrigin, streamOrigin } from './origins';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, WebContentsView, nativeImage, net, powerMonitor, session, type NativeImage, type WebContents } from 'electron';
+import {
+  type BrowserWindow,
+  type NativeImage,
+  nativeImage,
+  net,
+  powerMonitor,
+  session,
+  type WebContents,
+  WebContentsView,
+} from 'electron';
 import type {
   ActivityLogItem,
   LayoutRect,
@@ -13,7 +21,8 @@ import type {
   StreamPlatform,
   ViewMode,
 } from '../../shared/types';
-import { StreamManager, type HubRect } from './streams';
+import { allowedPopup, allowedStorageOrigin, streamOrigin } from './origins';
+import { type HubRect, StreamManager } from './streams';
 
 // [Types & Constants]
 
@@ -338,11 +347,7 @@ export class Slots {
         return '';
       }
     };
-    const isAllowedPermission = (
-      permission: string,
-      requestingUrl: string,
-      isMainFrame = true,
-    ): boolean => {
+    const isAllowedPermission = (permission: string, requestingUrl: string, isMainFrame = true): boolean => {
       if (!ALLOWED_PERMISSIONS.has(permission)) return false;
       let reqOrigin = '';
       try {
@@ -358,7 +363,11 @@ export class Slots {
       if (permission === 'notifications') {
         return isMainFrame !== false && isSlotOrigin;
       }
-      if (permission === 'pointerLock' || permission === 'clipboard-sanitized-write' || permission === 'fullscreen') {
+      if (
+        permission === 'pointerLock' ||
+        permission === 'clipboard-sanitized-write' ||
+        permission === 'fullscreen'
+      ) {
         return isSlotOrigin || isStreamHost;
       }
       if (permission === 'storage-access' || permission === 'top-level-storage-access') {
@@ -696,13 +705,23 @@ export class Slots {
       rt.crashTimestamps.push(now);
       if (rt.crashTimestamps.length >= CRASH_MAX_IN_WINDOW) {
         this.setPhase(id, rt, 'crash-paused');
-        this.onLog('crash', slot.name, `Múltiplas quedas seguidas (${reason}); recarregamento automático pausado`);
+        this.onLog(
+          'crash',
+          slot.name,
+          `Múltiplas quedas seguidas (${reason}); recarregamento automático pausado`,
+        );
         this.onChange();
         return;
       }
       this.setPhase(id, rt, 'reloading');
-      const delay = CRASH_BACKOFF_MS[Math.min(rt.crashTimestamps.length - 1, CRASH_BACKOFF_MS.length - 1)] ?? CRASH_BACKOFF_MS[0];
-      this.onLog('crash', slot.name, `Processo travou (${reason}); recarregando em ${Math.round(delay / 1000)}s`);
+      const delay =
+        CRASH_BACKOFF_MS[Math.min(rt.crashTimestamps.length - 1, CRASH_BACKOFF_MS.length - 1)] ??
+        CRASH_BACKOFF_MS[0];
+      this.onLog(
+        'crash',
+        slot.name,
+        `Processo travou (${reason}); recarregando em ${Math.round(delay / 1000)}s`,
+      );
       this.onChange();
       if (!rt.crashReloadTimer) {
         rt.crashReloadTimer = setTimeout(() => {
@@ -819,7 +838,9 @@ export class Slots {
 
   private scheduleReconnect(id: string, rt: RuntimeEntry, reason: string): void {
     if (rt.reconnectTimer || this.runtimes.get(id) !== rt) return;
-    const delay = RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)] ?? RECONNECT_COOLDOWN_MS;
+    const delay =
+      RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)] ??
+      RECONNECT_COOLDOWN_MS;
     rt.reconnectAttempts += 1;
     rt.reconnectTimer = setTimeout(() => {
       rt.reconnectTimer = null;
@@ -983,7 +1004,7 @@ export class Slots {
   }
 
   private getEffectiveZoom(slot: Slot): number {
-    return this.getViewMode() === 'focus' ? (slot.focusZoomFactor || 1) : (slot.zoomFactor || 1);
+    return this.getViewMode() === 'focus' ? slot.focusZoomFactor || 1 : slot.zoomFactor || 1;
   }
 
   applyZoom(id?: string): void {
@@ -998,14 +1019,22 @@ export class Slots {
   }
 
   // [Eco Snapshots & Layout]
-  private syncEcoPageOptimizations(id: string, rt: RuntimeEntry, intervalMs: number, cssActive: boolean): void {
+  private syncEcoPageOptimizations(
+    id: string,
+    rt: RuntimeEntry,
+    intervalMs: number,
+    cssActive: boolean,
+  ): void {
     const wc = rt.view.webContents;
     if (wc.isDestroyed()) return;
 
     if (rt.ecoRafIntervalMs !== intervalMs) {
       rt.ecoRafIntervalMs = intervalMs;
       void wc
-        .executeJavaScript(`${ECO_RAF_SCRIPT} if (window.__midgardEco) window.__midgardEco.intervalMs = ${intervalMs};`, true)
+        .executeJavaScript(
+          `${ECO_RAF_SCRIPT} if (window.__midgardEco) window.__midgardEco.intervalMs = ${intervalMs};`,
+          true,
+        )
         .catch(() => {
           if (this.runtimes.get(id) === rt) rt.ecoRafIntervalMs = null;
         });
@@ -1087,7 +1116,12 @@ export class Slots {
     this.onSnapshots?.(Object.fromEntries(this.snapshots));
   }
 
-  private async captureViewImage(id: string, rt: RuntimeEntry, targetWidth: number, emit = true): Promise<boolean> {
+  private async captureViewImage(
+    id: string,
+    rt: RuntimeEntry,
+    targetWidth: number,
+    emit = true,
+  ): Promise<boolean> {
     const wc = this.liveWc(rt);
     if (!wc || rt.loading || !this.hostVisible) return false;
     try {
@@ -1301,7 +1335,13 @@ export class Slots {
     }
     void this.captureViewImage(id, rt, width)
       .then((ok) => {
-        if (!ok && retryOnEmpty && this.hostVisible && this.rects.get(id)?.ecoPaused && !this.snapshots.has(id)) {
+        if (
+          !ok &&
+          retryOnEmpty &&
+          this.hostVisible &&
+          this.rects.get(id)?.ecoPaused &&
+          !this.snapshots.has(id)
+        ) {
           this.scheduleEcoRefresh();
         }
       })

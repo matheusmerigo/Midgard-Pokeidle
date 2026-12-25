@@ -22,7 +22,17 @@ const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
 
 const ECO_ORDER: EcoMode[] = ['normal', 'eco'];
 
-export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onAddAccount, onOpenGroupPicker, onOpenGridPicker, onOpenCacheClean, onRequestConfirm }: SidebarProps) {
+export function Sidebar({
+  snapshot,
+  activePage,
+  activeSlot,
+  onNavigate,
+  onAddAccount,
+  onOpenGroupPicker,
+  onOpenGridPicker,
+  onOpenCacheClean,
+  onRequestConfirm,
+}: SidebarProps) {
   const isGroupScope = activePage !== 'workspace' || snapshot.ui.viewMode === 'grid';
   const groupSlots =
     snapshot.groups.length === 0
@@ -45,7 +55,7 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onAddAcc
     ? groupSlots.length > 0 && groupSlots.every((s) => s.ecoMode === 'eco')
       ? 'eco'
       : 'normal'
-    : activeSlot?.ecoMode ?? 'eco';
+    : (activeSlot?.ecoMode ?? 'eco');
 
   const handleTogglePower = () => {
     if (isGroupScope) {
@@ -145,9 +155,7 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onAddAcc
               type="button"
               onClick={() => onNavigate(item.id)}
               className={`relative w-10 h-10 rounded-md flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
-                active
-                  ? 'bg-[#1A1A1A] text-white'
-                  : 'text-white/40 hover:text-white/85 hover:bg-[#141414]/60'
+                active ? 'bg-[#1A1A1A] text-white' : 'text-white/40 hover:text-white/85 hover:bg-[#141414]/60'
               }`}
             >
               {active && (
@@ -163,89 +171,87 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onAddAcc
         <button
           type="button"
           onClick={handleTogglePower}
-                disabled={!hasTargets}
-                className="w-10 h-10 rounded-md hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-              >
-                {anyRunning ? (
-                  <Icon icon="solar:power-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
-                ) : (
-                  <Icon icon="solar:play-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-                )}
-              </button>
+          disabled={!hasTargets}
+          className="w-10 h-10 rounded-md hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+        >
+          {anyRunning ? (
+            <Icon icon="solar:power-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+          ) : (
+            <Icon icon="solar:play-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+          )}
+        </button>
 
-              <button
-                type="button"
-                onClick={handleReload}
-                disabled={!anyRunning}
-                className="w-10 h-10 rounded-md text-white/70 hover:text-white hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-              >
-                <Icon icon="solar:restart-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
-              </button>
+        <button
+          type="button"
+          onClick={handleReload}
+          disabled={!anyRunning}
+          className="w-10 h-10 rounded-md text-white/70 hover:text-white hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+        >
+          <Icon icon="solar:restart-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
+        </button>
 
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                disabled={!hasTargets}
-                className="w-10 h-10 rounded-md text-white/70 hover:text-white hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-              >
-                {allMuted ? (
-                  <Icon icon="solar:volume-cross-bold-duotone" className="w-[18px] h-[18px] text-white/35" />
-                ) : (
-                  <Icon icon="solar:volume-loud-bold-duotone" className="w-[18px] h-[18px] text-cyan-400" />
-                )}
-              </button>
+        <button
+          type="button"
+          onClick={handleToggleMute}
+          disabled={!hasTargets}
+          className="w-10 h-10 rounded-md text-white/70 hover:text-white hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+        >
+          {allMuted ? (
+            <Icon icon="solar:volume-cross-bold-duotone" className="w-[18px] h-[18px] text-white/35" />
+          ) : (
+            <Icon icon="solar:volume-loud-bold-duotone" className="w-[18px] h-[18px] text-cyan-400" />
+          )}
+        </button>
 
-              <button
-                type="button"
-                onClick={onOpenCacheClean}
-                className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-              >
-                <Icon
-                  icon="solar:broom-bold-duotone"
-                  className={`w-[18px] h-[18px] ${
-                    snapshot.settings.autoCacheCleanMinutes > 0 ? 'text-amber-400' : 'text-white/45'
-                  }`}
-                />
-              </button>
+        <button
+          type="button"
+          onClick={onOpenCacheClean}
+          className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+        >
+          <Icon
+            icon="solar:broom-bold-duotone"
+            className={`w-[18px] h-[18px] ${
+              snapshot.settings.autoCacheCleanMinutes > 0 ? 'text-amber-400' : 'text-white/45'
+            }`}
+          />
+        </button>
 
-              <button
-                type="button"
-                onClick={handleCycleEco}
-                disabled={!hasTargets}
-                className="w-10 h-10 rounded-md hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-              >
-                <Icon
-                  icon="solar:leaf-bold-duotone"
-                  className={`w-[18px] h-[18px] ${
-                    refEco === 'eco' ? 'text-emerald-400' : 'text-white/45'
-                  }`}
-                />
-              </button>
+        <button
+          type="button"
+          onClick={handleCycleEco}
+          disabled={!hasTargets}
+          className="w-10 h-10 rounded-md hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+        >
+          <Icon
+            icon="solar:leaf-bold-duotone"
+            className={`w-[18px] h-[18px] ${refEco === 'eco' ? 'text-emerald-400' : 'text-white/45'}`}
+          />
+        </button>
 
-              <button
-                type="button"
-                aria-label="Criar conta"
-                onClick={onAddAccount}
-                className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-              >
-                <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-              </button>
+        <button
+          type="button"
+          aria-label="Criar conta"
+          onClick={onAddAccount}
+          className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+        >
+          <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+        </button>
 
-              <button
-                type="button"
-                onClick={onOpenGroupPicker}
-                className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-              >
-                <Icon icon="solar:flag-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
-              </button>
+        <button
+          type="button"
+          onClick={onOpenGroupPicker}
+          className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+        >
+          <Icon icon="solar:flag-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
+        </button>
 
-              <button
-                type="button"
-                onClick={onOpenGridPicker}
-                className="w-10 h-10 rounded-md text-white/40 hover:text-white/85 hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-              >
-                <Icon icon="solar:widget-4-bold-duotone" className="w-[18px] h-[18px]" />
-              </button>
+        <button
+          type="button"
+          onClick={onOpenGridPicker}
+          className="w-10 h-10 rounded-md text-white/40 hover:text-white/85 hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+        >
+          <Icon icon="solar:widget-4-bold-duotone" className="w-[18px] h-[18px]" />
+        </button>
 
         <div className="w-5 h-px bg-white/[0.06]" />
 

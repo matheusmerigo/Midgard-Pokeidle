@@ -1,7 +1,7 @@
 import { Icon } from '@iconify/react';
+import logoUrl from '../../../assets/logo.png';
 import type { AppSnapshot } from '../../shared/types';
 import { useTotalMetrics } from '../state/metricsStore';
-import logoUrl from '../../../assets/logo.png';
 
 interface WindowBarProps {
   snapshot: AppSnapshot;
@@ -19,9 +19,7 @@ export function WindowBar({ snapshot, maximized = false }: WindowBarProps) {
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0 app-no-drag">
-        <div
-          className="h-8 flex items-center gap-1.5 rounded-md bg-[#1A1A1A] border border-white/[0.08] px-2.5 text-xs text-white/85 tabular-nums"
-        >
+        <div className="h-8 flex items-center gap-1.5 rounded-md bg-[#1A1A1A] border border-white/[0.08] px-2.5 text-xs text-white/85 tabular-nums">
           <Icon
             icon="solar:users-group-rounded-bold-duotone"
             className={`w-4 h-4 shrink-0 ${runningCount > 0 ? 'text-emerald-400' : 'text-white/40'}`}
@@ -32,7 +30,9 @@ export function WindowBar({ snapshot, maximized = false }: WindowBarProps) {
         <div className="hidden sm:flex h-8 items-center gap-2 rounded-md bg-[#1A1A1A] border border-white/[0.08] px-2.5 text-xs text-white/70 tabular-nums">
           <span className="inline-flex items-center gap-1.5">
             <Icon icon="solar:cpu-bolt-bold-duotone" className="w-4 h-4 shrink-0 text-emerald-400" />
-            <strong className="text-white font-medium w-[34px] text-right">{metrics.totalCpu.toFixed(1)}%</strong>
+            <strong className="text-white font-medium w-[34px] text-right">
+              {metrics.totalCpu.toFixed(1)}%
+            </strong>
           </span>
           <span className="text-white/20">|</span>
           <span className="inline-flex items-center gap-1.5">

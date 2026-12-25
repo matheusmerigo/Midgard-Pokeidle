@@ -17,7 +17,9 @@ if (!fs.existsSync(mainJsPath)) {
 
 const existingContent = fs.readFileSync(mainJsPath, 'utf8');
 if (existingContent.includes("require('./main.jsc')") && existingContent.length < 256) {
-  throw new Error('dist-electron/main/main.js is already a bytenode loader. Run npm run build before npm run build:bytecode.');
+  throw new Error(
+    'dist-electron/main/main.js is already a bytenode loader. Run npm run build before npm run build:bytecode.',
+  );
 }
 
 const require = createRequire(import.meta.url);
@@ -41,7 +43,11 @@ try {
     throw new Error('Generated main.jsc is missing or empty.');
   }
 
-  fs.writeFileSync(mainLoaderTmpPath, "'use strict';\nrequire('bytenode');\nrequire('./main.jsc');\n", 'utf8');
+  fs.writeFileSync(
+    mainLoaderTmpPath,
+    "'use strict';\nrequire('bytenode');\nrequire('./main.jsc');\n",
+    'utf8',
+  );
   fs.renameSync(mainLoaderTmpPath, mainJsPath);
   compiled = true;
 } finally {

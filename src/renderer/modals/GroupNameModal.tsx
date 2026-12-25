@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
 import { Icon } from '@iconify/react';
+import { type FormEvent, useEffect, useState } from 'react';
 
 interface GroupNameModalProps {
   mode: 'create' | 'rename';

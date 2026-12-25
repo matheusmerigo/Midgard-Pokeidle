@@ -14,9 +14,7 @@ const hubApi = {
     ipcRenderer.on('midgard:streamHubMaximized', handler);
     return () => ipcRenderer.removeListener('midgard:streamHubMaximized', handler);
   },
-  onStreamHubFocus: (
-    callback: (payload: { slotId: string; selection?: StreamHubSelection }) => void,
-  ) => {
+  onStreamHubFocus: (callback: (payload: { slotId: string; selection?: StreamHubSelection }) => void) => {
     const handler = (
       _e: Electron.IpcRendererEvent,
       payload: { slotId: string; selection?: StreamHubSelection },

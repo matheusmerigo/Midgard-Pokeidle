@@ -46,7 +46,7 @@ test('ECO_RAF_SCRIPT: shares one timer, preserves this binding, and honors same-
     ran.push(`A:${this === undefined || this === globalThis ? 'ok' : 'bad'}`);
     win.cancelAnimationFrame(idB);
   });
-  idB = win.requestAnimationFrame(function () {
+  idB = win.requestAnimationFrame(() => {
     ran.push('B');
   });
 

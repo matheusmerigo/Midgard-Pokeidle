@@ -16,7 +16,7 @@
 | `scripts/after-pack.cjs` | Applies Electron fuses and verifies their values on the packaged executable |
 | `scripts/generate-icons.mjs` | Generates `src/renderer/icons.ts` with only used Iconify icons |
 | `scripts/test-loader.mjs` | Native Node loader hook for running `tests/*.test.ts` |
-| `src/main/` | Main process (`main.ts`, `updater.ts`), `runtime/` (`slots.ts`, `streams.ts`, `origins.ts`), `storage/` (`store.ts`, `metricsLogger.ts`), `extensions/` (`crx.ts`, `extensionWorker.ts`, `extensions.ts`, `manifest.ts`), and `windows/` (`splash.ts`, `trayMenu.ts`) |
+| `src/main/` | Bootstrap (`main.ts`), `ipc/` (`registerIpc.ts`, `security.ts`), `windows/` (`mainWindow.ts`, `connectionsWindow.ts`, `splash.ts`, `trayMenu.ts`), `runtime/` (`slots.ts`, `streams.ts`, `origins.ts`), `storage/` (`store.ts`, `metricsLogger.ts`), `extensions/` (`crx.ts`, `extensionWorker.ts`, `extensions.ts`, `manifest.ts`), and `updater.ts` |
 | `src/preload/` | Context-isolated preload scripts (`main.ts`, `connections.ts`, `game.ts`, `stream.ts`, `tray.ts`) |
 | `src/renderer/` | React UI (`App.tsx`, `pages/`, `modals/`, `components/`, `state/`, `icons.ts`, `index.css`) |
 | `src/shared/types.ts` | Shared IPC and config types |
@@ -31,6 +31,8 @@
 | `npm run dev` | Generate icons, build `main` process, and start Vite dev server |
 | `npm test` | Run native `node:test` regression suite |
 | `npm run typecheck` | Run TypeScript type-checking (`tsconfig.json` and `tsconfig.main.json`) |
+| `npm run lint` | Run Biome lint & format check (`src/`, `scripts/`, `tests/`) |
+| `npm run format` | Auto-format and organize imports with Biome |
 | `npm run build` | Build `dist-electron/` and `dist/` |
 | `npm run build:bytecode` | Compile `dist-electron/main/main.js` into `main.jsc` |
 | `npm run dist` | Typecheck, test, build, compile bytecode, and package into `release/` |

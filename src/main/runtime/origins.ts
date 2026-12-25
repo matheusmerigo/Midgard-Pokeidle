@@ -24,7 +24,12 @@ export function allowedPopup(raw: string, slotUrl: string): boolean {
   try {
     const target = new URL(raw);
     if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) return false;
-    return target.origin === new URL(slotUrl).origin || !!streamOrigin(raw) || LOGIN_ORIGINS.has(target.origin) || VOTE_ORIGINS.has(target.origin);
+    return (
+      target.origin === new URL(slotUrl).origin ||
+      !!streamOrigin(raw) ||
+      LOGIN_ORIGINS.has(target.origin) ||
+      VOTE_ORIGINS.has(target.origin)
+    );
   } catch {
     return false;
   }

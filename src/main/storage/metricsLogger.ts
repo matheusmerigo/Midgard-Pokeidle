@@ -69,7 +69,12 @@ export class MetricsLogger {
     );
   }
 
-  logCrash(kind: 'render-process-gone' | 'child-process-gone', target: string, reason: string, exitCode?: number): void {
+  logCrash(
+    kind: 'render-process-gone' | 'child-process-gone',
+    target: string,
+    reason: string,
+    exitCode?: number,
+  ): void {
     this.appendLine(
       JSON.stringify({
         ts: new Date().toISOString(),

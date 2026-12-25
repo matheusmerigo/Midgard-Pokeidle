@@ -1,7 +1,7 @@
-import { validateManifest } from './manifest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, net, utilityProcess } from 'electron';
+import { validateManifest } from './manifest';
 
 export interface WebStoreSearchResult {
   id: string;
@@ -141,23 +141,29 @@ export async function installChromeWebStoreExtension(
   const targetDir = path.resolve(extensionsRootDir, extId);
   const pending = installations.get(targetDir);
   if (pending) return pending;
-  const task = installExtension(extId, targetDir, preferredName).finally(() => installations.delete(targetDir));
+  const task = installExtension(extId, targetDir, preferredName).finally(() =>
+    installations.delete(targetDir),
+  );
   installations.set(targetDir, task);
   return task;
 }
 
-async function installExtension(extId: string, targetDir: string, preferredName?: string): Promise<InstalledExtension> {
+async function installExtension(
+  extId: string,
+  targetDir: string,
+  preferredName?: string,
+): Promise<InstalledExtension> {
   const extensionsRootDir = path.dirname(targetDir);
   if (fs.existsSync(targetDir)) {
-    if (!(await fs.promises.lstat(targetDir)).isDirectory()) throw new Error('Diretório de extensão inválido.');
+    if (!(await fs.promises.lstat(targetDir)).isDirectory())
+      throw new Error('Diretório de extensão inválido.');
     validateManifest(targetDir);
     const name = readManifestName(targetDir, preferredName || extId);
     return { id: extId, name, path: targetDir };
   }
 
   const chromeVersion = process.versions.chrome || '130.0.0.0';
-  const crxUrl =
-    `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
+  const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
 
   await fs.promises.mkdir(extensionsRootDir, { recursive: true });
   const temp = await fs.promises.mkdtemp(path.join(extensionsRootDir, '.tmp-' + extId + '-'));

@@ -107,7 +107,8 @@ export interface AppConfig {
 }
 
 export type PlaybackState = 'watching' | 'buffering' | 'paused';
-export type StreamState = 'off' | 'waiting-account' | 'loading' | PlaybackState | 'no-channel' | 'crash-paused';
+export type StreamState =
+  'off' | 'waiting-account' | 'loading' | PlaybackState | 'no-channel' | 'crash-paused';
 
 export interface StreamItemStatus {
   id: string;
@@ -134,8 +135,7 @@ export interface SlotStreamStatus {
 export type LoginPlatform = StreamPlatform | 'google';
 
 export type StreamHubSelection =
-  | { kind: 'stream'; streamId: string }
-  | { kind: 'login'; platform: LoginPlatform };
+  { kind: 'stream'; streamId: string } | { kind: 'login'; platform: LoginPlatform };
 
 export interface AppSnapshot {
   groups: Group[];

@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
 import { Icon } from '@iconify/react';
+import { useEffect } from 'react';
 import type { GridPreset, ViewMode } from '../../shared/types';
 
 export const GRID_PRESETS: { value: GridPreset; label: string; cols: number; rows: number }[] = [
@@ -75,12 +75,7 @@ export function GridLayoutModal({ viewMode, value, onSelectGrid, onClose }: Grid
                     }}
                   >
                     {Array.from({ length: preset.cols * preset.rows }).map((_, idx) => (
-                      <span
-                        key={idx}
-                        className={`rounded-[2px] ${
-                          active ? 'bg-white/80' : 'bg-white/25'
-                        }`}
-                      />
+                      <span key={idx} className={`rounded-[2px] ${active ? 'bg-white/80' : 'bg-white/25'}`} />
                     ))}
                   </div>
                 )}

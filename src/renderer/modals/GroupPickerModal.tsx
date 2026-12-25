@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
 import { Icon } from '@iconify/react';
+import { useEffect } from 'react';
 import type { Group, Slot } from '../../shared/types';
 
 interface GroupPickerModalProps {
@@ -39,36 +39,38 @@ export function GroupPickerModal({
         {groups.length === 0 ? (
           <p className="py-4 text-center text-xs text-white/45">Nenhum grupo criado.</p>
         ) : (
-        <div className={`grid ${groups.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2 max-h-72 overflow-y-auto`}>
-          {groups.map((group) => {
-            const active = group.id === activeGroupId;
-            const count = slots.filter((s) => s.groupId === group.id).length;
-            return (
-              <button
-                key={group.id}
-                type="button"
-                onClick={() => {
-                  onSelectGroup(group.id);
-                  onClose();
-                }}
-                className={`h-12 rounded-md border px-3 flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-95 ${
-                  active
-                    ? 'bg-[#242424] border-white/[0.28] text-white'
-                    : 'bg-[#1A1A1A] border-white/[0.06] text-white/70 hover:bg-[#222222] hover:border-white/[0.14] hover:text-white'
-                }`}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Icon
-                    icon="solar:flag-bold-duotone"
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-sky-400' : 'text-sky-400/50'}`}
-                  />
-                  <span className="text-xs font-medium truncate">{group.name}</span>
-                </div>
-                <span className="text-[11px] tabular-nums text-white/40 shrink-0">{count}</span>
-              </button>
-            );
-          })}
-        </div>
+          <div
+            className={`grid ${groups.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2 max-h-72 overflow-y-auto`}
+          >
+            {groups.map((group) => {
+              const active = group.id === activeGroupId;
+              const count = slots.filter((s) => s.groupId === group.id).length;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectGroup(group.id);
+                    onClose();
+                  }}
+                  className={`h-12 rounded-md border px-3 flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-95 ${
+                    active
+                      ? 'bg-[#242424] border-white/[0.28] text-white'
+                      : 'bg-[#1A1A1A] border-white/[0.06] text-white/70 hover:bg-[#222222] hover:border-white/[0.14] hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Icon
+                      icon="solar:flag-bold-duotone"
+                      className={`w-4 h-4 shrink-0 ${active ? 'text-sky-400' : 'text-sky-400/50'}`}
+                    />
+                    <span className="text-xs font-medium truncate">{group.name}</span>
+                  </div>
+                  <span className="text-[11px] tabular-nums text-white/40 shrink-0">{count}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
 

@@ -47,9 +47,23 @@ export interface MidgardApi {
       }
     >,
   ) => Promise<{ ok?: boolean; error?: string }>;
-  pickExtensionFolder: () => Promise<{ ok?: boolean; canceled?: boolean; error?: string; name?: string; path?: string }>;
-  pickScriptFile: () => Promise<{ ok?: boolean; canceled?: boolean; error?: string; name?: string; path?: string }>;
-  searchExtensions: (query: string) => Promise<{ ok?: boolean; error?: string; results?: { id: string; name: string; iconUrl?: string }[] }>;
+  pickExtensionFolder: () => Promise<{
+    ok?: boolean;
+    canceled?: boolean;
+    error?: string;
+    name?: string;
+    path?: string;
+  }>;
+  pickScriptFile: () => Promise<{
+    ok?: boolean;
+    canceled?: boolean;
+    error?: string;
+    name?: string;
+    path?: string;
+  }>;
+  searchExtensions: (
+    query: string,
+  ) => Promise<{ ok?: boolean; error?: string; results?: { id: string; name: string; iconUrl?: string }[] }>;
   installWebStoreExtension: (
     idOrUrl: string,
     preferredName?: string,
@@ -79,7 +93,13 @@ export interface MidgardApi {
   installUpdate: () => Promise<boolean>;
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
   exportConfig: () => Promise<{ ok?: boolean; canceled?: boolean; path?: string; error?: string }>;
-  importConfig: () => Promise<{ ok?: boolean; canceled?: boolean; groups?: number; slots?: number; error?: string }>;
+  importConfig: () => Promise<{
+    ok?: boolean;
+    canceled?: boolean;
+    groups?: number;
+    slots?: number;
+    error?: string;
+  }>;
   winMinimize: () => Promise<void>;
   winMaximize: () => Promise<void>;
   winClose: () => Promise<void>;
@@ -99,7 +119,8 @@ const api: MidgardApi = {
     return () => ipcRenderer.removeListener('midgard:metrics', handler);
   },
   onSnapshots: (callback) => {
-    const handler = (_event: Electron.IpcRendererEvent, snapshots: Record<string, string | null>) => callback(snapshots);
+    const handler = (_event: Electron.IpcRendererEvent, snapshots: Record<string, string | null>) =>
+      callback(snapshots);
     ipcRenderer.on('midgard:snapshots', handler);
     return () => ipcRenderer.removeListener('midgard:snapshots', handler);
   },

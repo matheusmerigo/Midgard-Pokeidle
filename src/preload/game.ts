@@ -5,8 +5,7 @@ let lastPing = 0;
 // Keep the page's loading color out of view until its assets finish loading.
 if (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle.io')) {
   const cover = document.createElement('div');
-  cover.style.cssText =
-    'position:fixed;inset:0;z-index:2147483647;background:#0A0A0A;pointer-events:auto';
+  cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0A0A0A;pointer-events:auto';
   let observer: MutationObserver | null = null;
   const root = document.documentElement;
   if (root) {

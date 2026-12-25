@@ -41,7 +41,8 @@ function reportPlayback(video: HTMLVideoElement | null): void {
   let state: PlaybackState = 'buffering';
   if (video && !video.error) {
     if (video.paused || video.ended) state = 'paused';
-    else if (video.readyState >= 2 && video.currentTime > (video === lastVideo ? lastTime : 0)) state = 'watching';
+    else if (video.readyState >= 2 && video.currentTime > (video === lastVideo ? lastTime : 0))
+      state = 'watching';
   }
   lastVideo = video;
   lastTime = video?.currentTime ?? 0;
@@ -74,7 +75,9 @@ function tickStreamHelpers(): void {
   }
 
   if (platform === 'twitch') {
-    const reloadBtn = document.querySelector<HTMLButtonElement>('button[data-a-target="player-error-reload-button"]');
+    const reloadBtn = document.querySelector<HTMLButtonElement>(
+      'button[data-a-target="player-error-reload-button"]',
+    );
     if (reloadBtn && tryReloadErroredPlayer()) return;
 
     const chest = document.querySelector<HTMLButtonElement>(

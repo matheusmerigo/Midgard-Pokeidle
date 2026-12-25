@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, screen, type NativeImage } from 'electron';
+import { BrowserWindow, type NativeImage, screen } from 'electron';
 
 export interface TraySlotItem {
   id: string;
@@ -67,11 +67,7 @@ export function closeTrayMenu(): void {
 }
 
 function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function readLogoDataUrl(logoPath: string): string {

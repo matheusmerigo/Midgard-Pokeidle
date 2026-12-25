@@ -36,10 +36,7 @@ function walk(dir) {
 
 walk(rendererDir);
 
-const lines = [
-  "import { addCollection } from '@iconify/react';",
-  '',
-];
+const lines = ["import { addCollection } from '@iconify/react';", ''];
 
 for (const [prefix, names] of Object.entries(used)) {
   const source = collections[prefix];
@@ -76,6 +73,4 @@ for (const [prefix, names] of Object.entries(used)) {
 }
 
 fs.writeFileSync(outFile, `${lines.join('\n')}\n`, 'utf8');
-console.log(
-  `Generated src/renderer/icons.ts (${used.solar.size} solar, ${used.ri.size} ri)`,
-);
+console.log(`Generated src/renderer/icons.ts (${used.solar.size} solar, ${used.ri.size} ri)`);

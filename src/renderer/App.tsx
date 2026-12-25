@@ -1,22 +1,16 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { AppSnapshot, NavPage, Slot } from '../shared/types';
-import { WindowBar } from './components/WindowBar';
 import { Sidebar } from './components/Sidebar';
+import { WindowBar } from './components/WindowBar';
+import { ConfirmModal, type ConfirmRequest } from './modals/ConfirmModal';
 import { OverviewPage } from './pages/OverviewPage';
 import { WorkspacePage } from './pages/WorkspacePage';
-import { ConfirmModal, type ConfirmRequest } from './modals/ConfirmModal';
 import { setMetrics, syncMetricsFromSnapshot } from './state/metricsStore';
 
-const AccountsPage = lazy(() =>
-  import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })),
-);
-const SettingsPage = lazy(() =>
-  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
-);
+const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
-const AccountModal = lazy(() =>
-  import('./modals/AccountModal').then((m) => ({ default: m.AccountModal })),
-);
+const AccountModal = lazy(() => import('./modals/AccountModal').then((m) => ({ default: m.AccountModal })));
 const GridLayoutModal = lazy(() =>
   import('./modals/GridLayoutModal').then((m) => ({ default: m.GridLayoutModal })),
 );
@@ -219,7 +213,9 @@ export function App() {
           <GridLayoutModal
             viewMode={snapshot.ui.viewMode}
             value={snapshot.ui.gridPreset || 'auto'}
-            onSelectGrid={(preset) => updateUi({ activePage: 'workspace', viewMode: 'grid', gridPreset: preset })}
+            onSelectGrid={(preset) =>
+              updateUi({ activePage: 'workspace', viewMode: 'grid', gridPreset: preset })
+            }
             onClose={() => setGridModalOpen(false)}
           />
         )}
@@ -250,12 +246,7 @@ export function App() {
           />
         )}
       </Suspense>
-      {confirmRequest && (
-        <ConfirmModal
-          {...confirmRequest}
-          onClose={() => setConfirmRequest(null)}
-        />
-      )}
+      {confirmRequest && <ConfirmModal {...confirmRequest} onClose={() => setConfirmRequest(null)} />}
     </div>
   );
 }

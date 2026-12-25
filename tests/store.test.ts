@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { Store, cleanStreams, cleanUrl, normalizeStreamUrl, sanitizeSettingsPatch } from '../src/main/storage/store';
+import {
+  cleanStreams,
+  cleanUrl,
+  normalizeStreamUrl,
+  Store,
+  sanitizeSettingsPatch,
+} from '../src/main/storage/store';
 import { MAX_CACHE_CLEAN_MINUTES } from '../src/shared/types';
 
 function makeTempDir(): string {
@@ -35,7 +41,10 @@ test('Store: async write cannot overwrite a newer flushSync revision', async (t)
       release.resolve();
       await internal.writeQueue;
     }
-    assert.deepEqual(fs.readdirSync(dir).filter((f) => !f.endsWith('.bak')), ['midgard-config.json']);
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((f) => !f.endsWith('.bak')),
+      ['midgard-config.json'],
+    );
 
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'midgard-config.json'), 'utf8')) as {
       settings: { memoryGuardMB: number };
@@ -47,7 +56,7 @@ test('Store: async write cannot overwrite a newer flushSync revision', async (t)
   }
 });
 
-test('Store: failed import reschedules edits still waiting for debounce', async t => {
+test('Store: failed import reschedules edits still waiting for debounce', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(console, 'error', () => {});
   const dir = makeTempDir();
@@ -56,8 +65,12 @@ test('Store: failed import reschedules edits still waiting for debounce', async 
     fs.rmdirSync(dir);
   });
   const store = new Store(dir);
-  store.update(cfg => { cfg.settings.memoryGuardMB = 123; });
-  const failure = t.mock.method(fs, 'renameSync', () => { throw new Error('busy'); });
+  store.update((cfg) => {
+    cfg.settings.memoryGuardMB = 123;
+  });
+  const failure = t.mock.method(fs, 'renameSync', () => {
+    throw new Error('busy');
+  });
   assert.throws(() => store.applyBackup(store.validateBackup({ settings: { memoryGuardMB: 456 } })), /busy/);
   failure.mock.restore();
   assert.equal(store.get().settings.memoryGuardMB, 123);
@@ -92,10 +105,14 @@ test('Store: malformed backups are rejected without losing existing slots', () =
     assert.throws(() => store.validateBackup({ slots: [{ url: 'not-a-valid-url://??' }] }));
     assert.throws(() => store.validateBackup({ settings: [] }));
     for (const slot of [
-      { running: 'false' }, { muted: 1 }, { scripts: [{ enabled: 'true' }] },
-      { extensions: {} }, { streams: [{ platform: 'kick', enabled: 'false' }] },
+      { running: 'false' },
+      { muted: 1 },
+      { scripts: [{ enabled: 'true' }] },
+      { extensions: {} },
+      { streams: [{ platform: 'kick', enabled: 'false' }] },
       { streams: [{ platform: 'kick', url: 'https://twitch.tv/foo' }] },
-    ]) assert.throws(() => store.validateBackup({ slots: [slot] }));
+    ])
+      assert.throws(() => store.validateBackup({ slots: [slot] }));
     assert.throws(() => store.validateBackup({ settings: { closeToTray: 'false' } }));
     assert.equal(store.get().slots.length, 1);
   } finally {
@@ -202,7 +219,12 @@ test('Store: sanitizeSettingsPatch enforces bounds and cleanStreams ensures uniq
 test('URLs reject credentials and non-web schemes but preserve local ports', () => {
   assert.equal(cleanUrl('localhost:8080/path'), 'https://localhost:8080/path');
   assert.equal(cleanUrl('http://127.0.0.1:9000'), 'http://127.0.0.1:9000/');
-  for (const raw of ['mailto:user@example.org', 'javascript:alert(1)', 'file:///a', 'https://user:pass@example.org']) {
+  for (const raw of [
+    'mailto:user@example.org',
+    'javascript:alert(1)',
+    'file:///a',
+    'https://user:pass@example.org',
+  ]) {
     assert.equal(cleanUrl(raw), null);
   }
   assert.equal(normalizeStreamUrl('kick', 'https://kick.com:8080/foo'), '');
@@ -254,7 +276,11 @@ test('Store: falls back to .bak when primary config is corrupted and sets schema
     assert.equal(bakAfter.settings.memoryGuardMB, 512);
 
     // Higher schemaVersion from a newer build must not be downgraded.
-    const preserved = store2.sanitizeConfig({ schemaVersion: 99, groups: [{ id: 'g', name: 'G' }], slots: [] });
+    const preserved = store2.sanitizeConfig({
+      schemaVersion: 99,
+      groups: [{ id: 'g', name: 'G' }],
+      slots: [],
+    });
     assert.equal(preserved.schemaVersion, 99);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

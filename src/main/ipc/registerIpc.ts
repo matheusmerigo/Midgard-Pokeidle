@@ -1,0 +1,885 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, type BrowserWindow, dialog, ipcMain, session } from 'electron';
+import type { TrayAction } from '../../preload/tray';
+import {
+  type ActivityLogItem,
+  type AppSnapshot,
+  type EcoMode,
+  type GridPreset,
+  type HubSnapshot,
+  type LayoutRect,
+  MAX_STREAMS_PER_SLOT,
+  type NavPage,
+  type Settings,
+  type Slot,
+  type SlotExtension,
+  type SlotInput,
+  type SlotScript,
+  type StreamHubSelection,
+  type StreamPlatform,
+  type ViewMode,
+} from '../../shared/types';
+import {
+  installChromeWebStoreExtension,
+  readManifestName,
+  searchChromeWebStore,
+} from '../extensions/extensions';
+import { partitionOf, type Slots } from '../runtime/slots';
+import {
+  cleanEcoMode,
+  cleanExtensions,
+  cleanName,
+  cleanScripts,
+  cleanUrl,
+  newId,
+  normalizeStreamUrl,
+  type Store,
+  sanitizeSettingsPatch,
+} from '../storage/store';
+import { checkForUpdates, downloadUpdate, getUpdateStatus, installUpdate } from '../updater';
+import { closeTrayMenu, isTrayWebContents } from '../windows/trayMenu';
+import { createUiIpc } from './security';
+
+export interface IpcContext {
+  staggerStartMs: number;
+  getMainWindow: () => BrowserWindow | null;
+  getConnectionsWindow: () => BrowserWindow | null;
+  getStore: () => Store;
+  getSlots: () => Slots | undefined;
+  isQuitting: () => boolean;
+  quitApp: () => void;
+  showWindow: () => void;
+  findSlot: (id: string) => Slot | null;
+  addLog: (type: ActivityLogItem['type'], slotName: string, message: string) => void;
+  buildSnapshot: () => AppSnapshot;
+  buildHubSnapshot: () => HubSnapshot;
+  pushState: (immediate?: boolean) => void;
+  syncEcoIdleTimer: () => void;
+  syncCacheTrimTimer: () => void;
+  applyLoginItem: () => void;
+  clearMemoryGuardState: (id: string) => void;
+  clearAllMemoryGuardState: () => void;
+  clearPendingStart: (id: string) => void;
+  clearAllPendingStarts: () => void;
+  cleanupSlotResources: (id: string) => Promise<void>;
+  startSlotsStaggered: (ids: string[]) => void;
+  openConnectionsWindow: (slotId: string, selection?: StreamHubSelection) => void;
+  clearAllSessionsCache: (manual?: boolean) => Promise<{ clearedSlots: number; freedMB: number }>;
+}
+
+export function registerIpc(ctx: IpcContext): void {
+  const handleUiIpc = createUiIpc({
+    getMainWindow: ctx.getMainWindow,
+    getConnectionsWindow: ctx.getConnectionsWindow,
+  });
+
+  // [Snapshot & UI State]
+  handleUiIpc('midgard:getSnapshot', () => {
+    ctx.getSlots()?.replaySnapshots();
+    return ctx.buildSnapshot();
+  });
+  handleUiIpc('midgard:getHubSnapshot', () => ctx.buildHubSnapshot(), 'both');
+
+  handleUiIpc('midgard:setUi', (_e, rawPatch: unknown) => {
+    if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return;
+    const store = ctx.getStore();
+    const slots = ctx.getSlots();
+    const p = rawPatch as Record<string, unknown>;
+    const validPages: NavPage[] = ['overview', 'workspace', 'accounts', 'settings'];
+    const validModes: ViewMode[] = ['focus', 'grid'];
+    const patch: Partial<{
+      activePage: NavPage;
+      activeGroupId: string;
+      activeSlotId: string | null;
+      viewMode: ViewMode;
+      gridPreset: GridPreset;
+    }> = {};
+    if (typeof p.activePage === 'string' && validPages.includes(p.activePage as NavPage)) {
+      patch.activePage = p.activePage as NavPage;
+    }
+    if (typeof p.activeGroupId === 'string') patch.activeGroupId = p.activeGroupId;
+    if (p.activeSlotId === null || typeof p.activeSlotId === 'string') {
+      patch.activeSlotId = p.activeSlotId;
+    }
+    if (typeof p.viewMode === 'string' && validModes.includes(p.viewMode as ViewMode)) {
+      patch.viewMode = p.viewMode as ViewMode;
+    }
+    if (typeof p.gridPreset === 'string' && (p.gridPreset === 'auto' || /^\d+x\d+$/.test(p.gridPreset))) {
+      patch.gridPreset = p.gridPreset as GridPreset;
+    }
+    const prevGridPreset = store.get().ui.gridPreset;
+    const persists = Boolean(patch.activePage || patch.activeGroupId || patch.viewMode || patch.gridPreset);
+    const applyPatch = (c: ReturnType<Store['get']>) => {
+      if (patch.activePage) c.ui.activePage = patch.activePage;
+      if (patch.activeGroupId && c.groups.some((g) => g.id === patch.activeGroupId)) {
+        c.ui.activeGroupId = patch.activeGroupId;
+        if (patch.activeSlotId === undefined) {
+          const belongs = c.slots.some((s) => s.id === c.ui.activeSlotId && s.groupId === c.ui.activeGroupId);
+          if (!belongs) {
+            const nextViewMode = patch.viewMode ?? c.ui.viewMode;
+            c.ui.activeSlotId =
+              nextViewMode === 'grid'
+                ? null
+                : (c.slots.find((s) => s.groupId === c.ui.activeGroupId)?.id ?? null);
+          }
+        }
+      }
+      if (patch.activeSlotId !== undefined) c.ui.activeSlotId = patch.activeSlotId;
+      if (patch.viewMode) c.ui.viewMode = patch.viewMode;
+      if (patch.gridPreset) c.ui.gridPreset = patch.gridPreset;
+    };
+    if (persists) store.update(applyPatch);
+    else store.updateMemory(applyPatch);
+    if (patch.viewMode) slots?.applyZoom();
+    if (patch.gridPreset && patch.gridPreset !== prevGridPreset) slots?.warmAll();
+    ctx.syncEcoIdleTimer();
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:setLayout', (_e, rects: LayoutRect[]) => {
+    ctx.getSlots()?.setLayout(rects);
+  });
+
+  ipcMain.on('midgard:slotInteraction', (event) => {
+    ctx.getSlots()?.notifyInteractionByWebContents(event.sender);
+    ctx.syncEcoIdleTimer();
+  });
+
+  // [Groups & Slots]
+  handleUiIpc('midgard:addGroup', (_e, name: string) => {
+    const id = newId();
+    ctx.getStore().update((c) => {
+      const wasEmpty = c.groups.length === 0;
+      c.groups.push({ id, name: cleanName(name, 'Novo Grupo') });
+      if (wasEmpty) {
+        for (const s of c.slots) {
+          if (!s.groupId) s.groupId = id;
+        }
+      }
+      c.ui.activeGroupId = id;
+    });
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:renameGroup', (_e, id: string, name: string) => {
+    ctx.getStore().update((c) => {
+      const group = c.groups.find((g) => g.id === id);
+      if (!group) return;
+      group.name = cleanName(name, group.name);
+    });
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:removeGroup', async (_e, id: string) => {
+    const store = ctx.getStore();
+    const cfg = store.get();
+    const group = cfg.groups.find((g) => g.id === id);
+    if (!group) return;
+    const members = cfg.slots.filter((s) => s.groupId === id);
+    for (const s of members) {
+      await ctx.cleanupSlotResources(s.id);
+    }
+    store.update((c) => {
+      c.slots = c.slots.filter((s) => s.groupId !== id);
+      c.groups = c.groups.filter((g) => g.id !== id);
+      if (c.ui.activeGroupId === id) c.ui.activeGroupId = c.groups[0]?.id ?? '';
+      if (c.ui.activeSlotId && !c.slots.some((s) => s.id === c.ui.activeSlotId)) {
+        const nextGroupSlots =
+          c.groups.length === 0 ? c.slots : c.slots.filter((s) => s.groupId === c.ui.activeGroupId);
+        c.ui.activeSlotId = c.ui.viewMode === 'grid' ? null : (nextGroupSlots[0]?.id ?? null);
+      }
+    });
+    ctx.syncEcoIdleTimer();
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:addSlot', (_e, input: SlotInput) => {
+    const url = cleanUrl(input.url);
+    if (!url) return { error: 'URL inválida. Use algo como https://pokeidle.io' };
+    const id = newId();
+    const store = ctx.getStore();
+    const cfg = store.get();
+    const groupId =
+      input.groupId && cfg.groups.some((g) => g.id === input.groupId)
+        ? input.groupId
+        : cfg.ui.activeGroupId || cfg.groups[0]?.id || '';
+    store.update((c) => {
+      c.slots.push({
+        id,
+        groupId,
+        name: cleanName(input.name, new URL(url).hostname),
+        url,
+        running: true,
+        muted: false,
+        ecoMode: cleanEcoMode(input.ecoMode, c.settings.defaultEcoMode),
+        zoomFactor: 1,
+        focusZoomFactor: 1,
+      });
+      c.ui.activeSlotId = id;
+    });
+    ctx.getSlots()?.start(id);
+    ctx.syncEcoIdleTimer();
+    ctx.pushState(true);
+    return { ok: true };
+  });
+
+  handleUiIpc(
+    'midgard:updateSlot',
+    async (
+      _e,
+      id: string,
+      patch: Partial<
+        SlotInput & {
+          ecoMode: EcoMode;
+          zoomFactor: number;
+          focusZoomFactor: number;
+          extensions: SlotExtension[];
+          scripts: SlotScript[];
+        }
+      >,
+    ) => {
+      const existing = ctx.findSlot(id);
+      if (!existing) return;
+      const store = ctx.getStore();
+      const slots = ctx.getSlots();
+      let urlChanged = false;
+      let cleanedUrl: string | undefined;
+      let extensionsChanged = false;
+      let scriptsChanged = false;
+      if (patch.url !== undefined) {
+        const cleaned = cleanUrl(patch.url);
+        if (!cleaned) return { error: 'URL inválida.' };
+        urlChanged = cleaned !== existing.url;
+        cleanedUrl = cleaned;
+      }
+      store.update((c) => {
+        const s = c.slots.find((one) => one.id === id);
+        if (!s) return;
+        if (patch.name !== undefined) s.name = cleanName(patch.name, s.name);
+        if (cleanedUrl !== undefined) s.url = cleanedUrl;
+        if (patch.groupId && c.groups.some((g) => g.id === patch.groupId)) s.groupId = patch.groupId;
+        if (patch.ecoMode) s.ecoMode = cleanEcoMode(patch.ecoMode, s.ecoMode);
+        if (typeof patch.zoomFactor === 'number' && Number.isFinite(patch.zoomFactor)) {
+          s.zoomFactor = Math.min(2, Math.max(0.4, patch.zoomFactor));
+        }
+        if (typeof patch.focusZoomFactor === 'number' && Number.isFinite(patch.focusZoomFactor)) {
+          s.focusZoomFactor = Math.min(2, Math.max(0.4, patch.focusZoomFactor));
+        }
+        if (Array.isArray(patch.extensions)) {
+          extensionsChanged = true;
+          s.extensions = cleanExtensions(patch.extensions);
+        }
+        if (Array.isArray(patch.scripts)) {
+          scriptsChanged = true;
+          s.scripts = cleanScripts(patch.scripts);
+        }
+      });
+      if (patch.ecoMode) {
+        slots?.applyEco(id);
+        ctx.syncEcoIdleTimer();
+      }
+      if (
+        (typeof patch.zoomFactor === 'number' && Number.isFinite(patch.zoomFactor)) ||
+        (typeof patch.focusZoomFactor === 'number' && Number.isFinite(patch.focusZoomFactor))
+      ) {
+        slots?.applyZoom(id);
+      }
+      if (extensionsChanged && slots) {
+        await slots.syncExtensions(id);
+        if (slots.isRunning(id) && !urlChanged) slots.reload(id, 'Extensões atualizadas');
+      } else if (scriptsChanged && slots?.isRunning(id) && !urlChanged) {
+        slots.reload(id, 'Scripts atualizados');
+      }
+      if (urlChanged) slots?.navigate(id);
+      ctx.pushState(true);
+      return { ok: true };
+    },
+  );
+
+  // [Extensions & Scripts]
+  handleUiIpc('midgard:pickExtensionFolder', async () => {
+    const win = ctx.getMainWindow();
+    if (!win || win.isDestroyed()) return { canceled: true };
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Selecionar pasta da extensão (manifest.json)',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
+    const dir = res.filePaths[0];
+    const manifestPath = path.join(dir, 'manifest.json');
+    if (!fs.existsSync(manifestPath)) {
+      return { error: 'A pasta selecionada não contém um manifest.json.' };
+    }
+    const name = cleanName(readManifestName(dir, path.basename(dir)), path.basename(dir));
+    return { ok: true, name, path: dir };
+  });
+
+  handleUiIpc('midgard:searchExtensions', async (_e, query: string) => {
+    try {
+      const results = await searchChromeWebStore(String(query ?? ''));
+      return { ok: true, results };
+    } catch {
+      return { error: 'Não foi possível pesquisar na Chrome Web Store.' };
+    }
+  });
+
+  handleUiIpc('midgard:installWebStoreExtension', async (_e, idOrUrl: string, preferredName?: string) => {
+    try {
+      const rootDir = path.join(app.getPath('userData'), 'extensions');
+      const installed = await installChromeWebStoreExtension(String(idOrUrl ?? ''), rootDir, preferredName);
+      return { ok: true, name: cleanName(installed.name, installed.id), path: installed.path };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao instalar extensão.';
+      return { error: msg };
+    }
+  });
+
+  handleUiIpc('midgard:pickScriptFile', async () => {
+    const win = ctx.getMainWindow();
+    if (!win || win.isDestroyed()) return { canceled: true };
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Selecionar Userscript (.user.js / .js)',
+      properties: ['openFile'],
+      filters: [{ name: 'Scripts JavaScript', extensions: ['js'] }],
+    });
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
+    const file = res.filePaths[0];
+    let name = path
+      .basename(file)
+      .replace(/\.user\.js$/i, '')
+      .replace(/\.js$/i, '');
+    try {
+      const fh = await fs.promises.open(file, 'r');
+      try {
+        const buf = Buffer.alloc(2048);
+        const { bytesRead } = await fh.read(buf, 0, 2048, 0);
+        const head = buf.subarray(0, bytesRead).toString('utf8');
+        const match = head.match(/@name\s+([^\r\n]+)/i);
+        if (match?.[1]) name = cleanName(match[1], name);
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      // Fallback to filename.
+    }
+    return { ok: true, name, path: file };
+  });
+
+  // [Slot Lifecycle]
+  handleUiIpc('midgard:removeSlot', async (_e, id: string) => {
+    const slot = ctx.findSlot(id);
+    if (!slot) return;
+    await ctx.cleanupSlotResources(id);
+    ctx.getStore().update((c) => {
+      c.slots = c.slots.filter((s) => s.id !== id);
+      if (c.ui.activeSlotId === id) {
+        const groupSlots =
+          c.groups.length === 0 ? c.slots : c.slots.filter((s) => s.groupId === c.ui.activeGroupId);
+        c.ui.activeSlotId = c.ui.viewMode === 'grid' ? null : (groupSlots[0]?.id ?? null);
+      }
+    });
+    ctx.syncEcoIdleTimer();
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:reorderSlot', (_e, id: string, toIndex: number) => {
+    ctx.getStore().update((c) => {
+      const slot = c.slots.find((s) => s.id === id);
+      if (!slot) return;
+      const groupSlots = c.slots.filter((s) => s.groupId === slot.groupId);
+      const fromIndex = groupSlots.findIndex((s) => s.id === id);
+      const clampedTo = Math.max(0, Math.min(groupSlots.length - 1, Math.round(toIndex)));
+      if (fromIndex === -1 || fromIndex === clampedTo) return;
+      const [moved] = groupSlots.splice(fromIndex, 1);
+      if (!moved) return;
+      groupSlots.splice(clampedTo, 0, moved);
+      let gi = 0;
+      c.slots = c.slots.map((s) => (s.groupId === slot.groupId ? (groupSlots[gi++] ?? s) : s));
+    });
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:clearSlotData', async (_e, id: string) => {
+    const slot = ctx.findSlot(id);
+    const slots = ctx.getSlots();
+    if (!slot || !slots) return;
+    const wasRunning = slots.isRunning(id);
+    if (wasRunning) slots.stop(id);
+    try {
+      await session.fromPartition(partitionOf(id)).clearStorageData();
+      slots.clearSlotStreamAuth(id);
+      void slots.refreshStreamAuth(id);
+      ctx.addLog('reload', slot.name, 'Dados da sessão apagados');
+    } catch {
+      ctx.addLog('crash', slot.name, 'Falha ao apagar dados da sessão');
+    } finally {
+      if (wasRunning && ctx.findSlot(id)?.running) slots.start(id);
+      ctx.pushState(true);
+    }
+  });
+
+  handleUiIpc('midgard:toggleSlotRunning', (_e, id: string, running?: boolean) => {
+    const slot = ctx.findSlot(id);
+    const slots = ctx.getSlots();
+    if (!slot || !slots) return;
+    const next = running !== undefined ? running : !slots.isRunning(id);
+    ctx.getStore().update((c) => {
+      const s = c.slots.find((one) => one.id === id);
+      if (s) s.running = next;
+    });
+    ctx.clearPendingStart(id);
+    if (next) slots.start(id);
+    else {
+      ctx.clearMemoryGuardState(id);
+      slots.stop(id);
+    }
+    ctx.syncEcoIdleTimer();
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:setSlotsRunning', (_e, ids: string[], running: boolean) => {
+    const slots = ctx.getSlots();
+    if (!slots) return;
+    const validIds = Array.isArray(ids)
+      ? [...new Set(ids)].filter((id) => typeof id === 'string' && Boolean(ctx.findSlot(id)))
+      : [];
+    if (validIds.length === 0) return;
+
+    const store = ctx.getStore();
+    if (!running) {
+      store.update((c) => {
+        const set = new Set(validIds);
+        for (const s of c.slots) {
+          if (set.has(s.id)) s.running = false;
+        }
+      });
+      for (const id of validIds) {
+        ctx.clearPendingStart(id);
+        ctx.clearMemoryGuardState(id);
+        slots.stop(id);
+      }
+    } else {
+      store.update((c) => {
+        const set = new Set(validIds);
+        for (const s of c.slots) {
+          if (set.has(s.id)) s.running = true;
+        }
+      });
+      const toStart = validIds.filter((id) => !slots.isRunning(id));
+      ctx.startSlotsStaggered(toStart);
+    }
+    ctx.syncEcoIdleTimer();
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:reloadSlot', (_e, id: string) => {
+    ctx.getSlots()?.reload(id);
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:toggleSlotMute', (_e, id: string) => {
+    let applyAll = false;
+    ctx.getStore().update((c) => {
+      const s = c.slots.find((one) => one.id === id);
+      if (!s) return;
+      const currentlyMuted = s.muted || c.settings.muteAll;
+      const nextMuted = !currentlyMuted;
+      if (!nextMuted && c.settings.muteAll) {
+        for (const other of c.slots) {
+          if (other.id !== id) other.muted = true;
+        }
+        c.settings.muteAll = false;
+        applyAll = true;
+      }
+      s.muted = nextMuted;
+    });
+    const slots = ctx.getSlots();
+    if (applyAll) slots?.applyMute();
+    else slots?.applyMute(id);
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:cycleEcoMode', (_e, id: string) => {
+    ctx.getStore().update((c) => {
+      const s = c.slots.find((one) => one.id === id);
+      if (!s) return;
+      s.ecoMode = s.ecoMode === 'normal' ? 'eco' : 'normal';
+      ctx.addLog('eco', s.name, `Modo alterado para ${s.ecoMode.toUpperCase()}`);
+    });
+    ctx.getSlots()?.applyEco(id);
+    ctx.syncEcoIdleTimer();
+    ctx.pushState(true);
+  });
+
+  // [Connections & Streams]
+  handleUiIpc('midgard:openStreamHub', (_e, slotId: string, selection?: StreamHubSelection) => {
+    ctx.openConnectionsWindow(slotId, selection);
+  });
+
+  handleUiIpc(
+    'midgard:addSlotStream',
+    (_e, slotId: string, platform: StreamPlatform, rawUrlOrChannel: string) => {
+      const slot = ctx.findSlot(slotId);
+      if (!slot) return { error: 'Conta não encontrada.' };
+      if ((platform !== 'twitch' && platform !== 'kick') || typeof rawUrlOrChannel !== 'string') {
+        return { error: 'Plataforma ou canal inválido.' };
+      }
+      const normalized = normalizeStreamUrl(platform, rawUrlOrChannel);
+      if (String(rawUrlOrChannel ?? '').trim() && !normalized) {
+        return { error: `Link inválido para ${platform === 'twitch' ? 'Twitch' : 'Kick'}.` };
+      }
+      const store = ctx.getStore();
+      const slots = ctx.getSlots();
+      const existing = (slot.streams ?? []).find((st) => st.platform === platform && st.url === normalized);
+      if (existing) {
+        store.update((c) => {
+          const s = c.slots.find((one) => one.id === slotId);
+          const item = s?.streams?.find((st) => st.id === existing.id);
+          if (item) item.enabled = true;
+        });
+        slots?.resetStreamCrashState(slotId, existing.id);
+        slots?.syncStream(slotId);
+        ctx.pushState(true);
+        return { ok: true, streamId: existing.id };
+      }
+      if ((slot.streams?.length ?? 0) >= MAX_STREAMS_PER_SLOT) {
+        return { error: `Limite de ${MAX_STREAMS_PER_SLOT} lives por conta atingido.` };
+      }
+      const streamId = newId();
+      store.update((c) => {
+        const s = c.slots.find((one) => one.id === slotId);
+        if (!s) return;
+        s.streams = [...(s.streams ?? []), { id: streamId, platform, url: normalized, enabled: true }];
+      });
+      slots?.syncStream(slotId);
+      ctx.pushState(true);
+      return { ok: true, streamId };
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:toggleSlotStream',
+    (_e, slotId: string, streamId: string, enabled?: boolean) => {
+      const slot = ctx.findSlot(slotId);
+      if (!slot) return;
+      if (enabled !== undefined && typeof enabled !== 'boolean') return;
+      let nextEnabled = false;
+      ctx.getStore().update((c) => {
+        const s = c.slots.find((one) => one.id === slotId);
+        const item = s?.streams?.find((st) => st.id === streamId);
+        if (item) {
+          item.enabled = enabled ?? !item.enabled;
+          nextEnabled = item.enabled;
+        }
+      });
+      const slots = ctx.getSlots();
+      if (nextEnabled) slots?.resetStreamCrashState(slotId, streamId);
+      slots?.syncStream(slotId);
+      ctx.pushState(true);
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:removeSlotStream',
+    (_e, slotId: string, streamId: string) => {
+      const slot = ctx.findSlot(slotId);
+      if (!slot) return;
+      ctx.getStore().update((c) => {
+        const s = c.slots.find((one) => one.id === slotId);
+        if (s?.streams) s.streams = s.streams.filter((st) => st.id !== streamId);
+      });
+      ctx.getSlots()?.syncStream(slotId);
+      ctx.pushState(true);
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:setStreamHubView',
+    (
+      _e,
+      slotId: string | null,
+      selection: StreamHubSelection | null,
+      rect: { x: number; y: number; width: number; height: number } | null,
+    ) => {
+      ctx.getSlots()?.setStreamHubView(ctx.getConnectionsWindow(), slotId, selection, rect);
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:controlStreamHubView',
+    (_e, slotId: string, selection: StreamHubSelection, action: 'back' | 'reload' | 'home') => {
+      ctx.getSlots()?.controlStreamHubView(slotId, selection, action);
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:streamHubMinimize',
+    () => {
+      const hub = ctx.getConnectionsWindow();
+      if (hub && !hub.isDestroyed()) hub.minimize();
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:streamHubMaximize',
+    () => {
+      const hub = ctx.getConnectionsWindow();
+      if (!hub || hub.isDestroyed()) return;
+      if (hub.isMaximized()) hub.unmaximize();
+      else hub.maximize();
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:streamHubClose',
+    () => {
+      const hub = ctx.getConnectionsWindow();
+      if (hub && !hub.isDestroyed()) hub.close();
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:refreshStreamAuth',
+    async (_e, id: string) => {
+      const slots = ctx.getSlots();
+      if (!slots || !ctx.findSlot(id)) return;
+      await slots.refreshStreamAuth(id);
+      ctx.pushState(true);
+    },
+    'both',
+  );
+
+  // [Settings, Backup & Updates]
+  handleUiIpc('midgard:updateSettings', (_e, rawPatch: Partial<Settings>) => {
+    const patch = rawPatch && typeof rawPatch === 'object' && !Array.isArray(rawPatch) ? rawPatch : {};
+    ctx.getStore().update((c) => {
+      c.settings = sanitizeSettingsPatch(c.settings, patch);
+    });
+    if (patch.memoryGuardMB !== undefined) {
+      ctx.clearAllMemoryGuardState();
+    }
+    const slots = ctx.getSlots();
+    slots?.applyMute();
+    slots?.syncReconnectTimer();
+    ctx.syncCacheTrimTimer();
+    ctx.applyLoginItem();
+    if (patch.twitchChannels !== undefined || patch.kickChannels !== undefined) {
+      slots?.syncAllStreams();
+    }
+    ctx.pushState(true);
+  });
+
+  handleUiIpc('midgard:clearAllCache', () => ctx.clearAllSessionsCache(true));
+  handleUiIpc('midgard:getUpdateStatus', () => getUpdateStatus());
+  handleUiIpc('midgard:checkForUpdates', () => checkForUpdates());
+  handleUiIpc('midgard:downloadUpdate', () => downloadUpdate());
+  handleUiIpc('midgard:installUpdate', () => {
+    if (getUpdateStatus().status !== 'downloaded') return false;
+    ctx.getStore().flushSync();
+    return installUpdate();
+  });
+
+  handleUiIpc('midgard:exportConfig', async () => {
+    const win = ctx.getMainWindow();
+    if (!win || win.isDestroyed()) return { canceled: true };
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Exportar backup do Midgard',
+      defaultPath: 'midgard-backup.json',
+      filters: [{ name: 'Backup JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    const cfg = ctx.getStore().get();
+    const payload = {
+      version: app.getVersion(),
+      exportedAt: new Date().toISOString(),
+      groups: cfg.groups,
+      slots: cfg.slots,
+      settings: cfg.settings,
+    };
+    await fs.promises.writeFile(res.filePath, JSON.stringify(payload, null, 2), 'utf8');
+    return { ok: true, path: res.filePath };
+  });
+
+  handleUiIpc('midgard:importConfig', async () => {
+    const win = ctx.getMainWindow();
+    const slots = ctx.getSlots();
+    if (!win || win.isDestroyed() || !slots) return { canceled: true };
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Importar backup do Midgard',
+      properties: ['openFile'],
+      filters: [{ name: 'Backup JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
+    try {
+      const store = ctx.getStore();
+      const text = await fs.promises.readFile(res.filePaths[0], 'utf8');
+      const parsed = JSON.parse(text) as unknown;
+      const validated = store.validateBackup(parsed);
+      const prevSlotIds = store.get().slots.map((s) => s.id);
+      const summary = store.applyBackup(validated);
+      const replacedSlots =
+        typeof parsed === 'object' && parsed !== null && 'slots' in parsed && Array.isArray(parsed.slots);
+      ctx.clearAllPendingStarts();
+      slots.stopAll();
+      for (const oldId of prevSlotIds) {
+        ctx.clearMemoryGuardState(oldId);
+        if (replacedSlots) {
+          await slots.unloadSlotExtensions(oldId);
+          slots.clearSlotStreamAuth(oldId);
+        }
+      }
+      ctx.applyLoginItem();
+      ctx.syncCacheTrimTimer();
+      slots.syncReconnectTimer();
+      const runningIds = store
+        .get()
+        .slots.filter((s) => s.running)
+        .map((s) => s.id);
+      ctx.startSlotsStaggered(runningIds);
+      ctx.syncEcoIdleTimer();
+      ctx.pushState(true);
+      return { ok: true, groups: summary.groups, slots: summary.slots };
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : 'Não foi possível importar o arquivo de backup.',
+      };
+    }
+  });
+
+  // [Window & Tray Controls]
+  handleUiIpc('midgard:winMinimize', () => {
+    const win = ctx.getMainWindow();
+    if (win && !win.isDestroyed()) win.minimize();
+  });
+
+  handleUiIpc('midgard:winMaximize', () => {
+    const win = ctx.getMainWindow();
+    if (!win || win.isDestroyed()) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  });
+
+  handleUiIpc('midgard:winClose', () => {
+    const win = ctx.getMainWindow();
+    if (win && !win.isDestroyed()) win.close();
+  });
+
+  ipcMain.on('midgard:trayClose', (event) => {
+    if (!isTrayWebContents(event.sender)) return;
+    closeTrayMenu();
+  });
+
+  ipcMain.on('midgard:trayAction', (event, action: TrayAction, slotId?: string) => {
+    if (!isTrayWebContents(event.sender)) return;
+    const slots = ctx.getSlots();
+    if (ctx.isQuitting() || !slots) return;
+    const store = ctx.getStore();
+
+    if (action === 'toggle-mute-all') {
+      store.update((c) => {
+        const currentlyAllMuted =
+          c.slots.length > 0 ? c.slots.every((s) => s.muted || c.settings.muteAll) : c.settings.muteAll;
+        const nextMuted = !currentlyAllMuted;
+        c.settings.muteAll = false;
+        for (const s of c.slots) s.muted = nextMuted;
+      });
+      slots.applyMute();
+      ctx.pushState(true);
+      return;
+    }
+    if (action === 'toggle-eco-all') {
+      const nextEco = store.get().slots.every((s) => s.ecoMode === 'eco') ? 'normal' : 'eco';
+      store.update((c) => {
+        for (const s of c.slots) s.ecoMode = nextEco;
+      });
+      slots.applyEco();
+      ctx.syncEcoIdleTimer();
+      ctx.pushState(true);
+      return;
+    }
+    if (action === 'reload-all') {
+      slots.reloadAllStaggered('Recarregada pela bandeja', ctx.staggerStartMs);
+      ctx.pushState(true);
+      return;
+    }
+    if (action === 'reload-slot' && slotId) {
+      if (slots.isRunning(slotId)) {
+        slots.reload(slotId, 'Recarregada pela bandeja');
+      }
+      ctx.pushState(true);
+      return;
+    }
+    if (action === 'toggle-slot' && slotId) {
+      const target = ctx.findSlot(slotId);
+      if (!target) return;
+      const next = !slots.isRunning(slotId);
+      store.update((c) => {
+        const s = c.slots.find((one) => one.id === slotId);
+        if (s) s.running = next;
+      });
+      ctx.clearPendingStart(slotId);
+      if (next) slots.start(slotId);
+      else {
+        ctx.clearMemoryGuardState(slotId);
+        slots.stop(slotId);
+      }
+      ctx.syncEcoIdleTimer();
+      ctx.pushState(true);
+      return;
+    }
+    if (action === 'toggle-all-running') {
+      const allSlots = store.get().slots;
+      const anyRunning = allSlots.some((s) => slots.isRunning(s.id));
+      if (anyRunning) {
+        ctx.clearAllPendingStarts();
+        store.update((c) => {
+          for (const s of c.slots) s.running = false;
+        });
+        for (const s of allSlots) {
+          ctx.clearMemoryGuardState(s.id);
+          slots.stop(s.id);
+        }
+      } else {
+        store.update((c) => {
+          for (const s of c.slots) s.running = true;
+        });
+        ctx.startSlotsStaggered(allSlots.map((s) => s.id));
+      }
+      ctx.syncEcoIdleTimer();
+      ctx.pushState(true);
+      return;
+    }
+    if (action === 'focus-slot' && slotId) {
+      closeTrayMenu();
+      const target = ctx.findSlot(slotId);
+      if (!target) return;
+      store.update((c) => {
+        c.ui.activePage = 'workspace';
+        c.ui.activeGroupId = target.groupId;
+        c.ui.activeSlotId = target.id;
+        c.ui.viewMode = 'focus';
+        const s = c.slots.find((one) => one.id === target.id);
+        if (s) s.running = true;
+      });
+      if (!slots.isRunning(target.id)) slots.start(target.id);
+      slots.applyZoom();
+      ctx.showWindow();
+      ctx.syncEcoIdleTimer();
+      ctx.pushState(true);
+      return;
+    }
+    if (action === 'quit') {
+      closeTrayMenu();
+      ctx.quitApp();
+    }
+  });
+}

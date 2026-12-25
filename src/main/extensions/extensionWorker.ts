@@ -1,7 +1,7 @@
-import { validateManifest } from './manifest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { verifyAndExtractCrxZip } from './crx';
+import { validateManifest } from './manifest';
 
 interface WorkerRequest {
   crxPath: string;

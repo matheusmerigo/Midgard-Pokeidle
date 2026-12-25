@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@iconify/react';
-import type { AppSnapshot, GridPreset, LayoutRect, Slot } from '../../shared/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AppSnapshot, GridPreset, LayoutRect, Slot, SlotMetrics } from '../../shared/types';
 import type { ConfirmRequest } from '../modals/ConfirmModal';
-import { getConnectionsIconClass, hasSlotConnection } from '../state/streamHelpers';
 import { useSlotMetrics } from '../state/metricsStore';
-import type { SlotMetrics } from '../../shared/types';
+import { getConnectionsIconClass, hasSlotConnection } from '../state/streamHelpers';
 
 function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
   const slotMetric = useSlotMetrics(slotId) ?? fallback;
@@ -12,7 +11,9 @@ function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotM
     <div className="hidden md:inline-flex items-center gap-1.5 rounded bg-[#1A1A1A] border border-white/[0.08] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
       <span className="inline-flex items-center gap-1">
         <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3 h-3 shrink-0 text-emerald-400" />
-        <span className="text-white/90 font-medium w-[30px] text-right">{slotMetric.cpuPercent.toFixed(1)}%</span>
+        <span className="text-white/90 font-medium w-[30px] text-right">
+          {slotMetric.cpuPercent.toFixed(1)}%
+        </span>
       </span>
       <span className="text-white/20">|</span>
       <span className="inline-flex items-center gap-1">
@@ -46,7 +47,16 @@ interface WorkspacePageProps {
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
-export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount, onOpenStream, onOpenExtensions, onSetUi, onRequestConfirm }: WorkspacePageProps) {
+export function WorkspacePage({
+  snapshot,
+  ecoSnapshots,
+  modalOpen,
+  onAddAccount,
+  onOpenStream,
+  onOpenExtensions,
+  onSetUi,
+  onRequestConfirm,
+}: WorkspacePageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef(snapshot.runtime);
   runtimeRef.current = snapshot.runtime;
@@ -117,7 +127,18 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
       observer.disconnect();
       window.removeEventListener('resize', scheduleSync);
     };
-  }, [syncLayout, runningKey, ecoKey, warmingKey, graceSlotId, snapshot.ui.viewMode, gridPreset, snapshot.ui.activeSlotId, snapshot.ui.activeGroupId, groupSlots.length]);
+  }, [
+    syncLayout,
+    runningKey,
+    ecoKey,
+    warmingKey,
+    graceSlotId,
+    snapshot.ui.viewMode,
+    gridPreset,
+    snapshot.ui.activeSlotId,
+    snapshot.ui.activeGroupId,
+    groupSlots.length,
+  ]);
 
   useEffect(() => {
     const nextId = isGrid ? (activeSlot?.id ?? null) : null;
@@ -179,7 +200,7 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
     const keepLive = isActive || graceSlotId === slot.id;
     const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !keepLive && !rt?.warming;
     const snapUrl = ecoSnapshots[slot.id];
-    const currentZoom = focusMode ? (slot.focusZoomFactor || 1) : (slot.zoomFactor || 1);
+    const currentZoom = focusMode ? slot.focusZoomFactor || 1 : slot.zoomFactor || 1;
     const zoomKey = focusMode ? 'focusZoomFactor' : 'zoomFactor';
     return (
       <div
@@ -192,15 +213,17 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
           }
         }}
         className={`rounded-md bg-[#141414] border flex flex-col overflow-hidden transition-colors duration-150 ${
-          focusMode ? 'h-full w-full border-white/[0.06]' : isActive ? 'border-white/[0.16]' : 'border-white/[0.06]'
+          focusMode
+            ? 'h-full w-full border-white/[0.06]'
+            : isActive
+              ? 'border-white/[0.16]'
+              : 'border-white/[0.06]'
         }`}
       >
         <div className="h-8 pl-2 pr-[5px] border-b border-white/[0.05] flex items-center justify-between gap-2 text-[11px]">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                running ? 'bg-emerald-400' : 'bg-white/25'
-              }`}
+              className={`h-1.5 w-1.5 rounded-full shrink-0 ${running ? 'bg-emerald-400' : 'bg-white/25'}`}
             />
             <span className="font-medium text-white truncate">{slot.name}</span>
           </div>
@@ -247,9 +270,7 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
             >
               <Icon
                 icon="solar:leaf-bold-duotone"
-                className={`w-3.5 h-3.5 ${
-                  slot.ecoMode === 'eco' ? 'text-emerald-400' : 'text-white/45'
-                }`}
+                className={`w-3.5 h-3.5 ${slot.ecoMode === 'eco' ? 'text-emerald-400' : 'text-white/45'}`}
               />
             </button>
             <button
@@ -346,8 +367,8 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
           {ecoPaused && !snapUrl && (
             <Icon icon="solar:play-bold-duotone" className="w-8 h-8 text-emerald-400" />
           )}
-          {!running && (
-            slot.running ? (
+          {!running &&
+            (slot.running ? (
               <Icon icon="solar:play-bold-duotone" className="w-8 h-8 text-emerald-400" />
             ) : focusMode ? (
               <div className="text-center">
@@ -369,23 +390,21 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               </div>
             ) : (
               <Icon icon="solar:power-bold-duotone" className="w-8 h-8 text-rose-400" />
-            )
-          )}
+            ))}
         </div>
       </div>
     );
   };
 
   return (
-    <div ref={stageRef} className="h-full w-full rounded-md bg-[#141414] border border-white/[0.08] p-2 overflow-hidden">
+    <div
+      ref={stageRef}
+      className="h-full w-full rounded-md bg-[#141414] border border-white/[0.08] p-2 overflow-hidden"
+    >
       {groupSlots.length === 0 ? (
         <div className="h-full rounded-md border border-dashed border-white/[0.1] flex flex-col items-center justify-center text-center gap-3 p-6">
           <p className="text-sm text-white/60">Nenhuma conta neste grupo.</p>
-          <button
-            type="button"
-            onClick={onAddAccount}
-            className="mg-btn-icon"
-          >
+          <button type="button" onClick={onAddAccount} className="mg-btn-icon">
             <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           </button>
         </div>
@@ -411,7 +430,10 @@ export function WorkspacePage({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                     onClick={onAddAccount}
                     className="mg-btn-icon opacity-65 hover:opacity-100"
                   >
-                    <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+                    <Icon
+                      icon="solar:user-plus-bold-duotone"
+                      className="w-[18px] h-[18px] text-emerald-400"
+                    />
                   </button>
                 </div>
               );

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import test from 'node:test';
 import fs from 'node:fs';
-import { validateManifest } from '../src/main/extensions/manifest';
+import test from 'node:test';
 import AdmZip from 'adm-zip';
 import { deriveCrxId, verifyAndExtractCrxZip } from '../src/main/extensions/crx';
+import { validateManifest } from '../src/main/extensions/manifest';
 
-test('Extension manifests require a supported format, version and name', t => {
+test('Extension manifests require a supported format, version and name', (t) => {
   t.mock.method(fs, 'lstatSync', () => ({ isFile: () => true, size: 100 }));
   let contents = '{}';
   t.mock.method(fs, 'readFileSync', () => contents);
@@ -65,7 +65,10 @@ function buildSignedCrx3(zipBuffer: Buffer, ec = false): { crx: Buffer; extId: s
   const signature = signer.sign(privateKey);
 
   const proof = Buffer.concat([protoBytesField(1, publicKey), protoBytesField(2, signature)]);
-  const header = Buffer.concat([protoBytesField(ec ? 3 : 2, proof), protoBytesField(10000, signedHeaderData)]);
+  const header = Buffer.concat([
+    protoBytesField(ec ? 3 : 2, proof),
+    protoBytesField(10000, signedHeaderData),
+  ]);
 
   const preamble = Buffer.alloc(12);
   preamble.write('Cr24', 0, 'ascii');
@@ -77,7 +80,10 @@ function buildSignedCrx3(zipBuffer: Buffer, ec = false): { crx: Buffer; extId: s
 
 test('CRX3: accepts valid signed archive and rejects wrong ID or tampered payload', () => {
   const zip = new AdmZip();
-  zip.addFile('manifest.json', Buffer.from(JSON.stringify({ name: 'Test', manifest_version: 3, version: '1.0' })));
+  zip.addFile(
+    'manifest.json',
+    Buffer.from(JSON.stringify({ name: 'Test', manifest_version: 3, version: '1.0' })),
+  );
   const zipBuf = zip.toBuffer();
 
   const { crx, extId } = buildSignedCrx3(zipBuf);

@@ -15,6 +15,8 @@
     "start": "npm run build && electron .",
     "test": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/test-loader.mjs --test tests/*.test.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "lint": "biome check src scripts tests",
+    "format": "biome check --write src scripts tests",
     "dist": "npm run typecheck && npm test && npm run build && npm run build:bytecode && electron-builder --publish never"
   },
   "build": {
@@ -71,6 +73,7 @@
     }
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@electron/fuses": "^2.1.3",
     "@iconify-json/ri": "^1.2.10",
     "@iconify-json/solar": "^1.2.18",

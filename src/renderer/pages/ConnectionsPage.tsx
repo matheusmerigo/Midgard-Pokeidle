@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Icon } from '@iconify/react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import logoUrl from '../../../assets/logo.png';
 import {
-  MAX_STREAMS_PER_SLOT,
   type HubSnapshot,
   type LoginPlatform,
+  MAX_STREAMS_PER_SLOT,
   type StreamHubSelection,
   type StreamItemStatus,
   type StreamPlatform,
 } from '../../shared/types';
 import { GoogleIcon } from '../components/GoogleIcon';
-import logoUrl from '../../../assets/logo.png';
 
 const statusLabels: Record<StreamItemStatus['state'], string> = {
   off: 'Desativada',
@@ -86,7 +86,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
   const visibleItems = tab === 'twitch' ? twitchItems : kickItems;
 
   const activeStreamItem =
-    selection?.kind === 'stream' ? items.find((i) => i.id === selection.streamId) ?? null : null;
+    selection?.kind === 'stream' ? (items.find((i) => i.id === selection.streamId) ?? null) : null;
 
   useEffect(() => {
     if (snapshot && selection?.kind === 'stream' && !activeStreamItem) {
@@ -294,7 +294,10 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
         <aside className="w-64 shrink-0 rounded-md bg-[#141414] border border-white/[0.06] p-3 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-white/80 flex items-center gap-1.5 pl-1 min-w-0">
-              <Icon icon="solar:clapperboard-play-bold-duotone" className="w-4 h-4 text-fuchsia-400 shrink-0" />
+              <Icon
+                icon="solar:clapperboard-play-bold-duotone"
+                className="w-4 h-4 text-fuchsia-400 shrink-0"
+              />
               <span>Lives</span>
               {activeSlot && (
                 <span className="text-[11px] font-normal text-white/45 truncate">· {activeSlot.name}</span>
@@ -443,21 +446,27 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'back')}
+                    onClick={() =>
+                      void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'back')
+                    }
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:alt-arrow-left-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'reload')}
+                    onClick={() =>
+                      void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'reload')
+                    }
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:restart-bold-duotone" className="w-3.5 h-3.5 text-sky-400" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'home')}
+                    onClick={() =>
+                      void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'home')
+                    }
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:home-2-bold-duotone" className="w-3.5 h-3.5" />
@@ -469,12 +478,16 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                     <GoogleIcon colored={googleLoggedIn} className="w-3.5 h-3.5 shrink-0" />
                   ) : (
                     <Icon
-                      icon={selection.kind === 'login'
-                        ? loginDetails[selection.platform].icon
-                        : loginDetails[activeStreamItem?.platform ?? 'twitch'].icon}
-                      className={`w-3.5 h-3.5 shrink-0 ${selection.kind === 'login'
-                        ? loginDetails[selection.platform].color
-                        : loginDetails[activeStreamItem?.platform ?? 'twitch'].color}`}
+                      icon={
+                        selection.kind === 'login'
+                          ? loginDetails[selection.platform].icon
+                          : loginDetails[activeStreamItem?.platform ?? 'twitch'].icon
+                      }
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        selection.kind === 'login'
+                          ? loginDetails[selection.platform].color
+                          : loginDetails[activeStreamItem?.platform ?? 'twitch'].color
+                      }`}
                     />
                   )}
                   <span className="text-white/80 font-medium truncate">
@@ -600,7 +613,9 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                       type="button"
                       onClick={() => setInputPlatform('twitch')}
                       className={`h-8 rounded text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        inputPlatform === 'twitch' ? 'bg-[#1A1A1A] text-white' : 'text-white/50 hover:text-white/80'
+                        inputPlatform === 'twitch'
+                          ? 'bg-[#1A1A1A] text-white'
+                          : 'text-white/50 hover:text-white/80'
                       }`}
                     >
                       <Icon icon="ri:twitch-fill" className="w-3.5 h-3.5 text-purple-400" />
@@ -610,7 +625,9 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                       type="button"
                       onClick={() => setInputPlatform('kick')}
                       className={`h-8 rounded text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        inputPlatform === 'kick' ? 'bg-[#1A1A1A] text-white' : 'text-white/50 hover:text-white/80'
+                        inputPlatform === 'kick'
+                          ? 'bg-[#1A1A1A] text-white'
+                          : 'text-white/50 hover:text-white/80'
                       }`}
                     >
                       <Icon icon="ri:kick-fill" className="w-3.5 h-3.5 text-emerald-400" />
@@ -658,7 +675,9 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
             <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-3">
               <Icon icon="solar:users-group-rounded-bold-duotone" className="w-5 h-5 text-white/75" />
             </div>
-            <div className={`grid ${snapshot.slots.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2 max-h-72 overflow-y-auto`}>
+            <div
+              className={`grid ${snapshot.slots.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2 max-h-72 overflow-y-auto`}
+            >
               {snapshot.slots.map((s) => {
                 const active = s.id === effectiveSlotId;
                 const status = snapshot.streamStatus[s.id];

@@ -1,12 +1,20 @@
-import { useEffect, useState } from 'react';
 import { Icon } from '@iconify/react';
+import { useEffect, useState } from 'react';
 import type { AppSnapshot, UpdateStatus } from '../../shared/types';
 
 interface SettingsPageProps {
   snapshot: AppSnapshot;
 }
 
-function SettingToggleButton({ checked, onClick, label }: { checked: boolean; onClick: () => void; label: string }) {
+function SettingToggleButton({
+  checked,
+  onClick,
+  label,
+}: {
+  checked: boolean;
+  onClick: () => void;
+  label: string;
+}) {
   return (
     <button
       type="button"
@@ -72,7 +80,9 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           </div>
           <div className="min-w-0">
             <div className="text-sm font-medium text-white">Fechar para a bandeja (System Tray)</div>
-            <div className="text-xs text-white/45">Mantém as contas rodando em economia ao fechar a janela</div>
+            <div className="text-xs text-white/45">
+              Mantém as contas rodando em economia ao fechar a janela
+            </div>
           </div>
         </div>
         <SettingToggleButton
@@ -106,7 +116,9 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           </div>
           <div className="min-w-0">
             <div className="text-sm font-medium text-white">Reconexão automática</div>
-            <div className="text-xs text-white/45">Reconecta contas após queda de rede, erro ou suspensão do PC</div>
+            <div className="text-xs text-white/45">
+              Reconecta contas após queda de rede, erro ou suspensão do PC
+            </div>
           </div>
         </div>
         <SettingToggleButton
@@ -123,7 +135,9 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           </div>
           <div className="min-w-0">
             <div className="text-sm font-medium text-white">Evitar suspensão do Windows</div>
-            <div className="text-xs text-white/45">Impede o PC de suspender enquanto houver contas ativas (o monitor pode apagar)</div>
+            <div className="text-xs text-white/45">
+              Impede o PC de suspender enquanto houver contas ativas (o monitor pode apagar)
+            </div>
           </div>
         </div>
         <SettingToggleButton
@@ -185,12 +199,16 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
       <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 space-y-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
-            <Icon icon="solar:clapperboard-play-bold-duotone" className="w-[18px] h-[18px] text-fuchsia-400" />
+            <Icon
+              icon="solar:clapperboard-play-bold-duotone"
+              className="w-[18px] h-[18px] text-fuchsia-400"
+            />
           </div>
           <div className="min-w-0">
             <div className="text-sm font-medium text-white">Canais de Stream (ordem de prioridade)</div>
             <div className="text-xs text-white/45">
-              Separe por vírgula. O Midgard abre automaticamente o primeiro canal ao vivo (160p + resgate de baú).
+              Separe por vírgula. O Midgard abre automaticamente o primeiro canal ao vivo (160p + resgate de
+              baú).
             </div>
           </div>
         </div>
@@ -293,16 +311,22 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           </div>
           <div className="min-w-0">
             <div className="text-sm font-medium text-white">
-              Atualizações <span className="text-xs font-normal text-white/40">v{updateStatus.currentVersion}</span>
+              Atualizações{' '}
+              <span className="text-xs font-normal text-white/40">v{updateStatus.currentVersion}</span>
             </div>
             <div className="text-xs text-white/45 truncate">
               {updateStatus.status === 'checking' && 'Verificando novas versões...'}
               {updateStatus.status === 'available' && `Nova versão disponível: v${updateStatus.version}`}
-              {updateStatus.status === 'downloading' && `Baixando atualização... ${updateStatus.percent ?? 0}%`}
-              {updateStatus.status === 'downloaded' && `Versão v${updateStatus.version} pronta para instalar.`}
-              {updateStatus.status === 'up-to-date' && (updateStatus.message || 'Você já está na versão mais recente.')}
+              {updateStatus.status === 'downloading' &&
+                `Baixando atualização... ${updateStatus.percent ?? 0}%`}
+              {updateStatus.status === 'downloaded' &&
+                `Versão v${updateStatus.version} pronta para instalar.`}
+              {updateStatus.status === 'up-to-date' &&
+                (updateStatus.message || 'Você já está na versão mais recente.')}
               {updateStatus.status === 'error' && (
-                <span className="text-rose-400">{updateStatus.message || 'Falha ao verificar atualizações.'}</span>
+                <span className="text-rose-400">
+                  {updateStatus.message || 'Falha ao verificar atualizações.'}
+                </span>
               )}
               {updateStatus.status === 'idle' && 'Verifique novas versões publicadas no GitHub Releases.'}
             </div>

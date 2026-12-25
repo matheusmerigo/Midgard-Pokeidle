@@ -1,9 +1,6 @@
 import type { SlotStream, SlotStreamStatus } from '../../shared/types';
 
-export function hasSlotConnection(
-  streams?: SlotStream[],
-  status?: SlotStreamStatus,
-): boolean {
+export function hasSlotConnection(streams?: SlotStream[], status?: SlotStreamStatus): boolean {
   return Boolean(
     streams?.some((s) => s.enabled) ||
       status?.googleSessionDetected ||

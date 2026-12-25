@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
 import { Icon } from '@iconify/react';
+import { type FormEvent, useEffect, useState } from 'react';
 import type { Slot, SlotExtension, SlotScript } from '../../shared/types';
 import type { ConfirmRequest } from './ConfirmModal';
 
@@ -32,22 +32,14 @@ function ResourceItemRow({
         <p className="text-[10px] text-white/35 truncate">{item.path}</p>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={onToggle}
-          className="mg-btn-icon"
-        >
+        <button type="button" onClick={onToggle} className="mg-btn-icon">
           {item.enabled ? (
             <Icon icon="solar:power-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
           ) : (
             <Icon icon="solar:play-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           )}
         </button>
-        <button
-          type="button"
-          onClick={onRemove}
-          className="mg-btn-icon"
-        >
+        <button type="button" onClick={onRemove} className="mg-btn-icon">
           <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
         </button>
       </div>
@@ -202,12 +194,11 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                 <Icon icon="solar:widget-plus-bold-duotone" className="w-3.5 h-3.5 shrink-0" />
                 Extensões Chrome
               </span>
-              <button
-                type="button"
-                onClick={() => void handleAddExtension()}
-                className="mg-btn-icon"
-              >
-                <Icon icon="solar:folder-with-files-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
+              <button type="button" onClick={() => void handleAddExtension()} className="mg-btn-icon">
+                <Icon
+                  icon="solar:folder-with-files-bold-duotone"
+                  className="w-[18px] h-[18px] text-amber-400"
+                />
               </button>
             </div>
 
@@ -232,7 +223,10 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                 className="mg-btn-icon shrink-0"
               >
                 {searching ? (
-                  <Icon icon="solar:refresh-bold-duotone" className="w-[18px] h-[18px] text-sky-400 animate-spin" />
+                  <Icon
+                    icon="solar:refresh-bold-duotone"
+                    className="w-[18px] h-[18px] text-sky-400 animate-spin"
+                  />
                 ) : (
                   <Icon icon="solar:magnifer-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
                 )}
@@ -257,7 +251,10 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                         {item.iconUrl ? (
                           <img src={item.iconUrl} alt="" className="w-4 h-4 rounded shrink-0" />
                         ) : (
-                          <Icon icon="solar:widget-plus-bold-duotone" className="w-4 h-4 text-amber-400 shrink-0" />
+                          <Icon
+                            icon="solar:widget-plus-bold-duotone"
+                            className="w-4 h-4 text-amber-400 shrink-0"
+                          />
                         )}
                         <span className="text-xs text-white/90 truncate">{item.name}</span>
                       </div>
@@ -268,10 +265,15 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                         className="mg-btn-icon shrink-0"
                       >
                         {alreadyAdded && !busy ? (
-                          <Icon icon="solar:check-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+                          <Icon
+                            icon="solar:check-bold-duotone"
+                            className="w-[18px] h-[18px] text-emerald-400"
+                          />
                         ) : (
                           <Icon
-                            icon={busy ? 'solar:refresh-bold-duotone' : 'solar:download-minimalistic-bold-duotone'}
+                            icon={
+                              busy ? 'solar:refresh-bold-duotone' : 'solar:download-minimalistic-bold-duotone'
+                            }
                             className={`w-[18px] h-[18px] text-emerald-400 ${busy ? 'animate-spin' : ''}`}
                           />
                         )}
@@ -315,12 +317,11 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                 <Icon icon="solar:code-square-bold-duotone" className="w-3.5 h-3.5 shrink-0" />
                 Userscripts (.user.js / .js)
               </span>
-              <button
-                type="button"
-                onClick={() => void handleAddScript()}
-                className="mg-btn-icon"
-              >
-                <Icon icon="solar:folder-with-files-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
+              <button type="button" onClick={() => void handleAddScript()} className="mg-btn-icon">
+                <Icon
+                  icon="solar:folder-with-files-bold-duotone"
+                  className="w-[18px] h-[18px] text-sky-400"
+                />
               </button>
             </div>
 

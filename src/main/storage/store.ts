@@ -1,26 +1,25 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import { streamOrigin } from '../runtime/origins';
 import {
-  MAX_CACHE_CLEAN_MINUTES,
-  MAX_STREAMS_PER_SLOT,
   type AppConfig,
   type EcoMode,
+  MAX_CACHE_CLEAN_MINUTES,
+  MAX_STREAMS_PER_SLOT,
   type Settings,
   type SlotExtension,
   type SlotScript,
   type SlotStream,
   type StreamPlatform,
 } from '../../shared/types';
+import { streamOrigin } from '../runtime/origins';
 
 export function sanitizeSettingsPatch(current: Settings, raw: unknown): Settings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ...current };
   }
   const patch = raw as Record<string, unknown>;
-  const boolOr = (val: unknown, fallback: boolean): boolean =>
-    typeof val === 'boolean' ? val : fallback;
+  const boolOr = (val: unknown, fallback: boolean): boolean => (typeof val === 'boolean' ? val : fallback);
   const channelsOr = (val: unknown, fallback: string[]): string[] =>
     Array.isArray(val)
       ? val
@@ -36,7 +35,10 @@ export function sanitizeSettingsPatch(current: Settings, raw: unknown): Settings
     muteAll: boolOr(patch.muteAll, current.muteAll),
     autoReconnect: boolOr(patch.autoReconnect, current.autoReconnect),
     preventSleep: boolOr(patch.preventSleep, current.preventSleep),
-    defaultEcoMode: patch.defaultEcoMode !== undefined ? cleanEcoMode(patch.defaultEcoMode, current.defaultEcoMode) : current.defaultEcoMode,
+    defaultEcoMode:
+      patch.defaultEcoMode !== undefined
+        ? cleanEcoMode(patch.defaultEcoMode, current.defaultEcoMode)
+        : current.defaultEcoMode,
     memoryGuardMB:
       typeof patch.memoryGuardMB === 'number' && Number.isFinite(patch.memoryGuardMB)
         ? Math.min(16_384, Math.max(0, Math.round(patch.memoryGuardMB)))
@@ -137,7 +139,9 @@ export function newId(): string {
 }
 
 export function cleanName(raw: unknown, fallback: string): string {
-  const s = String(raw ?? '').trim().slice(0, 48);
+  const s = String(raw ?? '')
+    .trim()
+    .slice(0, 48);
   return s || fallback;
 }
 
@@ -219,59 +223,68 @@ export class Store {
   private sanitizeConfig(raw: Partial<AppConfig>, disableImportedCode = false): AppConfig {
     const base = defaultConfig();
     const seenGroupIds = new Set<string>();
-    const groups = Array.isArray(raw.groups) && raw.groups.length > 0
-      ? raw.groups
-          .filter((g): g is { id: string; name: string } => Boolean(g && typeof g === 'object'))
-          .map((g) => {
-            let id = String(g.id || newId());
-            if (seenGroupIds.has(id)) id = newId();
-            seenGroupIds.add(id);
-            return {
-              id,
-              name: cleanName(g.name, 'Grupo'),
-            };
-          })
-      : base.groups;
+    const groups =
+      Array.isArray(raw.groups) && raw.groups.length > 0
+        ? raw.groups
+            .filter((g): g is { id: string; name: string } => Boolean(g && typeof g === 'object'))
+            .map((g) => {
+              let id = String(g.id || newId());
+              if (seenGroupIds.has(id)) id = newId();
+              seenGroupIds.add(id);
+              return {
+                id,
+                name: cleanName(g.name, 'Grupo'),
+              };
+            })
+        : base.groups;
     if (!groups.length) groups.push(...base.groups);
     const groupIds = new Set(groups.map((g) => g.id));
     const seenSlotIds = new Set<string>();
     const slots = Array.isArray(raw.slots)
-      ? raw.slots.filter((s) => s && typeof s === 'object' && !Array.isArray(s)).map((s) => {
-          let id = String(s.id || newId());
-          if (seenSlotIds.has(id)) id = newId();
-          seenSlotIds.add(id);
-          const extensions = cleanExtensions(s.extensions).map((e) =>
-            disableImportedCode ? { ...e, enabled: false } : e,
-          );
-          const scripts = cleanScripts(s.scripts).map((sc) =>
-            disableImportedCode ? { ...sc, enabled: false } : sc,
-          );
-          const rawProxy = (s as unknown as Record<string, unknown>).proxy;
-          const hadLegacyProxy = typeof rawProxy === 'string' && rawProxy.trim().length > 0;
-          return {
-            id,
-            groupId: groupIds.has(s.groupId) ? s.groupId : groups[0]?.id ?? '',
-            name: cleanName(s.name, 'Conta'),
-            url: cleanUrl(s.url) || 'https://pokeidle.io',
-            running: hadLegacyProxy ? false : s.running === true,
-            muted: s.muted === true,
-            ecoMode: cleanEcoMode(s.ecoMode, 'eco'),
-            zoomFactor: typeof s.zoomFactor === 'number' && s.zoomFactor >= 0.4 && s.zoomFactor <= 2 ? s.zoomFactor : 1,
-            focusZoomFactor:
-              typeof s.focusZoomFactor === 'number' && s.focusZoomFactor >= 0.4 && s.focusZoomFactor <= 2
-                ? s.focusZoomFactor
-                : 1,
-            streams: cleanStreams(s.streams, s as unknown as Record<string, unknown>),
-            extensions,
-            scripts,
-          };
-        })
+      ? raw.slots
+          .filter((s) => s && typeof s === 'object' && !Array.isArray(s))
+          .map((s) => {
+            let id = String(s.id || newId());
+            if (seenSlotIds.has(id)) id = newId();
+            seenSlotIds.add(id);
+            const extensions = cleanExtensions(s.extensions).map((e) =>
+              disableImportedCode ? { ...e, enabled: false } : e,
+            );
+            const scripts = cleanScripts(s.scripts).map((sc) =>
+              disableImportedCode ? { ...sc, enabled: false } : sc,
+            );
+            const rawProxy = (s as unknown as Record<string, unknown>).proxy;
+            const hadLegacyProxy = typeof rawProxy === 'string' && rawProxy.trim().length > 0;
+            return {
+              id,
+              groupId: groupIds.has(s.groupId) ? s.groupId : (groups[0]?.id ?? ''),
+              name: cleanName(s.name, 'Conta'),
+              url: cleanUrl(s.url) || 'https://pokeidle.io',
+              running: hadLegacyProxy ? false : s.running === true,
+              muted: s.muted === true,
+              ecoMode: cleanEcoMode(s.ecoMode, 'eco'),
+              zoomFactor:
+                typeof s.zoomFactor === 'number' && s.zoomFactor >= 0.4 && s.zoomFactor <= 2
+                  ? s.zoomFactor
+                  : 1,
+              focusZoomFactor:
+                typeof s.focusZoomFactor === 'number' && s.focusZoomFactor >= 0.4 && s.focusZoomFactor <= 2
+                  ? s.focusZoomFactor
+                  : 1,
+              streams: cleanStreams(s.streams, s as unknown as Record<string, unknown>),
+              extensions,
+              scripts,
+            };
+          })
       : [];
     const settings = sanitizeSettingsPatch(base.settings, raw.settings);
     const ui = {
       ...base.ui,
       ...(raw.ui || {}),
-      activeGroupId: raw.ui?.activeGroupId && groupIds.has(raw.ui.activeGroupId) ? raw.ui.activeGroupId : groups[0]?.id ?? '',
+      activeGroupId:
+        raw.ui?.activeGroupId && groupIds.has(raw.ui.activeGroupId)
+          ? raw.ui.activeGroupId
+          : (groups[0]?.id ?? ''),
       activeSlotId: null,
     };
     const schemaVersion =
@@ -400,8 +413,11 @@ export class Store {
               throw new Error(`Item inválido em "${key}".`);
             }
             validateFlags(item, ['enabled']);
-            if (key === 'streams' && (item.platform !== 'twitch' && item.platform !== 'kick' ||
-                (item.url !== undefined && item.url !== '' && !normalizeStreamUrl(item.platform, item.url)))) {
+            if (
+              key === 'streams' &&
+              ((item.platform !== 'twitch' && item.platform !== 'kick') ||
+                (item.url !== undefined && item.url !== '' && !normalizeStreamUrl(item.platform, item.url)))
+            ) {
               throw new Error('Plataforma ou canal inválido no backup.');
             }
           }
@@ -413,7 +429,11 @@ export class Store {
         throw new Error('Seção "settings" inválida no backup.');
       }
       validateFlags(obj.settings as Record<string, unknown>, [
-        'closeToTray', 'openAtLogin', 'muteAll', 'autoReconnect', 'preventSleep',
+        'closeToTray',
+        'openAtLogin',
+        'muteAll',
+        'autoReconnect',
+        'preventSleep',
       ]);
     }
     const disableImportedCode = hasSlots;

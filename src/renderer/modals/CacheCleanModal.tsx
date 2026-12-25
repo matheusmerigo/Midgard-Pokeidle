@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
 import { Icon } from '@iconify/react';
+import { useEffect, useState } from 'react';
 import { MAX_CACHE_CLEAN_MINUTES } from '../../shared/types';
 
 interface CacheCleanModalProps {
@@ -29,10 +29,7 @@ export function CacheCleanModal({ minutes, onClose }: CacheCleanModalProps) {
     if (clearing) return;
     setClearing(true);
     try {
-      await Promise.all([
-        window.midgard.clearAllCache(),
-        new Promise((resolve) => setTimeout(resolve, 650)),
-      ]);
+      await Promise.all([window.midgard.clearAllCache(), new Promise((resolve) => setTimeout(resolve, 650))]);
     } catch {
       // Ignore transient errors while clearing session cache.
     } finally {
@@ -83,11 +80,7 @@ export function CacheCleanModal({ minutes, onClose }: CacheCleanModalProps) {
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-white/60">Intervalo (min)</span>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setMinutes(minutes - 30)}
-                className="mg-btn-icon"
-              >
+              <button type="button" onClick={() => setMinutes(minutes - 30)} className="mg-btn-icon">
                 <Icon icon="solar:minus-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
               </button>
               <input
@@ -99,11 +92,7 @@ export function CacheCleanModal({ minutes, onClose }: CacheCleanModalProps) {
                 onChange={(e) => setMinutes(Number(e.target.value))}
                 className="w-20 h-8 rounded-md bg-[#141414] border border-white/[0.08] px-2.5 text-xs text-white text-center tabular-nums focus:outline-none"
               />
-              <button
-                type="button"
-                onClick={() => setMinutes(minutes + 30)}
-                className="mg-btn-icon"
-              >
+              <button type="button" onClick={() => setMinutes(minutes + 30)} className="mg-btn-icon">
                 <Icon icon="solar:add-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
               </button>
             </div>
