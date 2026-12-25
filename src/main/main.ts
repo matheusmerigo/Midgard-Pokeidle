@@ -152,14 +152,18 @@ function buildSnapshot(): AppSnapshot {
   };
 }
 
+function isHostActive(): boolean {
+  return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+}
+
 function pushState(immediate = false): void {
   if (immediate) {
     if (pushTimer) {
       clearTimeout(pushTimer);
       pushTimer = null;
     }
-    if (win && !win.isDestroyed() && win.isVisible()) {
-      win.webContents.send('midgard:state', buildSnapshot());
+    if (isHostActive()) {
+      win!.webContents.send('midgard:state', buildSnapshot());
     }
     refreshTray();
     return;
@@ -167,8 +171,8 @@ function pushState(immediate = false): void {
   if (pushTimer) return;
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    if (win && !win.isDestroyed() && win.isVisible()) {
-      win.webContents.send('midgard:state', buildSnapshot());
+    if (isHostActive()) {
+      win!.webContents.send('midgard:state', buildSnapshot());
     }
     refreshTray();
   }, 60);
@@ -245,7 +249,7 @@ function refreshTray(): void {
 function pollMetrics(): void {
   if (!slots) return;
   const guardLimit = store.get().settings.memoryGuardMB;
-  if ((!win || win.isDestroyed() || !win.isVisible()) && guardLimit <= 0) return;
+  if (!isHostActive() && guardLimit <= 0) return;
 
   const metrics = app.getAppMetrics();
   const byPid = new Map<number, { cpu: number; memMB: number }>();
@@ -255,7 +259,8 @@ function pollMetrics(): void {
 
   for (const proc of metrics) {
     const cpu = Number(proc.cpu.percentCPUUsage.toFixed(1));
-    const memMB = Math.round(proc.memory.workingSetSize / 1024);
+    const memKB = proc.memory.privateBytes ?? proc.memory.workingSetSize;
+    const memMB = Math.round(memKB / 1024);
     appCpu += cpu;
     appMem += memMB;
     byPid.set(proc.pid, { cpu, memMB });

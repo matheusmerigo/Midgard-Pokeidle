@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Icon } from '@iconify/react';
 import type { Slot, SlotExtension, SlotScript } from '../../shared/types';
+import type { ConfirmRequest } from './ConfirmModal';
 
 interface ExtensionsModalProps {
   slot: Slot;
   onSave: (patch: { extensions: SlotExtension[]; scripts: SlotScript[] }) => Promise<void>;
+  onRequestConfirm: (req: ConfirmRequest) => void;
   onClose: () => void;
 }
 
@@ -55,7 +57,7 @@ function ResourceItemRow({
   );
 }
 
-export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps) {
+export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: ExtensionsModalProps) {
   const [extensions, setExtensions] = useState<SlotExtension[]>(() => slot.extensions ?? []);
   const [scripts, setScripts] = useState<SlotScript[]>(() => slot.scripts ?? []);
   const [query, setQuery] = useState('');
@@ -230,10 +232,14 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
                 title="Pesquisar na Chrome Web Store"
                 className="mg-btn-icon shrink-0"
               >
-                <Icon
-                  icon={searching ? 'solar:refresh-bold-duotone' : 'ph:magnifying-glass-duotone'}
-                  className={`w-[18px] h-[18px] text-sky-400 ${searching ? 'animate-spin' : ''}`}
-                />
+                {searching ? (
+                  <Icon icon="solar:refresh-bold-duotone" className="w-[18px] h-[18px] text-sky-400 animate-spin" />
+                ) : (
+                  <svg viewBox="0 0 16 16" className="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="7" cy="7" r="4.5" />
+                    <path d="m10.5 10.5 3 3" />
+                  </svg>
+                )}
               </button>
             </div>
 
@@ -296,7 +302,14 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
                         prev.map((item) => (item.id === ext.id ? { ...item, enabled: !item.enabled } : item)),
                       )
                     }
-                    onRemove={() => setExtensions((prev) => prev.filter((item) => item.id !== ext.id))}
+                    onRemove={() =>
+                      onRequestConfirm({
+                        message: `Remover "${ext.name}"?`,
+                        icon: 'solar:trash-bin-trash-bold-duotone',
+                        iconClassName: 'text-rose-400',
+                        onConfirm: () => setExtensions((prev) => prev.filter((item) => item.id !== ext.id)),
+                      })
+                    }
                   />
                 ))}
               </div>
@@ -332,7 +345,14 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
                         prev.map((item) => (item.id === sc.id ? { ...item, enabled: !item.enabled } : item)),
                       )
                     }
-                    onRemove={() => setScripts((prev) => prev.filter((item) => item.id !== sc.id))}
+                    onRemove={() =>
+                      onRequestConfirm({
+                        message: `Remover "${sc.name}"?`,
+                        icon: 'solar:trash-bin-trash-bold-duotone',
+                        iconClassName: 'text-rose-400',
+                        onConfirm: () => setScripts((prev) => prev.filter((item) => item.id !== sc.id)),
+                      })
+                    }
                   />
                 ))}
               </div>
@@ -359,12 +379,16 @@ export function ExtensionsModal({ slot, onSave, onClose }: ExtensionsModalProps)
           type="submit"
           form="midgard-extensions-form"
           disabled={saving}
-          title="Salvar alterações"
+          title={saving ? 'Salvando...' : 'Salvar alterações'}
           className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
         >
-          <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-          </svg>
+          {saving ? (
+            <Icon icon="solar:refresh-bold-duotone" className="w-4 h-4 text-emerald-400 animate-spin" />
+          ) : (
+            <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+            </svg>
+          )}
         </button>
       </div>
     </div>

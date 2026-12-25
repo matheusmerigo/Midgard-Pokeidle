@@ -1,5 +1,18 @@
 // Forces lowest video quality (160p), mutes playback, and auto-claims Twitch point chests.
 const CHEST_CHECK_MS = 15_000;
+const PLAYER_RELOAD_COOLDOWN_MS = 60_000;
+
+function tryReloadErroredPlayer(): boolean {
+  try {
+    const last = Number(window.sessionStorage.getItem('__midgardStreamReloadAt') || 0);
+    if (Date.now() - last < PLAYER_RELOAD_COOLDOWN_MS) return false;
+    window.sessionStorage.setItem('__midgardStreamReloadAt', String(Date.now()));
+  } catch {
+    // Ignore storage errors and still attempt recovery.
+  }
+  window.location.reload();
+  return true;
+}
 
 function applyLowestQualityStorage(): void {
   try {
@@ -23,6 +36,7 @@ function tickStreamHelpers(): void {
   const host = window.location.hostname.toLowerCase();
 
   for (const video of document.querySelectorAll('video')) {
+    if (video.error && tryReloadErroredPlayer()) return;
     if (!video.muted || video.volume !== 0) {
       video.muted = true;
       video.volume = 0;
@@ -33,6 +47,9 @@ function tickStreamHelpers(): void {
   }
 
   if (host.includes('twitch.tv')) {
+    const reloadBtn = document.querySelector<HTMLButtonElement>('button[data-a-target="player-error-reload-button"]');
+    if (reloadBtn && tryReloadErroredPlayer()) return;
+
     const chest = document.querySelector<HTMLButtonElement>(
       'button[aria-label*="Claim Bonus" i], button[aria-label*="Resgatar" i], .claimable-bonus__icon',
     );

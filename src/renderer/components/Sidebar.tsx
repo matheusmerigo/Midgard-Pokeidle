@@ -79,7 +79,7 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
             }
             const timer = setTimeout(() => {
               void window.midgard.toggleSlotRunning(s.id, true);
-            }, index * 3000);
+            }, index * 5000);
             bulkTimersRef.current.push(timer);
           });
         },

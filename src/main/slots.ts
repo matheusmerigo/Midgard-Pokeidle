@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, WebContentsView, nativeImage, net, session, type NativeImage, type WebContents } from 'electron';
 import type { ActivityLogItem, LayoutRect, Settings, Slot, SlotRuntime, ViewMode } from '../shared/types';
+import { StreamManager } from './streams';
+
+// [Types & Constants]
 
 const VIEW_BACKGROUND = '#0A0A0A';
 
@@ -38,11 +41,6 @@ const ECO_TRACKER_DOMAINS = [
   'facebook.com/tr',
   'analytics.google.com',
 ];
-const STREAM_BLOCKED_DOMAINS = [
-  'irc-ws.chat.twitch.tv',
-  'static-cdn.jtvnw.net/emoticons',
-  'static-cdn.jtvnw.net/badges',
-];
 
 const ECO_SNAPSHOT_INTERVAL_MS = 30_000;
 const INITIAL_SNAP_DELAY_MS = 10_000;
@@ -51,18 +49,6 @@ const ECO_RAF_INTERVAL_MS = 33; // ~30 FPS cap while Eco mode is active after wa
 const ECO_REDUCED_MOTION_CSS =
   '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }';
 const POKEIDLE_DARK_BG_CSS = 'html, body { background-color: #0A0A0A !important; }';
-
-const STREAM_HIDDEN_CSS = `
-  /* Hide heavy live chat, sidebars, and animations while stream window is hidden in background. */
-  .chat-room, [data-a-target="chat-room"], .right-column, .side-nav, .channel-root__right-column,
-  #channel-chatroom, [data-testid="chatroom"] {
-    display: none !important;
-  }
-  *, *::before, *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-`;
 
 // Idempotent main-world rAF throttle; uses negative synthetic IDs to avoid colliding with native IDs.
 const ECO_RAF_SCRIPT = `
@@ -123,7 +109,7 @@ interface RuntimeEntry {
   crashed: boolean;
   warming: boolean;
   visible: boolean;
-  initialSnapPending: boolean;
+  initialSnapTimer: ReturnType<typeof setTimeout> | null;
   boundsKey: string;
   warmTimer: ReturnType<typeof setTimeout> | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
@@ -163,12 +149,7 @@ export class Slots {
   private readonly onLog: SlotsOptions['onLog'];
 
   private readonly runtimes = new Map<string, RuntimeEntry>();
-  private readonly streamWindows = new Map<string, BrowserWindow>();
-  private readonly streamTargetUrls = new Map<string, string>();
-  private readonly streamSyncSeq = new Map<string, number>();
-  private readonly liveChannelCache = new Map<'twitch' | 'kick', { key: string; url: string | null; at: number }>();
-  private readonly liveResolveInflight = new Map<'twitch' | 'kick', Promise<string | null>>();
-  private streamCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly streams: StreamManager;
   private reconnectCheckTimer: ReturnType<typeof setInterval> | null = null;
   private readonly resumeReloadTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private rects = new Map<string, LayoutRect>();
@@ -192,6 +173,17 @@ export class Slots {
     this.onFocus = opts.onFocus;
     this.onSnapshots = opts.onSnapshots;
     this.onLog = opts.onLog;
+    this.streams = new StreamManager({
+      hostWin: this.win,
+      getSlot: this.getSlot,
+      getSettings: this.getSettings,
+      isSlotRunning: (id) => this.runtimes.has(id),
+      getRunningIds: () => [...this.runtimes.keys()],
+      preparePartition: (slotId, partition) => this.prepareSession(slotId, partition),
+      applyProxy: (id) => this.applyProxy(id),
+      partitionOf,
+      getWindowIcon,
+    });
   }
 
   isRunning(id: string): boolean {
@@ -267,24 +259,11 @@ export class Slots {
           return callback({ cancel: true });
         }
       }
-      if (details.webContentsId !== undefined) {
-        for (const platform of ['twitch', 'kick'] as const) {
-          const streamWin = this.streamWindows.get(`${slotId}:${platform}`);
-          if (
-            streamWin &&
-            !streamWin.isDestroyed() &&
-            !streamWin.isVisible() &&
-            streamWin.webContents.id === details.webContentsId
-          ) {
-            if (
-              details.resourceType === 'font' ||
-              STREAM_BLOCKED_DOMAINS.some((domain) => lowerUrl.includes(domain))
-            ) {
-              return callback({ cancel: true });
-            }
-            break;
-          }
-        }
+      if (
+        details.webContentsId !== undefined &&
+        this.streams.shouldBlockRequest(slotId, details.webContentsId, details.resourceType, lowerUrl)
+      ) {
+        return callback({ cancel: true });
       }
       return callback({ cancel: false });
     });
@@ -301,6 +280,7 @@ export class Slots {
     }
   }
 
+  // [Extensions & Scripts]
   clearSlotExtensionsCache(id: string): void {
     this.loadedExtensions.delete(id);
   }
@@ -404,7 +384,7 @@ export class Slots {
       crashed: false,
       warming: true,
       visible: false,
-      initialSnapPending: false,
+      initialSnapTimer: null,
       boundsKey: '',
       warmTimer: null,
       reconnectTimer: null,
@@ -538,6 +518,10 @@ export class Slots {
     const slot = this.getSlot(id);
     if (rt.warmTimer) clearTimeout(rt.warmTimer);
     if (rt.reconnectTimer) clearTimeout(rt.reconnectTimer);
+    if (rt.initialSnapTimer) {
+      clearTimeout(rt.initialSnapTimer);
+      rt.initialSnapTimer = null;
+    }
     const resumeTimer = this.resumeReloadTimers.get(id);
     if (resumeTimer) {
       clearTimeout(resumeTimer);
@@ -548,9 +532,8 @@ export class Slots {
     if (this.snapshots.delete(id)) this.emitSnapshots();
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(rt.view);
     if (!rt.view.webContents.isDestroyed()) rt.view.webContents.close();
-    this.closeStream(`${id}:twitch`);
-    this.closeStream(`${id}:kick`);
-    this.ensureStreamCheckTimer();
+    this.streams.closeSlot(id);
+    this.streams.ensureCheckTimer();
     this.syncReconnectTimer();
     if (slot) this.onLog('stop', slot.name, 'Conta parada (0% CPU/RAM)');
     this.syncEcoTimer();
@@ -567,10 +550,6 @@ export class Slots {
       this.ecoResizeTimer = null;
     }
     this.ecoResizePending = false;
-    if (this.streamCheckTimer) {
-      clearInterval(this.streamCheckTimer);
-      this.streamCheckTimer = null;
-    }
     if (this.reconnectCheckTimer) {
       clearInterval(this.reconnectCheckTimer);
       this.reconnectCheckTimer = null;
@@ -578,277 +557,23 @@ export class Slots {
     for (const timer of this.resumeReloadTimers.values()) clearTimeout(timer);
     this.resumeReloadTimers.clear();
     for (const id of [...this.runtimes.keys()]) this.stop(id);
-    for (const id of [...this.streamWindows.keys()]) this.closeStream(id);
-  }
-
-  private normalizeChannelUrl(platform: 'twitch' | 'kick', raw: string): string | null {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    if (/^https?:\/\//i.test(trimmed)) return trimmed;
-    const slug = trimmed.replace(/^@/, '').replace(/^\/+/, '');
-    if (!slug) return null;
-    return platform === 'twitch' ? `https://www.twitch.tv/${slug}` : `https://kick.com/${slug}`;
-  }
-
-  private async isChannelLive(platform: 'twitch' | 'kick', url: string): Promise<boolean> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      if (platform === 'twitch') {
-        const res = await fetch(url, { signal: controller.signal });
-        if (!res.ok) return false;
-        const html = await res.text();
-        return html.includes('"isLiveBroadcast":true');
-      }
-      const slug = url.replace(/^https?:\/\/(www\.)?kick\.com\//i, '').split(/[/?#]/)[0];
-      if (!slug) return false;
-      const res = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(slug)}`, {
-        signal: controller.signal,
-      });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { livestream?: unknown };
-      return Boolean(data?.livestream);
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  private async resolveStreamUrl(slot: Slot, platform: 'twitch' | 'kick'): Promise<string | null> {
-    const direct = platform === 'twitch' ? slot.twitchUrl : slot.kickUrl;
-    if (direct) return direct;
-    const settings = this.getSettings();
-    const list = (platform === 'twitch' ? settings.twitchChannels : settings.kickChannels)
-      .map((entry) => this.normalizeChannelUrl(platform, entry))
-      .filter((u): u is string => Boolean(u));
-    if (list.length === 0) return null;
-
-    const cacheKey = list.join('|');
-    const cached = this.liveChannelCache.get(platform);
-    if (cached && cached.key === cacheKey && Date.now() - cached.at < 60_000) {
-      return cached.url;
-    }
-
-    let chosen: string = list[0];
-    const inflight = this.liveResolveInflight.get(platform);
-    if (inflight) return inflight;
-
-    const job = (async () => {
-      for (const candidate of list) {
-        if (await this.isChannelLive(platform, candidate)) {
-          chosen = candidate;
-          break;
-        }
-      }
-      this.liveChannelCache.set(platform, { key: cacheKey, url: chosen, at: Date.now() });
-      return chosen;
-    })().finally(() => {
-      if (this.liveResolveInflight.get(platform) === job) {
-        this.liveResolveInflight.delete(platform);
-      }
-    });
-    this.liveResolveInflight.set(platform, job);
-    return job;
-  }
-
-  private ensureStreamCheckTimer(): void {
-    const hasActive = [...this.runtimes.keys()].some((id) => {
-      const s = this.getSlot(id);
-      return Boolean(s && (s.twitchEnabled || s.kickEnabled));
-    });
-    if (!hasActive) {
-      if (this.streamCheckTimer) {
-        clearInterval(this.streamCheckTimer);
-        this.streamCheckTimer = null;
-      }
-      return;
-    }
-    if (this.streamCheckTimer) return;
-    this.streamCheckTimer = setInterval(() => {
-      this.syncAllStreams();
-    }, 120_000);
+    this.streams.closeAll();
   }
 
   syncAllStreams(): void {
-    for (const id of this.runtimes.keys()) {
-      this.syncStream(id);
-    }
-  }
-
-  private closeStream(key: string): void {
-    const streamWin = this.streamWindows.get(key);
-    this.streamTargetUrls.delete(key);
-    if (!streamWin) return;
-    this.streamWindows.delete(key);
-    if (!streamWin.isDestroyed()) streamWin.destroy();
-  }
-
-  private createStreamWindow(
-    id: string,
-    platform: 'twitch' | 'kick',
-    slotName: string,
-    url: string,
-    show: boolean,
-  ): BrowserWindow {
-    const key = `${id}:${platform}`;
-    const partition = partitionOf(id);
-    this.prepareSession(id, partition);
-    const label = platform === 'twitch' ? 'Twitch' : 'Kick';
-    const created = new BrowserWindow({
-      title: `${label} - ${slotName}`,
-      icon: getWindowIcon(),
-      width: show ? 960 : 480,
-      height: show ? 580 : 300,
-      show,
-      skipTaskbar: true,
-      paintWhenInitiallyHidden: true,
-      autoHideMenuBar: true,
-      backgroundColor: VIEW_BACKGROUND,
-      webPreferences: {
-        partition,
-        preload: path.resolve(__dirname, '../preload/streamPreload.js'),
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        webviewTag: false,
-        spellcheck: false,
-        backgroundThrottling: false,
-      },
-    });
-    created.webContents.setBackgroundThrottling(false);
-    created.webContents.setAudioMuted(true);
-    created.webContents.setFrameRate(show ? 60 : 10);
-
-    let hiddenCssKey: string | null = null;
-    let hiddenCssGen = 0;
-    const syncStreamHiddenCss = () => {
-      if (created.isDestroyed() || created.webContents.isDestroyed()) return;
-      const visible = created.isVisible();
-      created.webContents.setFrameRate(visible ? 60 : 10);
-      if (!visible) {
-        if (hiddenCssKey) return;
-        const gen = ++hiddenCssGen;
-        void created.webContents
-          .insertCSS(STREAM_HIDDEN_CSS)
-          .then((key) => {
-            if (created.isDestroyed() || created.webContents.isDestroyed()) return;
-            if (gen === hiddenCssGen && !created.isVisible()) {
-              hiddenCssKey = key;
-            } else {
-              void created.webContents.removeInsertedCSS(key).catch(() => {});
-            }
-          })
-          .catch(() => {});
-      } else {
-        hiddenCssGen++;
-        if (hiddenCssKey) {
-          const key = hiddenCssKey;
-          hiddenCssKey = null;
-          void created.webContents.removeInsertedCSS(key).catch(() => {});
-        }
-      }
-    };
-
-    created.webContents.on('did-start-navigation', (details) => {
-      if (!details.isMainFrame || details.isSameDocument) return;
-      hiddenCssGen++;
-      hiddenCssKey = null;
-    });
-    created.webContents.on('did-finish-load', syncStreamHiddenCss);
-    created.on('show', syncStreamHiddenCss);
-    created.on('hide', syncStreamHiddenCss);
-    created.on('page-title-updated', (e) => e.preventDefault());
-    created.on('close', (e) => {
-      const latest = this.getSlot(id);
-      const keepAlive =
-        !this.win.isDestroyed() &&
-        this.runtimes.has(id) &&
-        Boolean(latest && (platform === 'twitch' ? latest.twitchEnabled : latest.kickEnabled));
-      if (keepAlive) {
-        e.preventDefault();
-        created.hide();
-      } else {
-        this.streamWindows.delete(key);
-        this.streamTargetUrls.delete(key);
-      }
-    });
-    this.streamWindows.set(key, created);
-    this.streamTargetUrls.set(key, url);
-    void this.applyProxy(id).finally(() => {
-      if (!created.isDestroyed()) {
-        void created.loadURL(url).catch(() => {});
-      }
-    });
-    return created;
-  }
-
-  private async syncPlatformStream(id: string, platform: 'twitch' | 'kick', enabled?: boolean): Promise<void> {
-    const slot = this.getSlot(id);
-    const key = `${id}:${platform}`;
-    const seq = (this.streamSyncSeq.get(key) ?? 0) + 1;
-    this.streamSyncSeq.set(key, seq);
-
-    if (!slot || !enabled || !this.runtimes.has(id)) {
-      this.closeStream(key);
-      return;
-    }
-    const url = await this.resolveStreamUrl(slot, platform);
-    if (this.streamSyncSeq.get(key) !== seq) return;
-    if (!url || !this.runtimes.has(id)) {
-      this.closeStream(key);
-      return;
-    }
-    const currentSlot = this.getSlot(id);
-    if (!currentSlot || !(platform === 'twitch' ? currentSlot.twitchEnabled : currentSlot.kickEnabled)) {
-      this.closeStream(key);
-      return;
-    }
-    const existing = this.streamWindows.get(key);
-    if (existing && !existing.isDestroyed()) {
-      if (this.streamTargetUrls.get(key) !== url && !existing.isVisible()) {
-        this.streamTargetUrls.set(key, url);
-        void existing.loadURL(url).catch(() => {});
-      }
-      return;
-    }
-    this.createStreamWindow(id, platform, currentSlot.name, url, false);
+    this.streams.syncAll();
   }
 
   syncStream(id: string): void {
-    const slot = this.getSlot(id);
-    if (!slot || !this.runtimes.has(id)) {
-      this.closeStream(`${id}:twitch`);
-      this.closeStream(`${id}:kick`);
-      this.ensureStreamCheckTimer();
-      return;
-    }
-    void this.syncPlatformStream(id, 'twitch', slot.twitchEnabled);
-    void this.syncPlatformStream(id, 'kick', slot.kickEnabled);
-    this.ensureStreamCheckTimer();
+    this.streams.syncSlot(id);
+    this.streams.ensureCheckTimer();
   }
 
   openStreamWindow(id: string, platform: 'twitch' | 'kick', overrideUrl?: string): void {
-    const slot = this.getSlot(id);
-    if (!slot) return;
-    const fallbackUrl = platform === 'twitch' ? 'https://www.twitch.tv' : 'https://kick.com';
-    const settings = this.getSettings();
-    const firstGlobal = (platform === 'twitch' ? settings.twitchChannels : settings.kickChannels)[0];
-    const resolvedGlobal = firstGlobal ? this.normalizeChannelUrl(platform, firstGlobal) : null;
-    const url = overrideUrl || (platform === 'twitch' ? slot.twitchUrl : slot.kickUrl) || resolvedGlobal || fallbackUrl;
-    const key = `${id}:${platform}`;
-    const existing = this.streamWindows.get(key);
-    if (!existing || existing.isDestroyed()) {
-      this.createStreamWindow(id, platform, slot.name, url, true);
-    } else {
-      const bounds = existing.getBounds();
-      if (bounds.width < 800 || bounds.height < 500) {
-        existing.setSize(960, 580);
-      }
-      existing.show();
-      existing.focus();
-    }
+    this.streams.openWindow(id, platform, overrideUrl);
   }
+
+  // [Auto Reconnect]
 
   private scheduleReconnect(id: string, rt: RuntimeEntry, reason: string): void {
     if (rt.reconnectTimer || this.runtimes.get(id) !== rt) return;
@@ -916,7 +641,7 @@ export class Slots {
     }
   }
 
-  reloadAllStaggered(reason: string, delayMs = 3000): void {
+  reloadAllStaggered(reason: string, delayMs = 5000): void {
     for (const timer of this.resumeReloadTimers.values()) clearTimeout(timer);
     this.resumeReloadTimers.clear();
     const ids = [...this.runtimes.keys()];
@@ -988,6 +713,7 @@ export class Slots {
     }
   }
 
+  // [Eco Snapshots & Layout]
   private syncEcoPageOptimizations(id: string, rt: RuntimeEntry, rafActive: boolean, cssActive: boolean): void {
     const wc = rt.view.webContents;
     if (wc.isDestroyed()) return;
@@ -1216,22 +942,21 @@ export class Slots {
   }
 
   private scheduleInitialSnapshot(id: string, rt: RuntimeEntry): void {
-    if (rt.initialSnapPending || rt.loading || !this.hostVisible || this.snapshots.has(id)) return;
+    if (rt.initialSnapTimer || rt.loading || !this.hostVisible || this.snapshots.has(id)) return;
     const rect = this.rects.get(id);
     if (!rect?.ecoPaused) return;
-    rt.initialSnapPending = true;
-    setTimeout(() => {
+    rt.initialSnapTimer = setTimeout(() => {
+      rt.initialSnapTimer = null;
       const latest = this.rects.get(id);
       if (this.runtimes.get(id) !== rt || rt.loading || !this.hostVisible || !latest?.ecoPaused || this.snapshots.has(id)) {
-        rt.initialSnapPending = false;
         return;
       }
       rt.view.webContents.setBackgroundThrottling(false);
       this.syncViewBounds(rt, latest);
       rt.view.setVisible(true);
-      setTimeout(() => {
+      rt.initialSnapTimer = setTimeout(() => {
+        rt.initialSnapTimer = null;
         void this.captureViewImage(id, rt, latest.width).finally(() => {
-          rt.initialSnapPending = false;
           const after = this.rects.get(id);
           if (!this.hostVisible || !after || after.ecoPaused) {
             rt.visible = false;

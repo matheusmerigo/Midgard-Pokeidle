@@ -169,9 +169,9 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                 })
               }
               title={`Diminuir Zoom (${zoomLabel}: ${zoomPct}%)`}
-              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Icon icon="solar:magnifer-zoom-out-bold-duotone" className="w-[13px] h-[13px]" />
+              <Icon icon="solar:magnifer-zoom-out-bold-duotone" className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -181,15 +181,15 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                 })
               }
               title={`Aumentar Zoom (${zoomLabel}: ${zoomPct}%)`}
-              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Icon icon="solar:magnifer-zoom-in-bold-duotone" className="w-[13px] h-[13px]" />
+              <Icon icon="solar:magnifer-zoom-in-bold-duotone" className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               onClick={() => void window.midgard.toggleSlotMute(slot.id)}
               title={slot.muted ? 'Ativar som' : 'Silenciar'}
-              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               {slot.muted ? (
                 <Icon icon="solar:volume-cross-bold-duotone" className="w-3.5 h-3.5 text-white/35" />
@@ -201,7 +201,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               type="button"
               onClick={() => void window.midgard.cycleEcoMode(slot.id)}
               title={`Modo de economia: ${slot.ecoMode.toUpperCase()}`}
-              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
                 icon="solar:leaf-bold-duotone"
@@ -214,7 +214,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               type="button"
               onClick={() => onOpenStream(slot)}
               title={slot.twitchEnabled || slot.kickEnabled ? 'Stream ativa (configurar)' : 'Configurar stream'}
-              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
                 icon="solar:play-stream-bold-duotone"
@@ -231,11 +231,11 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                   ? 'Extensões / Scripts ativos'
                   : 'Extensões e Scripts'
               }
-              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
                 icon="ph:puzzle-piece-duotone"
-                className={`w-3.5 h-3.5 ${
+                className={`w-[13px] h-[13px] ${
                   slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
                     ? 'text-amber-400'
                     : 'text-white/45'
@@ -254,7 +254,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               }
               disabled={!running}
               title="Recarregar"
-              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white disabled:opacity-30 flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white disabled:opacity-30 flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:restart-bold-duotone" className="w-3.5 h-3.5 text-sky-400" />
             </button>
@@ -266,10 +266,10 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                   : onSetUi({ activeSlotId: slot.id, viewMode: 'focus' })
               }
               title={focusMode ? 'Voltar para grade' : 'Expandir (Foco)'}
-              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              <svg viewBox="0 0 16 16" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-                <rect x="3" y="3" width="10" height="10" rx="1.5" />
+              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
               </svg>
             </button>
             <button

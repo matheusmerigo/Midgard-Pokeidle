@@ -196,12 +196,6 @@ export function App() {
           onClose={() => setGroupModalOpen(false)}
         />
       )}
-      {confirmRequest && (
-        <ConfirmModal
-          {...confirmRequest}
-          onClose={() => setConfirmRequest(null)}
-        />
-      )}
       {streamSlot && (
         <StreamModal
           slot={snapshot.slots.find((s) => s.id === streamSlot.id) ?? streamSlot}
@@ -226,7 +220,14 @@ export function App() {
           onSave={async (patch) => {
             await window.midgard.updateSlot(extensionsSlot.id, patch);
           }}
+          onRequestConfirm={setConfirmRequest}
           onClose={() => setExtensionsSlot(null)}
+        />
+      )}
+      {confirmRequest && (
+        <ConfirmModal
+          {...confirmRequest}
+          onClose={() => setConfirmRequest(null)}
         />
       )}
     </div>
