@@ -11,6 +11,20 @@ export interface Group {
   name: string;
 }
 
+export interface SlotExtension {
+  id: string;
+  name: string;
+  path: string;
+  enabled: boolean;
+}
+
+export interface SlotScript {
+  id: string;
+  name: string;
+  path: string;
+  enabled: boolean;
+}
+
 export interface Slot {
   id: string;
   groupId: string;
@@ -26,6 +40,8 @@ export interface Slot {
   twitchEnabled?: boolean;
   kickUrl?: string;
   kickEnabled?: boolean;
+  extensions?: SlotExtension[];
+  scripts?: SlotScript[];
 }
 
 export interface SlotRuntime {

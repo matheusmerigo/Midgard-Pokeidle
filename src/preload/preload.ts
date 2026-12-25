@@ -6,7 +6,9 @@ import type {
   LayoutRect,
   NavPage,
   Settings,
+  SlotExtension,
   SlotInput,
+  SlotScript,
   ViewMode,
 } from '../shared/types';
 
@@ -30,8 +32,23 @@ export interface MidgardApi {
   addSlot: (input: SlotInput) => Promise<{ ok?: boolean; error?: string }>;
   updateSlot: (
     id: string,
-    patch: Partial<SlotInput & { ecoMode: EcoMode; zoomFactor: number; focusZoomFactor: number }>,
+    patch: Partial<
+      SlotInput & {
+        ecoMode: EcoMode;
+        zoomFactor: number;
+        focusZoomFactor: number;
+        extensions: SlotExtension[];
+        scripts: SlotScript[];
+      }
+    >,
   ) => Promise<{ ok?: boolean; error?: string }>;
+  pickExtensionFolder: () => Promise<{ ok?: boolean; canceled?: boolean; error?: string; name?: string; path?: string }>;
+  pickScriptFile: () => Promise<{ ok?: boolean; canceled?: boolean; error?: string; name?: string; path?: string }>;
+  searchExtensions: (query: string) => Promise<{ ok?: boolean; error?: string; results?: { id: string; name: string; iconUrl?: string }[] }>;
+  installWebStoreExtension: (
+    idOrUrl: string,
+    preferredName?: string,
+  ) => Promise<{ ok?: boolean; error?: string; name?: string; path?: string }>;
   openStreamWindow: (id: string, platform: 'twitch' | 'kick', url?: string) => Promise<void>;
   removeSlot: (id: string) => Promise<void>;
   reorderSlot: (id: string, toIndex: number) => Promise<void>;
@@ -66,6 +83,11 @@ const api: MidgardApi = {
   removeGroup: (id) => ipcRenderer.invoke('midgard:removeGroup', id),
   addSlot: (input) => ipcRenderer.invoke('midgard:addSlot', input),
   updateSlot: (id, patch) => ipcRenderer.invoke('midgard:updateSlot', id, patch),
+  pickExtensionFolder: () => ipcRenderer.invoke('midgard:pickExtensionFolder'),
+  pickScriptFile: () => ipcRenderer.invoke('midgard:pickScriptFile'),
+  searchExtensions: (query) => ipcRenderer.invoke('midgard:searchExtensions', query),
+  installWebStoreExtension: (idOrUrl, preferredName) =>
+    ipcRenderer.invoke('midgard:installWebStoreExtension', idOrUrl, preferredName),
   openStreamWindow: (id, platform, url) => ipcRenderer.invoke('midgard:openStreamWindow', id, platform, url),
   removeSlot: (id) => ipcRenderer.invoke('midgard:removeSlot', id),
   reorderSlot: (id, toIndex) => ipcRenderer.invoke('midgard:reorderSlot', id, toIndex),

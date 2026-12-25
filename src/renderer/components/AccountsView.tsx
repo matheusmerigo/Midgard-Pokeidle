@@ -9,6 +9,7 @@ interface AccountsViewProps {
   onAddAccount: () => void;
   onEditAccount: (slot: Slot) => void;
   onOpenStream: (slot: Slot) => void;
+  onOpenExtensions: (slot: Slot) => void;
   onOpenInWorkspace: (slotId: string) => void;
   onSelectGroup: (groupId: string) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
@@ -19,6 +20,7 @@ export function AccountsView({
   onAddAccount,
   onEditAccount,
   onOpenStream,
+  onOpenExtensions,
   onOpenInWorkspace,
   onSelectGroup,
   onRequestConfirm,
@@ -362,6 +364,26 @@ export function AccountsView({
                       icon="solar:play-stream-bold-duotone"
                       className={`w-[18px] h-[18px] ${
                         slot.twitchEnabled || slot.kickEnabled ? 'text-purple-400' : 'text-white/45'
+                      }`}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenExtensions(slot)}
+                    title={
+                      slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
+                        ? 'Extensões / Scripts ativos'
+                        : 'Extensões e Scripts'
+                    }
+                    className="mg-btn-icon"
+                  >
+                    <Icon
+                      icon="ph:puzzle-piece-duotone"
+                      className={`w-[18px] h-[18px] ${
+                        slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
+                          ? 'text-amber-400'
+                          : 'text-white/45'
                       }`}
                     />
                   </button>

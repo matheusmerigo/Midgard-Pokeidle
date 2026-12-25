@@ -21,11 +21,12 @@ interface WorkspaceViewProps {
   modalOpen: boolean;
   onAddAccount: () => void;
   onOpenStream: (slot: Slot) => void;
+  onOpenExtensions: (slot: Slot) => void;
   onSetUi: (patch: Partial<AppSnapshot['ui']>) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
-export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount, onOpenStream, onSetUi, onRequestConfirm }: WorkspaceViewProps) {
+export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount, onOpenStream, onOpenExtensions, onSetUi, onRequestConfirm }: WorkspaceViewProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef(snapshot.runtime);
   runtimeRef.current = snapshot.runtime;
@@ -209,6 +210,25 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
                 icon="solar:play-stream-bold-duotone"
                 className={`w-3.5 h-3.5 ${
                   slot.twitchEnabled || slot.kickEnabled ? 'text-purple-400' : 'text-white/45'
+                }`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenExtensions(slot)}
+              title={
+                slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
+                  ? 'Extensões / Scripts ativos'
+                  : 'Extensões e Scripts'
+              }
+              className="h-[22px] w-[22px] rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Icon
+                icon="ph:puzzle-piece-duotone"
+                className={`w-3.5 h-3.5 ${
+                  slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
+                    ? 'text-amber-400'
+                    : 'text-white/45'
                 }`}
               />
             </button>

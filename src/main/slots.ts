@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, WebContentsView, nativeImage, session, type NativeImage, type WebContents } from 'electron';
 import type { ActivityLogItem, LayoutRect, Settings, Slot, SlotRuntime, ViewMode } from '../shared/types';
@@ -157,6 +158,7 @@ export class Slots {
   private streamCheckTimer: ReturnType<typeof setInterval> | null = null;
   private rects = new Map<string, LayoutRect>();
   private readonly snapshots = new Map<string, string>();
+  private readonly loadedExtensions = new Map<string, Map<string, string>>();
   private ecoTimer: ReturnType<typeof setInterval> | null = null;
   private ecoResizeTimer: ReturnType<typeof setTimeout> | null = null;
   private ecoResizePending = false;
@@ -264,6 +266,60 @@ export class Slots {
     }
   }
 
+  async syncExtensions(id: string): Promise<void> {
+    const slot = this.getSlot(id);
+    if (!slot) return;
+    const ses = session.fromPartition(partitionOf(id));
+    let loadedMap = this.loadedExtensions.get(id);
+    if (!loadedMap) {
+      loadedMap = new Map<string, string>();
+      this.loadedExtensions.set(id, loadedMap);
+    }
+
+    const desiredPaths = new Set((slot.extensions ?? []).filter((e) => e.enabled).map((e) => e.path));
+    for (const [extPath, extId] of [...loadedMap.entries()]) {
+      if (!desiredPaths.has(extPath)) {
+        try {
+          ses.extensions.removeExtension(extId);
+        } catch {
+          // Ignore if already unloaded.
+        }
+        loadedMap.delete(extPath);
+      }
+    }
+
+    for (const ext of slot.extensions ?? []) {
+      if (!ext.enabled || loadedMap.has(ext.path)) continue;
+      const existing = ses.extensions.getAllExtensions().find((item) => item.path === ext.path);
+      if (existing) {
+        loadedMap.set(ext.path, existing.id);
+        continue;
+      }
+      try {
+        const loaded = await ses.extensions.loadExtension(ext.path, { allowFileAccess: true });
+        loadedMap.set(ext.path, loaded.id);
+      } catch {
+        this.onLog('crash', slot.name, `Falha ao carregar extensão "${ext.name}"`);
+      }
+    }
+  }
+
+  private injectScripts(id: string, wc: WebContents): void {
+    const slot = this.getSlot(id);
+    const enabledScripts = (slot?.scripts ?? []).filter((s) => s.enabled);
+    if (enabledScripts.length === 0 || wc.isDestroyed()) return;
+    for (const script of enabledScripts) {
+      try {
+        const code = fs.readFileSync(script.path, 'utf8');
+        if (code.trim()) {
+          void wc.executeJavaScript(code, true).catch(() => {});
+        }
+      } catch {
+        if (slot) this.onLog('crash', slot.name, `Falha ao ler script "${script.name}"`);
+      }
+    }
+  }
+
   start(id: string): void {
     const slot = this.getSlot(id);
     if (!slot || this.runtimes.has(id) || this.win.isDestroyed()) return;
@@ -358,6 +414,7 @@ export class Slots {
       if (wc.getURL().toLowerCase().includes('pokeidle')) {
         void wc.insertCSS(POKEIDLE_DARK_BG_CSS).catch(() => {});
       }
+      this.injectScripts(id, wc);
     });
     wc.on('did-finish-load', () => {
       this.applyEco(id);
@@ -397,7 +454,7 @@ export class Slots {
       }, 2500);
     });
 
-    void this.applyProxy(id).finally(() => {
+    void Promise.all([this.applyProxy(id), this.syncExtensions(id)]).finally(() => {
       if (this.runtimes.get(id) === rt && !wc.isDestroyed()) {
         wc.loadURL(slot.url).catch(() => {});
       }

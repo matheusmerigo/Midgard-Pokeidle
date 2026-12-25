@@ -1,7 +1,33 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { AppConfig, EcoMode } from '../shared/types';
+import type { AppConfig, EcoMode, SlotExtension, SlotScript } from '../shared/types';
+
+function cleanExtensions(raw: unknown): SlotExtension[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Partial<SlotExtension> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      id: String(item.id || newId()),
+      name: cleanName(item.name, 'Extensão'),
+      path: String(item.path ?? '').trim(),
+      enabled: Boolean(item.enabled),
+    }))
+    .filter((item) => Boolean(item.path));
+}
+
+function cleanScripts(raw: unknown): SlotScript[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Partial<SlotScript> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      id: String(item.id || newId()),
+      name: cleanName(item.name, 'Script'),
+      path: String(item.path ?? '').trim(),
+      enabled: Boolean(item.enabled),
+    }))
+    .filter((item) => Boolean(item.path));
+}
 
 export function newId(): string {
   return crypto.randomBytes(6).toString('hex');
@@ -91,6 +117,8 @@ export class Store {
             twitchEnabled: Boolean(s.twitchEnabled),
             kickUrl: typeof s.kickUrl === 'string' ? cleanUrl(s.kickUrl) || undefined : undefined,
             kickEnabled: Boolean(s.kickEnabled),
+            extensions: cleanExtensions(s.extensions),
+            scripts: cleanScripts(s.scripts),
           }))
         : [];
       const settings = {

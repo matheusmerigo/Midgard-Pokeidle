@@ -11,6 +11,7 @@ import { GridLayoutModal } from './components/GridLayoutModal';
 import { GroupPickerModal } from './components/GroupPickerModal';
 import { ConfirmModal, type ConfirmRequest } from './components/ConfirmModal';
 import { StreamModal } from './components/StreamModal';
+import { ExtensionsModal } from './components/ExtensionsModal';
 
 export function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
@@ -19,6 +20,7 @@ export function App() {
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [streamSlot, setStreamSlot] = useState<Slot | null>(null);
+  const [extensionsSlot, setExtensionsSlot] = useState<Slot | null>(null);
   const [ecoSnapshots, setEcoSnapshots] = useState<Record<string, string>>({});
   const [editingSlot, setEditingSlot] = useState<Slot | null>(null);
   const [maximized, setMaximized] = useState(false);
@@ -130,9 +132,17 @@ export function App() {
               <WorkspaceView
                 snapshot={snapshot}
                 ecoSnapshots={ecoSnapshots}
-                modalOpen={modalOpen || gridModalOpen || groupModalOpen || Boolean(confirmRequest) || Boolean(streamSlot)}
+                modalOpen={
+                  modalOpen ||
+                  gridModalOpen ||
+                  groupModalOpen ||
+                  Boolean(confirmRequest) ||
+                  Boolean(streamSlot) ||
+                  Boolean(extensionsSlot)
+                }
                 onAddAccount={openAddModal}
                 onOpenStream={setStreamSlot}
+                onOpenExtensions={setExtensionsSlot}
                 onSetUi={updateUi}
                 onRequestConfirm={setConfirmRequest}
               />
@@ -143,6 +153,7 @@ export function App() {
                 onAddAccount={openAddModal}
                 onEditAccount={openEditModal}
                 onOpenStream={setStreamSlot}
+                onOpenExtensions={setExtensionsSlot}
                 onOpenInWorkspace={openAccountInWorkspace}
                 onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
                 onRequestConfirm={setConfirmRequest}
@@ -207,6 +218,15 @@ export function App() {
           }}
           onOpenWindow={(platform, url) => void window.midgard.openStreamWindow(streamSlot.id, platform, url)}
           onClose={() => setStreamSlot(null)}
+        />
+      )}
+      {extensionsSlot && (
+        <ExtensionsModal
+          slot={snapshot.slots.find((s) => s.id === extensionsSlot.id) ?? extensionsSlot}
+          onSave={async (patch) => {
+            await window.midgard.updateSlot(extensionsSlot.id, patch);
+          }}
+          onClose={() => setExtensionsSlot(null)}
         />
       )}
     </div>

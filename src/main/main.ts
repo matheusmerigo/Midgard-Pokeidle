@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, session } from 'electron';
+import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, session } from 'electron';
 import type {
   ActivityLogItem,
   AppSnapshot,
@@ -10,11 +11,14 @@ import type {
   NavPage,
   Settings,
   Slot,
+  SlotExtension,
   SlotInput,
+  SlotScript,
   ViewMode,
 } from '../shared/types';
 import { Store, cleanEcoMode, cleanName, cleanUrl, newId } from './store';
 import { Slots, partitionOf } from './slots';
+import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
 
 const IS_MAC = process.platform === 'darwin';
 const START_HIDDEN = process.argv.includes('--hidden');
@@ -407,11 +411,27 @@ function registerIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle('midgard:updateSlot', (_e, id: string, patch: Partial<SlotInput & { ecoMode: EcoMode; zoomFactor: number; focusZoomFactor: number }>) => {
+  ipcMain.handle(
+    'midgard:updateSlot',
+    async (
+      _e,
+      id: string,
+      patch: Partial<
+        SlotInput & {
+          ecoMode: EcoMode;
+          zoomFactor: number;
+          focusZoomFactor: number;
+          extensions: SlotExtension[];
+          scripts: SlotScript[];
+        }
+      >,
+    ) => {
     const existing = findSlot(id);
     if (!existing) return;
     let urlChanged = false;
     let proxyChanged = false;
+    let extensionsChanged = false;
+    let scriptsChanged = false;
     if (patch.url !== undefined) {
       const cleaned = cleanUrl(patch.url);
       if (!cleaned) return { error: 'URL inválida.' };
@@ -446,6 +466,28 @@ function registerIpc(): void {
       if (patch.kickEnabled !== undefined) {
         s.kickEnabled = Boolean(patch.kickEnabled);
       }
+      if (Array.isArray(patch.extensions)) {
+        extensionsChanged = true;
+        s.extensions = patch.extensions
+          .map((e) => ({
+            id: String(e.id || newId()),
+            name: cleanName(e.name, 'Extensão'),
+            path: String(e.path ?? '').trim(),
+            enabled: Boolean(e.enabled),
+          }))
+          .filter((e) => Boolean(e.path));
+      }
+      if (Array.isArray(patch.scripts)) {
+        scriptsChanged = true;
+        s.scripts = patch.scripts
+          .map((sc) => ({
+            id: String(sc.id || newId()),
+            name: cleanName(sc.name, 'Script'),
+            path: String(sc.path ?? '').trim(),
+            enabled: Boolean(sc.enabled),
+          }))
+          .filter((sc) => Boolean(sc.path));
+      }
     });
     if (patch.ecoMode) {
       slots.applyEco(id);
@@ -461,9 +503,71 @@ function registerIpc(): void {
     }
     if (typeof patch.zoomFactor === 'number' || typeof patch.focusZoomFactor === 'number') slots.applyZoom(id);
     if (proxyChanged) void slots.applyProxy(id);
+    if (extensionsChanged) {
+      await slots.syncExtensions(id);
+      if (slots.isRunning(id) && !urlChanged) slots.reload(id, 'Extensões atualizadas');
+    } else if (scriptsChanged && slots.isRunning(id) && !urlChanged) {
+      slots.reload(id, 'Scripts atualizados');
+    }
     if (urlChanged) slots.navigate(id);
     pushState(true);
     return { ok: true };
+  });
+
+  ipcMain.handle('midgard:pickExtensionFolder', async () => {
+    if (!win || win.isDestroyed()) return { canceled: true };
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Selecionar pasta da extensão (manifest.json)',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    const dir = res.filePaths[0];
+    const manifestPath = path.join(dir, 'manifest.json');
+    if (!fs.existsSync(manifestPath)) {
+      return { error: 'A pasta selecionada não contém um manifest.json.' };
+    }
+    const name = cleanName(readManifestName(dir, path.basename(dir)), path.basename(dir));
+    return { ok: true, name, path: dir };
+  });
+
+  ipcMain.handle('midgard:searchExtensions', async (_e, query: string) => {
+    try {
+      const results = await searchChromeWebStore(String(query ?? ''));
+      return { ok: true, results };
+    } catch {
+      return { error: 'Não foi possível pesquisar na Chrome Web Store.' };
+    }
+  });
+
+  ipcMain.handle('midgard:installWebStoreExtension', async (_e, idOrUrl: string, preferredName?: string) => {
+    try {
+      const rootDir = path.join(app.getPath('userData'), 'extensions');
+      const installed = await installChromeWebStoreExtension(String(idOrUrl ?? ''), rootDir, preferredName);
+      return { ok: true, name: cleanName(installed.name, installed.id), path: installed.path };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao instalar extensão.';
+      return { error: msg };
+    }
+  });
+
+  ipcMain.handle('midgard:pickScriptFile', async () => {
+    if (!win || win.isDestroyed()) return { canceled: true };
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Selecionar Userscript (.user.js / .js)',
+      properties: ['openFile'],
+      filters: [{ name: 'Scripts JavaScript', extensions: ['js'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    const file = res.filePaths[0];
+    let name = path.basename(file).replace(/\.user\.js$/i, '').replace(/\.js$/i, '');
+    try {
+      const head = fs.readFileSync(file, 'utf8').slice(0, 2048);
+      const match = head.match(/@name\s+([^\r\n]+)/i);
+      if (match?.[1]) name = cleanName(match[1], name);
+    } catch {
+      // Fallback to filename.
+    }
+    return { ok: true, name, path: file };
   });
 
   ipcMain.handle('midgard:removeSlot', async (_e, id: string) => {
