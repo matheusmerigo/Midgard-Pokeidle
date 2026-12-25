@@ -40,41 +40,40 @@ export function WindowBar({ snapshot, maximized = false }: WindowBarProps) {
           </span>
         </div>
 
-        <div className="h-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] px-0.5 flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => void window.midgard.winMinimize()}
-            title="Minimizar"
-            className="w-7 h-7 rounded flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
-          >
-            <Icon icon="solar:minus-square-bold-duotone" className="w-[22px] h-[22px]" />
-          </button>
+        <div className="h-4 w-px bg-white/[0.08] mx-1" />
 
-          <button
-            type="button"
-            onClick={() => void window.midgard.winMaximize()}
-            title={maximized ? 'Restaurar' : 'Maximizar'}
-            className="w-7 h-7 rounded flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
-          >
-            <Icon
-              icon={
-                maximized
-                  ? 'solar:minimize-square-minimalistic-bold-duotone'
-                  : 'solar:full-screen-square-bold-duotone'
-              }
-              className="w-[22px] h-[22px]"
-            />
-          </button>
+        <button
+          type="button"
+          onClick={() => void window.midgard.winMinimize()}
+          title="Minimizar"
+          className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+        >
+          <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <path d="M3.5 8.5h9" />
+          </svg>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => void window.midgard.winClose()}
-            title="Fechar"
-            className="w-7 h-7 rounded flex items-center justify-center text-white/55 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer active:scale-95"
-          >
-            <Icon icon="solar:close-square-bold-duotone" className="w-[22px] h-[22px]" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => void window.midgard.winMaximize()}
+          title={maximized ? 'Restaurar' : 'Maximizar'}
+          className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+        >
+          <svg viewBox="0 0 16 16" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+            <rect x="3" y="3" width="10" height="10" rx="1.5" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void window.midgard.winClose()}
+          title="Fechar"
+          className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-rose-400 hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+        >
+          <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
       </div>
     </div>
   );

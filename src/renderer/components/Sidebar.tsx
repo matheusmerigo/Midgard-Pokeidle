@@ -14,7 +14,7 @@ interface SidebarProps {
 
 const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: 'solar:chart-2-bold-duotone' },
-  { id: 'workspace', label: 'Workspace (Jogos)', icon: 'solar:widget-4-bold-duotone' },
+  { id: 'workspace', label: 'Workspace (Jogos)', icon: 'solar:layers-bold-duotone' },
   { id: 'accounts', label: 'Contas e Grupos', icon: 'solar:users-group-rounded-bold-duotone' },
 ];
 

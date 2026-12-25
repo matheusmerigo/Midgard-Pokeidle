@@ -3,6 +3,7 @@ import { Icon } from '@iconify/react';
 import type { AppSnapshot, Slot } from '../../shared/types';
 import { BroomIcon, type ConfirmRequest } from './ConfirmModal';
 import { GroupNameModal } from './GroupNameModal';
+import { getStreamIconClass } from './StreamModal';
 
 interface AccountsViewProps {
   snapshot: AppSnapshot;
@@ -245,7 +246,7 @@ export function AccountsView({
                           title="Arrastar para reordenar"
                           className="text-white/25 group-hover/row:text-white/55 cursor-grab active:cursor-grabbing shrink-0"
                         >
-                          <Icon icon="solar:hamburger-menu-bold-duotone" className="w-4 h-4" />
+                          <Icon icon="solar:grip-vertical-bold-duotone" className="w-4 h-4" />
                         </div>
 
                         <div className="min-w-0 flex-1 flex items-center gap-2.5">
@@ -354,10 +355,8 @@ export function AccountsView({
                     className="mg-btn-icon"
                   >
                     <Icon
-                      icon="solar:play-stream-bold-duotone"
-                      className={`w-[18px] h-[18px] ${
-                        slot.twitchEnabled || slot.kickEnabled ? 'text-purple-400' : 'text-white/45'
-                      }`}
+                      icon="solar:clapperboard-play-bold-duotone"
+                      className={`w-[18px] h-[18px] ${getStreamIconClass(slot.twitchEnabled, slot.kickEnabled)}`}
                     />
                   </button>
 

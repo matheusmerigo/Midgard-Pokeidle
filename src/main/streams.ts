@@ -43,6 +43,7 @@ export class StreamManager {
   private readonly targetUrls = new Map<string, string>();
   private readonly loadingKeys = new Set<string>();
   private readonly authCache = new Map<string, { twitch: boolean; kick: boolean }>();
+  private readonly authInflight = new Map<string, Promise<{ twitch: boolean; kick: boolean }>>();
   private readonly syncSeq = new Map<string, number>();
   private readonly liveChannelCache = new Map<'twitch' | 'kick', { key: string; url: string | null; at: number }>();
   private readonly liveResolveInflight = new Map<'twitch' | 'kick', Promise<string | null>>();
@@ -64,23 +65,34 @@ export class StreamManager {
   }
 
   async refreshAuth(slotId: string): Promise<{ twitch: boolean; kick: boolean }> {
-    const ses = session.fromPartition(this.opts.partitionOf(slotId));
-    const [twitchCookies, kickCookies] = await Promise.all([
-      ses.cookies.get({ url: 'https://www.twitch.tv' }).catch(() => []),
-      ses.cookies.get({ url: 'https://kick.com' }).catch(() => []),
-    ]);
-    const next = {
-      twitch: twitchCookies.some((c) => c.name === 'auth-token' && Boolean(c.value)),
-      kick: kickCookies.some(
-        (c) => (c.name === 'session_token' || c.name.startsWith('remember_web')) && Boolean(c.value),
-      ),
-    };
-    const prev = this.authCache.get(slotId);
-    this.authCache.set(slotId, next);
-    if (!prev || prev.twitch !== next.twitch || prev.kick !== next.kick) {
-      this.opts.onChange();
-    }
-    return next;
+    const existing = this.authInflight.get(slotId);
+    if (existing) return existing;
+
+    const job = (async () => {
+      const ses = session.fromPartition(this.opts.partitionOf(slotId));
+      const [twitchCookies, kickCookies] = await Promise.all([
+        ses.cookies.get({ url: 'https://www.twitch.tv' }).catch(() => []),
+        ses.cookies.get({ url: 'https://kick.com' }).catch(() => []),
+      ]);
+      const next = {
+        twitch: twitchCookies.some((c) => c.name === 'auth-token' && Boolean(c.value)),
+        kick: kickCookies.some(
+          (c) => (c.name === 'session_token' || c.name.startsWith('remember_web')) && Boolean(c.value),
+        ),
+      };
+      const prev = this.authCache.get(slotId);
+      this.authCache.set(slotId, next);
+      if (!prev || prev.twitch !== next.twitch || prev.kick !== next.kick) {
+        this.opts.onChange();
+      }
+      return next;
+    })().finally(() => {
+      if (this.authInflight.get(slotId) === job) {
+        this.authInflight.delete(slotId);
+      }
+    });
+    this.authInflight.set(slotId, job);
+    return job;
   }
 
   clearAuthCache(slotId: string): void {
@@ -210,14 +222,10 @@ export class StreamManager {
     const inflight = this.liveResolveInflight.get(platform);
     if (inflight) return inflight;
 
-    let chosen: string = list[0];
     const job = (async () => {
-      for (const candidate of list) {
-        if (await this.isChannelLive(platform, candidate)) {
-          chosen = candidate;
-          break;
-        }
-      }
+      const results = await Promise.all(list.map((candidate) => this.isChannelLive(platform, candidate)));
+      const liveIdx = results.findIndex(Boolean);
+      const chosen = liveIdx >= 0 ? list[liveIdx] : list[0];
       this.liveChannelCache.set(platform, { key: cacheKey, url: chosen, at: Date.now() });
       return chosen;
     })().finally(() => {
@@ -314,14 +322,12 @@ export class StreamManager {
     });
     created.webContents.setBackgroundThrottling(false);
     created.webContents.setAudioMuted(true);
-    created.webContents.setFrameRate(show ? 60 : 10);
 
     let hiddenCssKey: string | null = null;
     let hiddenCssGen = 0;
     const syncStreamHiddenCss = () => {
       if (created.isDestroyed() || created.webContents.isDestroyed()) return;
       const visible = created.isVisible();
-      created.webContents.setFrameRate(visible ? 60 : 10);
       if (!visible) {
         if (hiddenCssKey) return;
         const gen = ++hiddenCssGen;
@@ -469,6 +475,15 @@ export class StreamManager {
     void this.syncPlatform(id, 'kick', slot.kickEnabled);
   }
 
+  private revealWindow(win: BrowserWindow): void {
+    const bounds = win.getBounds();
+    if (bounds.width < 800 || bounds.height < 500) {
+      win.setSize(960, 580);
+    }
+    win.show();
+    win.focus();
+  }
+
   async openWindow(id: string, platform: 'twitch' | 'kick', overrideUrl?: string): Promise<void> {
     const slot = this.opts.getSlot(id);
     if (!slot) return;
@@ -480,41 +495,25 @@ export class StreamManager {
     const firstGlobal = (platform === 'twitch' ? settings.twitchChannels : settings.kickChannels)[0];
     const resolvedGlobal = firstGlobal ? this.normalizeChannelUrl(platform, firstGlobal) : null;
     const targetUrl = overrideUrl || (platform === 'twitch' ? slot.twitchUrl : slot.kickUrl) || resolvedGlobal || fallbackUrl;
+    const desiredUrl = !loggedIn && platform === 'twitch' ? 'https://www.twitch.tv/login' : targetUrl;
     const key = `${id}:${platform}`;
     const existing = this.windows.get(key);
 
-    if (!loggedIn) {
-      const loginUrl = platform === 'twitch' ? 'https://www.twitch.tv/login' : targetUrl;
-      if (!existing || existing.isDestroyed()) {
-        this.createWindow(id, platform, slot.name, loginUrl, true);
-        return;
-      }
-      if (platform === 'twitch' && this.targetUrls.get(key) !== loginUrl) {
-        this.targetUrls.set(key, loginUrl);
-        void existing.loadURL(loginUrl).catch(() => {});
-      }
-      const bounds = existing.getBounds();
-      if (bounds.width < 800 || bounds.height < 500) {
-        existing.setSize(960, 580);
-      }
-      existing.show();
-      existing.focus();
+    if (!existing || existing.isDestroyed()) {
+      this.createWindow(id, platform, slot.name, desiredUrl, true);
       return;
     }
 
-    if (!existing || existing.isDestroyed()) {
-      this.createWindow(id, platform, slot.name, targetUrl, true);
-    } else {
-      if (overrideUrl && this.targetUrls.get(key) !== overrideUrl) {
-        this.targetUrls.set(key, overrideUrl);
-        void existing.loadURL(overrideUrl).catch(() => {});
-      }
-      const bounds = existing.getBounds();
-      if (bounds.width < 800 || bounds.height < 500) {
-        existing.setSize(960, 580);
-      }
-      existing.show();
-      existing.focus();
+    const currentTarget = this.targetUrls.get(key);
+    const needsNavigate =
+      (!loggedIn && platform === 'twitch' && currentTarget !== desiredUrl) ||
+      (loggedIn &&
+        ((overrideUrl && currentTarget !== overrideUrl) ||
+          currentTarget === 'https://www.twitch.tv/login'));
+    if (needsNavigate) {
+      this.targetUrls.set(key, desiredUrl);
+      void existing.loadURL(desiredUrl).catch(() => {});
     }
+    this.revealWindow(existing);
   }
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, GridPreset, LayoutRect, Slot } from '../../shared/types';
 import type { ConfirmRequest } from './ConfirmModal';
+import { getStreamIconClass } from './StreamModal';
 
 function resolveGridDimensions(preset: GridPreset, count: number): { cols: number; rows: number } {
   const match = /^(\d+)x(\d+)$/.exec(preset);
@@ -217,10 +218,8 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
-                icon="solar:play-stream-bold-duotone"
-                className={`w-3.5 h-3.5 ${
-                  slot.twitchEnabled || slot.kickEnabled ? 'text-purple-400' : 'text-white/45'
-                }`}
+                icon="solar:clapperboard-play-bold-duotone"
+                className={`w-3.5 h-3.5 ${getStreamIconClass(slot.twitchEnabled, slot.kickEnabled)}`}
               />
             </button>
             <button

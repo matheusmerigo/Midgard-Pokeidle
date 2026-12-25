@@ -96,7 +96,7 @@ function PlatformRow({
           </span>
           <span title={loggedIn ? 'Sessão logada' : 'Sem login'} className="inline-flex items-center">
             <Icon
-              icon="solar:users-group-rounded-bold-duotone"
+              icon="solar:user-rounded-bold-duotone"
               className={`w-4 h-4 shrink-0 ${loggedIn ? 'text-emerald-400' : 'text-white/25'}`}
             />
           </span>
@@ -143,6 +143,17 @@ function PlatformRow({
   );
 }
 
+export function getStreamIconClass(
+  twitchEnabled?: boolean,
+  kickEnabled?: boolean,
+  inactiveClass = 'text-white/45',
+): string {
+  if (twitchEnabled && kickEnabled) return 'text-fuchsia-400';
+  if (twitchEnabled) return 'text-purple-400';
+  if (kickEnabled) return 'text-emerald-400';
+  return inactiveClass;
+}
+
 export function StreamModal({ slot, streamStatus, onSave, onTogglePlatform, onOpenWindow, onClose }: StreamModalProps) {
   const [twitchUrl, setTwitchUrl] = useState(slot.twitchUrl || '');
   const [twitchEnabled, setTwitchEnabled] = useState(Boolean(slot.twitchEnabled));
@@ -151,6 +162,10 @@ export function StreamModal({ slot, streamStatus, onSave, onTogglePlatform, onOp
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    setTwitchUrl(slot.twitchUrl || '');
+    setTwitchEnabled(Boolean(slot.twitchEnabled));
+    setKickUrl(slot.kickUrl || '');
+    setKickEnabled(Boolean(slot.kickEnabled));
     void window.midgard.refreshStreamAuth(slot.id);
   }, [slot.id]);
 
@@ -183,7 +198,10 @@ export function StreamModal({ slot, streamStatus, onSave, onTogglePlatform, onOp
       <div className="w-full max-w-md rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-hidden mg-pop-enter">
         <form id="midgard-stream-form" onSubmit={handleSubmit} className="p-5 space-y-3">
           <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center">
-            <Icon icon="solar:play-stream-bold-duotone" className="w-5 h-5 text-purple-400" />
+            <Icon
+              icon="solar:clapperboard-play-bold-duotone"
+              className={`w-5 h-5 ${getStreamIconClass(twitchEnabled, kickEnabled, 'text-fuchsia-400')}`}
+            />
           </div>
 
           <div className="text-center pb-1">
@@ -244,7 +262,9 @@ export function StreamModal({ slot, streamStatus, onSave, onTogglePlatform, onOp
           title="Fechar (Esc)"
           className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
         >
-          <Icon icon="solar:close-circle-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+          <svg viewBox="0 0 16 16" className="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
         </button>
 
         <button
@@ -257,7 +277,9 @@ export function StreamModal({ slot, streamStatus, onSave, onTogglePlatform, onOp
           {saving ? (
             <Icon icon="solar:refresh-bold-duotone" className="w-4 h-4 text-emerald-400 animate-spin" />
           ) : (
-            <Icon icon="solar:check-circle-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+            <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+            </svg>
           )}
         </button>
       </div>

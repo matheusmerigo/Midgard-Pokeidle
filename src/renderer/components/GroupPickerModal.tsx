@@ -78,7 +78,9 @@ export function GroupPickerModal({
         title="Fechar (Esc)"
         className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E] mg-pop-enter"
       >
-        <Icon icon="solar:close-circle-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+        <svg viewBox="0 0 16 16" className="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
       </button>
     </div>
   );

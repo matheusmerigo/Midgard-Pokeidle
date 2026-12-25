@@ -17,9 +17,13 @@ function SettingToggleButton({ checked, onClick, label }: { checked: boolean; on
       className="mg-btn-icon"
     >
       {checked ? (
-        <Icon icon="solar:check-circle-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+        <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+        </svg>
       ) : (
-        <Icon icon="solar:close-circle-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+        <svg viewBox="0 0 16 16" className="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
       )}
     </button>
   );
@@ -144,7 +148,9 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
             title="Diminuir 128 MB"
             className="mg-btn-icon"
           >
-            <Icon icon="solar:minus-circle-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+            <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M3.5 8h9" />
+            </svg>
           </button>
           <input
             type="number"
@@ -166,7 +172,9 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
             title="Aumentar 128 MB"
             className="mg-btn-icon"
           >
-            <Icon icon="solar:add-circle-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+            <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M8 3.5v9M3.5 8h9" />
+            </svg>
           </button>
         </div>
       </div>
@@ -174,7 +182,7 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
       <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 space-y-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
-            <Icon icon="solar:play-stream-bold-duotone" className="w-[18px] h-[18px] text-purple-400" />
+            <Icon icon="solar:clapperboard-play-bold-duotone" className="w-[18px] h-[18px] text-fuchsia-400" />
           </div>
           <div className="min-w-0">
             <div className="text-sm font-medium text-white">Canais de Stream (ordem de prioridade)</div>
