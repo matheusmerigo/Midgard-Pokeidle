@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { Store, cleanStreams, cleanUrl, normalizeStreamUrl, sanitizeSettingsPatch } from '../src/main/store';
+import { MAX_CACHE_CLEAN_MINUTES } from '../src/shared/types';
+
+function makeTempDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'midgard-store-test-'));
+}
+
+test('Store: async write cannot overwrite a newer flushSync revision', async (t) => {
+  const dir = makeTempDir();
+  try {
+    const store = new Store(dir);
+    store.update((cfg) => {
+      cfg.settings.memoryGuardMB = 100;
+    });
+
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const write = fs.promises.writeFile;
+    t.mock.method(fs.promises, 'writeFile', async (...args: Parameters<typeof write>) => {
+      await write(...args);
+      started.resolve();
+      await release.promise;
+    });
+    const internal = store as unknown as { writeAsync(): void; writeQueue: Promise<void> };
+    internal.writeAsync();
+    await started.promise;
+    try {
+      store.applyBackup(store.validateBackup({ settings: { memoryGuardMB: 200 } }));
+    } finally {
+      release.resolve();
+      await internal.writeQueue;
+    }
+    assert.deepEqual(fs.readdirSync(dir), ['midgard-config.json']);
+
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'midgard-config.json'), 'utf8')) as {
+      settings: { memoryGuardMB: number };
+    };
+    assert.equal(store.get().settings.memoryGuardMB, 200);
+    assert.equal(saved.settings.memoryGuardMB, 200);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store: failed import reschedules edits still waiting for debounce', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'error', () => {});
+  const dir = makeTempDir();
+  t.after(() => {
+    fs.rmSync(path.join(dir, 'midgard-config.json'), { force: true });
+    fs.rmdirSync(dir);
+  });
+  const store = new Store(dir);
+  store.update(cfg => { cfg.settings.memoryGuardMB = 123; });
+  const failure = t.mock.method(fs, 'renameSync', () => { throw new Error('busy'); });
+  assert.throws(() => store.applyBackup(store.validateBackup({ settings: { memoryGuardMB: 456 } })), /busy/);
+  failure.mock.restore();
+  assert.equal(store.get().settings.memoryGuardMB, 123);
+  t.mock.timers.tick(121);
+  await (store as unknown as { writeQueue: Promise<void> }).writeQueue;
+  const data = JSON.parse(fs.readFileSync(path.join(dir, 'midgard-config.json'), 'utf8'));
+  assert.equal(data.settings.memoryGuardMB, 123);
+});
+
+test('Store: malformed backups are rejected without losing existing slots', () => {
+  const dir = makeTempDir();
+  try {
+    const store = new Store(dir);
+    store.updateMemory((cfg) => {
+      cfg.slots.push({
+        id: 'slot-1',
+        groupId: 'default',
+        name: 'Main',
+        url: 'https://pokeidle.io',
+        running: true,
+        muted: false,
+        ecoMode: 'eco',
+        zoomFactor: 1,
+        focusZoomFactor: 1,
+      });
+    });
+
+    assert.throws(() => store.validateBackup(null));
+    assert.throws(() => store.validateBackup({ slots: 'invalid' }));
+    assert.throws(() => store.validateBackup({ groups: [] }));
+    assert.throws(() => store.validateBackup({ groups: [{ name: '' }] }));
+    assert.throws(() => store.validateBackup({ slots: [{ url: 'not-a-valid-url://??' }] }));
+    assert.throws(() => store.validateBackup({ settings: [] }));
+    for (const slot of [
+      { running: 'false' }, { muted: 1 }, { scripts: [{ enabled: 'true' }] },
+      { extensions: {} }, { streams: [{ platform: 'kick', enabled: 'false' }] },
+      { streams: [{ platform: 'kick', url: 'https://twitch.tv/foo' }] },
+    ]) assert.throws(() => store.validateBackup({ slots: [slot] }));
+    assert.throws(() => store.validateBackup({ settings: { closeToTray: 'false' } }));
+    assert.equal(store.get().slots.length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store: partial settings backup preserves existing enabled scripts and extensions', () => {
+  const dir = makeTempDir();
+  try {
+    const store = new Store(dir);
+    store.updateMemory((cfg) => {
+      cfg.slots.push({
+        id: 'slot-1',
+        groupId: 'default',
+        name: 'Main',
+        url: 'https://pokeidle.io',
+        running: true,
+        muted: false,
+        ecoMode: 'eco',
+        zoomFactor: 1,
+        extensions: [{ id: 'ext1', name: 'Ext', path: 'C:/ext', enabled: true }],
+        scripts: [{ id: 'scr1', name: 'Scr', path: 'C:/scr.js', enabled: true }],
+      });
+    });
+
+    const validated = store.validateBackup({ settings: { muteAll: true } });
+    assert.equal(validated.slots[0].extensions?.[0].enabled, true);
+    assert.equal(validated.slots[0].scripts?.[0].enabled, true);
+
+    const fullBackup = store.validateBackup({
+      slots: [
+        {
+          id: 'slot-2',
+          groupId: 'default',
+          name: 'Imported',
+          url: 'https://pokeidle.io',
+          running: true,
+          extensions: [{ id: 'ext2', name: 'Ext2', path: 'C:/ext2', enabled: true }],
+          scripts: [{ id: 'scr2', name: 'Scr2', path: 'C:/scr2.js', enabled: true }],
+        },
+      ],
+    });
+    assert.equal(fullBackup.slots[0].extensions?.[0].enabled, false);
+    assert.equal(fullBackup.slots[0].scripts?.[0].enabled, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store: legacy proxy slot is forced to running=false on load/import', () => {
+  const dir = makeTempDir();
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'midgard-config.json'),
+      JSON.stringify({
+        groups: [{ id: 'default', name: 'Principal' }],
+        slots: [
+          {
+            id: 'legacy-1',
+            groupId: 'default',
+            name: 'Legacy',
+            url: 'https://pokeidle.io',
+            running: true,
+            proxy: 'http://127.0.0.1:8080',
+          },
+        ],
+      }),
+      'utf8',
+    );
+    const store = new Store(dir);
+    assert.equal(store.get().slots[0].running, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store: sanitizeSettingsPatch enforces bounds and cleanStreams ensures unique IDs', () => {
+  const dir = makeTempDir();
+  try {
+    const store = new Store(dir);
+    const next = sanitizeSettingsPatch(store.get().settings, {
+      autoCacheCleanMinutes: 999_999,
+      memoryGuardMB: 50_000,
+      closeToTray: 'nope',
+      unknownKey: true,
+    });
+    assert.equal(next.autoCacheCleanMinutes, MAX_CACHE_CLEAN_MINUTES);
+    assert.equal(next.memoryGuardMB, 16_384);
+    assert.equal(next.closeToTray, store.get().settings.closeToTray);
+    assert.equal('unknownKey' in next, false);
+
+    const streams = cleanStreams([
+      { id: 'dup', platform: 'twitch', url: 'https://www.twitch.tv/foo', enabled: true },
+      { id: 'dup', platform: 'kick', url: 'https://kick.com/bar', enabled: true },
+    ]);
+    assert.equal(streams.length, 2);
+    assert.notEqual(streams[0].id, streams[1].id);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('URLs reject credentials and non-web schemes but preserve local ports', () => {
+  assert.equal(cleanUrl('localhost:8080/path'), 'https://localhost:8080/path');
+  assert.equal(cleanUrl('http://127.0.0.1:9000'), 'http://127.0.0.1:9000/');
+  for (const raw of ['mailto:user@example.org', 'javascript:alert(1)', 'file:///a', 'https://user:pass@example.org']) {
+    assert.equal(cleanUrl(raw), null);
+  }
+  assert.equal(normalizeStreamUrl('kick', 'https://kick.com:8080/foo'), '');
+});

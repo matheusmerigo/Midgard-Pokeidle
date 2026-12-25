@@ -1,3 +1,4 @@
+import { allowedPopup, allowedStorageOrigin, streamOrigin } from './origins';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, WebContentsView, nativeImage, net, powerMonitor, session, type NativeImage, type WebContents } from 'electron';
@@ -30,7 +31,7 @@ const WARMUP_MS = 60_000;
 const RECONNECT_BACKOFF_MS = [15_000, 30_000, 60_000];
 const RECONNECT_CHECK_INTERVAL_MS = 60_000;
 const RECONNECT_COOLDOWN_MS = 60_000;
-const CRASH_BACKOFF_MS = [2_500, 10_000, 30_000];
+const CRASH_BACKOFF_MS = [2_500, 10_000, 30_000] as const;
 const CRASH_WINDOW_MS = 120_000;
 const CRASH_MAX_IN_WINDOW = 5;
 
@@ -144,15 +145,8 @@ export function isHttpUrl(url: string): boolean {
 }
 
 function detectStreamPlatformUrl(rawUrl: string): { platform: StreamPlatform; url: string } | null {
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
-    if (host === 'twitch.tv') return { platform: 'twitch', url: rawUrl };
-    if (host === 'kick.com') return { platform: 'kick', url: rawUrl };
-    return null;
-  } catch {
-    return null;
-  }
+  const platform = streamOrigin(rawUrl);
+  return platform ? { platform, url: rawUrl } : null;
 }
 
 interface RuntimeEntry {
@@ -187,7 +181,7 @@ interface SlotsOptions {
   isMuted: (slot: Slot) => boolean;
   onChange: () => void;
   onFocus?: (id: string) => void;
-  onSnapshots?: (snapshots: Record<string, string>) => void;
+  onSnapshots?: (snapshots: Record<string, string | null>) => void;
   onOpenStreamFromGame?: (slotId: string, platform: StreamPlatform, url: string) => void;
   onLog: (type: ActivityLogItem['type'], slotName: string, message: string) => void;
 }
@@ -201,7 +195,7 @@ export class Slots {
   private readonly isMuted: (slot: Slot) => boolean;
   private readonly onChange: () => void;
   private readonly onFocus?: (id: string) => void;
-  private readonly onSnapshots?: (snapshots: Record<string, string>) => void;
+  private readonly onSnapshots?: (snapshots: Record<string, string | null>) => void;
   private readonly onOpenStreamFromGame?: (slotId: string, platform: StreamPlatform, url: string) => void;
   private readonly onLog: SlotsOptions['onLog'];
 
@@ -210,6 +204,7 @@ export class Slots {
   private reconnectCheckTimer: ReturnType<typeof setInterval> | null = null;
   private readonly resumeReloadTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private rects = new Map<string, LayoutRect>();
+  private readonly snapshotChanges = new Map<string, string | null>();
   private readonly snapshots = new Map<string, string>();
   private readonly loadedExtensions = new Map<string, Map<string, string>>();
   private readonly extensionSyncLocks = new Map<string, Promise<void>>();
@@ -256,6 +251,10 @@ export class Slots {
 
   clearSlotStreamAuth(id: string): void {
     this.streams.clearAuthCache(id);
+  }
+
+  resetStreamCrashState(slotId: string, streamId?: string): void {
+    this.streams.resetCrashState(slotId, streamId);
   }
 
   isRunning(id: string): boolean {
@@ -310,14 +309,54 @@ export class Slots {
     this.preparedPartitions.add(partition);
 
     const ses = session.fromPartition(partition);
-
-    ses.setPermissionRequestHandler((_wc, permission, done, details) => {
-      if (permission === 'notifications' && details && details.isMainFrame === false) {
-        return done(false);
+    const getSlotOrigin = (): string => {
+      const slot = this.getSlot(slotId);
+      if (!slot) return '';
+      try {
+        return new URL(slot.url).origin;
+      } catch {
+        return '';
       }
-      return done(ALLOWED_PERMISSIONS.has(permission));
+    };
+    const isAllowedPermission = (
+      permission: string,
+      requestingUrl: string,
+      isMainFrame = true,
+    ): boolean => {
+      if (!ALLOWED_PERMISSIONS.has(permission)) return false;
+      let reqOrigin = '';
+      try {
+        const parsed = new URL(requestingUrl);
+        reqOrigin = parsed.origin;
+      } catch {
+        return false;
+      }
+      const slotOrigin = getSlotOrigin();
+      const isSlotOrigin = Boolean(slotOrigin && reqOrigin === slotOrigin);
+      const isStreamHost = !!streamOrigin(requestingUrl);
+
+      if (permission === 'notifications') {
+        return isMainFrame !== false && isSlotOrigin;
+      }
+      if (permission === 'pointerLock' || permission === 'clipboard-sanitized-write' || permission === 'fullscreen') {
+        return isSlotOrigin || isStreamHost;
+      }
+      if (permission === 'storage-access' || permission === 'top-level-storage-access') {
+        return isSlotOrigin || isStreamHost || allowedStorageOrigin(reqOrigin);
+      }
+      return false;
+    };
+
+    ses.setPermissionRequestHandler((wc, permission, done, details) => {
+      const requestingUrl = details?.requestingUrl || wc?.getURL() || '';
+      const isMainFrame = details?.isMainFrame !== false;
+      return done(isAllowedPermission(permission, requestingUrl, isMainFrame));
     });
-    ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+    ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+      const targetUrl = requestingOrigin || details?.requestingUrl || wc?.getURL() || '';
+      const isMainFrame = details?.isMainFrame !== false;
+      return isAllowedPermission(permission, targetUrl, isMainFrame);
+    });
 
     // Eco mode blocks known trackers/ads and non-essential media/fonts while hidden.
     ses.webRequest.onBeforeRequest((details, callback) => {
@@ -350,8 +389,40 @@ export class Slots {
   }
 
   // [Extensions & Scripts]
-  clearSlotExtensionsCache(id: string): void {
-    this.loadedExtensions.delete(id);
+  async unloadSlotExtensions(id: string): Promise<void> {
+    const prev = this.extensionSyncLocks.get(id) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(() => {
+        const ses = session.fromPartition(partitionOf(id));
+        const tracked = this.loadedExtensions.get(id);
+        const idsToRemove = new Set<string>();
+        if (tracked) {
+          for (const extId of tracked.values()) idsToRemove.add(extId);
+        }
+        try {
+          for (const ext of ses.extensions.getAllExtensions()) {
+            idsToRemove.add(ext.id);
+          }
+        } catch {
+          // Ignore if session extensions API is unavailable.
+        }
+        for (const extId of idsToRemove) {
+          try {
+            ses.extensions.removeExtension(extId);
+          } catch {
+            // Ignore already removed extension.
+          }
+        }
+        this.loadedExtensions.delete(id);
+      })
+      .finally(() => {
+        if (this.extensionSyncLocks.get(id) === next) {
+          this.extensionSyncLocks.delete(id);
+        }
+      });
+    this.extensionSyncLocks.set(id, next);
+    return next;
   }
 
   async syncExtensions(id: string): Promise<void> {
@@ -500,6 +571,8 @@ export class Slots {
         this.onOpenStreamFromGame(id, streamMatch.platform, streamMatch.url);
         return { action: 'deny' };
       }
+      const currentSlot = this.getSlot(id);
+      if (!currentSlot || !allowedPopup(url, currentSlot.url)) return { action: 'deny' };
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -508,6 +581,7 @@ export class Slots {
           autoHideMenuBar: true,
           backgroundColor: VIEW_BACKGROUND,
           webPreferences: {
+            partition,
             sandbox: true,
             contextIsolation: true,
             nodeIntegration: false,
@@ -600,7 +674,7 @@ export class Slots {
         this.onChange();
         return;
       }
-      const delay = CRASH_BACKOFF_MS[Math.min(rt.crashTimestamps.length - 1, CRASH_BACKOFF_MS.length - 1)];
+      const delay = CRASH_BACKOFF_MS[Math.min(rt.crashTimestamps.length - 1, CRASH_BACKOFF_MS.length - 1)] ?? CRASH_BACKOFF_MS[0];
       this.onLog('crash', slot.name, `Processo travou; recarregando em ${Math.round(delay / 1000)}s`);
       this.onChange();
       if (!rt.crashReloadTimer) {
@@ -643,7 +717,10 @@ export class Slots {
     }
     this.runtimes.delete(id);
     this.rects.delete(id);
-    if (this.snapshots.delete(id)) this.emitSnapshots();
+    if (this.snapshots.delete(id)) {
+      this.snapshotChanges.set(id, null);
+      this.emitSnapshots();
+    }
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(rt.view);
     if (!rt.view.webContents.isDestroyed()) {
       rt.view.webContents.removeAllListeners();
@@ -712,7 +789,7 @@ export class Slots {
 
   private scheduleReconnect(id: string, rt: RuntimeEntry, reason: string): void {
     if (rt.reconnectTimer || this.runtimes.get(id) !== rt) return;
-    const delay = RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)];
+    const delay = RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)] ?? RECONNECT_COOLDOWN_MS;
     rt.reconnectAttempts += 1;
     rt.reconnectTimer = setTimeout(() => {
       rt.reconnectTimer = null;
@@ -932,6 +1009,12 @@ export class Slots {
   }
 
   private emitSnapshots(): void {
+    if (!this.snapshotChanges.size) return;
+    this.onSnapshots?.(Object.fromEntries(this.snapshotChanges));
+    this.snapshotChanges.clear();
+  }
+
+  replaySnapshots(): void {
     this.onSnapshots?.(Object.fromEntries(this.snapshots));
   }
 
@@ -948,7 +1031,10 @@ export class Slots {
         const bounds = rt.view.getBounds();
         rt.snapW = bounds.width;
         rt.snapH = bounds.height;
-        this.snapshots.set(id, dataUrl);
+        if (this.snapshots.get(id) !== dataUrl) {
+          this.snapshots.set(id, dataUrl);
+          this.snapshotChanges.set(id, dataUrl);
+        }
         if (emit) this.emitSnapshots();
         const rect = this.rects.get(id);
         if (
@@ -1042,6 +1128,7 @@ export class Slots {
         const current = this.rects.get(id);
         if (!rt || !current || !current.ecoPaused || rt.loading || rt.warming || rt.view.webContents.isDestroyed()) continue;
 
+        const stillCurrent = () => this.runtimes.get(id) === rt && !rt.view.webContents.isDestroyed();
         rt.view.webContents.setBackgroundThrottling(false);
         this.syncViewBounds(rt, current);
         if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) {
@@ -1050,6 +1137,7 @@ export class Slots {
         }
         rt.view.setVisible(true);
         await new Promise((r) => setTimeout(r, 250));
+        if (!stillCurrent()) continue;
         if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) {
           if (!this.hostVisible || !this.rects.get(id)) {
             rt.visible = false;
@@ -1059,12 +1147,15 @@ export class Slots {
           continue;
         }
         let ok = await this.captureViewImage(id, rt, current.width, false);
+        if (!stillCurrent()) continue;
         if (!ok && this.hostVisible && this.rects.get(id)?.ecoPaused) {
           await new Promise((r) => setTimeout(r, 250));
+          if (!stillCurrent()) continue;
           if (this.hostVisible && this.rects.get(id)?.ecoPaused) {
             ok = await this.captureViewImage(id, rt, current.width, false);
           }
         }
+        if (!stillCurrent()) continue;
         if (ok) updated = true;
 
         const after = this.rects.get(id);

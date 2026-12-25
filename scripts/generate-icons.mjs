@@ -44,6 +44,7 @@ const lines = [
 for (const [prefix, names] of Object.entries(used)) {
   const source = collections[prefix];
   const icons = {};
+  const aliases = {};
   const missing = [];
   for (const name of [...names].sort()) {
     const data = source.icons[name];
@@ -53,7 +54,7 @@ for (const [prefix, names] of Object.entries(used)) {
       const alias = source.aliases[name];
       if (source.icons[alias.parent]) {
         icons[alias.parent] = source.icons[alias.parent];
-        icons[name] = alias;
+        aliases[name] = alias;
       } else {
         missing.push(name);
       }
@@ -69,6 +70,7 @@ for (const [prefix, names] of Object.entries(used)) {
     width: source.width ?? 24,
     height: source.height ?? 24,
     icons,
+    ...(Object.keys(aliases).length > 0 ? { aliases } : {}),
   };
   lines.push(`addCollection(${JSON.stringify(subset)});`);
 }

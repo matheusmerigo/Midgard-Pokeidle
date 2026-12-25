@@ -3,19 +3,38 @@ import { Icon } from '@iconify/react';
 import {
   MAX_STREAMS_PER_SLOT,
   type HubSnapshot,
+  type LoginPlatform,
   type StreamHubSelection,
   type StreamItemStatus,
   type StreamPlatform,
 } from '../../shared/types';
-import { Select } from './Select';
+import { GoogleIcon } from './GoogleIcon';
 import logoUrl from '../../../assets/logo.png';
+
+const statusLabels: Record<StreamItemStatus['state'], string> = {
+  off: 'Desativada',
+  'waiting-account': 'Aguardando conta',
+  loading: 'Carregando',
+  watching: 'Reproduzindo',
+  buffering: 'Aguardando vídeo',
+  paused: 'Pausada',
+  'crash-paused': 'Falhas repetidas · clique no canal para retomar',
+  'no-channel': 'Indisponível',
+};
 
 function getStatusDotClass(item: StreamItemStatus): string {
   if (item.state === 'watching') return 'bg-emerald-400';
-  if (item.state === 'loading') return 'bg-sky-400 animate-pulse';
+  if (item.state === 'crash-paused') return 'bg-rose-400';
+  if (item.state === 'loading' || item.state === 'buffering') return 'bg-sky-400 animate-pulse';
   if (item.state === 'no-channel') return 'bg-amber-400';
   return 'bg-white/25';
 }
+
+const loginDetails: Record<LoginPlatform, { label: string; icon: string; color: string }> = {
+  google: { label: 'Google', icon: 'solar:user-circle-bold-duotone', color: 'text-sky-400' },
+  kick: { label: 'Kick', icon: 'ri:kick-fill', color: 'text-emerald-400' },
+  twitch: { label: 'Twitch', icon: 'ri:twitch-fill', color: 'text-purple-400' },
+};
 
 interface StreamHubViewProps {
   initialSlotId: string;
@@ -31,20 +50,21 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    void window.midgard.getSnapshot().then(setSnapshot);
-    const offState = window.midgard.onState(setSnapshot);
-    const offMax = window.midgard.onStreamHubMaximized(setMaximized);
-    const offFocus = window.midgard.onStreamHubFocus((payload) => {
+    void window.midgardHub.getSnapshot().then(setSnapshot);
+    const offState = window.midgardHub.onState(setSnapshot);
+    const offMax = window.midgardHub.onStreamHubMaximized(setMaximized);
+    const offFocus = window.midgardHub.onStreamHubFocus((payload) => {
       setSlotId(payload.slotId);
       setSelection(payload.selection ?? null);
-      if (payload.selection?.kind === 'login') {
+      if (payload.selection?.kind === 'login' && payload.selection.platform !== 'google') {
         setTab(payload.selection.platform);
         setInputPlatform(payload.selection.platform);
       }
-      void window.midgard.refreshStreamAuth(payload.slotId);
+      void window.midgardHub.refreshStreamAuth(payload.slotId);
     });
     return () => {
       offState();
@@ -54,7 +74,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
   }, []);
 
   useEffect(() => {
-    if (slotId) void window.midgard.refreshStreamAuth(slotId);
+    if (slotId) void window.midgardHub.refreshStreamAuth(slotId);
   }, [slotId]);
 
   const activeSlot = snapshot?.slots.find((s) => s.id === slotId) ?? snapshot?.slots[0] ?? null;
@@ -80,23 +100,32 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
     }
   }, [activeStreamItem?.id, activeStreamItem?.platform]);
 
+  useEffect(() => {
+    if (!accountPickerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountPickerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [accountPickerOpen]);
+
   const syncStageBounds = useCallback(() => {
-    if (!effectiveSlotId || !selection || !stageRef.current) {
-      void window.midgard.setStreamHubView(null, null, null);
+    if (accountPickerOpen || !effectiveSlotId || !selection || !stageRef.current) {
+      void window.midgardHub.setStreamHubView(null, null, null);
       return;
     }
     const box = stageRef.current.getBoundingClientRect();
     if (box.width < 2 || box.height < 2) {
-      void window.midgard.setStreamHubView(null, null, null);
+      void window.midgardHub.setStreamHubView(null, null, null);
       return;
     }
-    void window.midgard.setStreamHubView(effectiveSlotId, selection, {
+    void window.midgardHub.setStreamHubView(effectiveSlotId, selection, {
       x: box.left,
       y: box.top,
       width: box.width,
       height: box.height,
     });
-  }, [effectiveSlotId, selection]);
+  }, [accountPickerOpen, effectiveSlotId, selection, activeStreamItem?.hasView]);
 
   useEffect(() => {
     syncStageBounds();
@@ -122,7 +151,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
 
   useEffect(() => {
     return () => {
-      void window.midgard.setStreamHubView(null, null, null);
+      void window.midgardHub.setStreamHubView(null, null, null);
     };
   }, []);
 
@@ -140,7 +169,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
     setErrorMsg('');
     setSubmitting(true);
     try {
-      const res = await window.midgard.addSlotStream(effectiveSlotId, inputPlatform, channelInput);
+      const res = await window.midgardHub.addSlotStream(effectiveSlotId, inputPlatform, channelInput);
       if (res.error) {
         setErrorMsg(res.error);
         return;
@@ -155,11 +184,11 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
     }
   };
 
+  const googleLoggedIn = Boolean(streamStatus?.googleSessionDetected);
   const twitchLoggedIn = Boolean(streamStatus?.twitchLoggedIn);
   const twitchUser = streamStatus?.twitchUser;
   const kickLoggedIn = Boolean(streamStatus?.kickLoggedIn);
   const kickUser = streamStatus?.kickUser;
-  const accountOptions = snapshot.slots.map((s) => ({ value: s.id, label: s.name }));
 
   return (
     <div
@@ -169,18 +198,38 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
     >
       {/* Top Bar */}
       <div className="h-8 shrink-0 flex items-center justify-between gap-2 select-none app-drag">
-        <div className="flex items-center gap-2.5 pl-[11px] shrink-0">
+        <div className="flex items-center pl-[11px] shrink-0">
           <img src={logoUrl} alt="Midgard" className="h-[18px] w-auto object-contain" />
-          <span className="text-white/20 text-xs">·</span>
-          <span className="text-xs font-medium text-white/80">Lives</span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 app-no-drag">
           <button
             type="button"
             disabled={!effectiveSlotId}
+            onClick={() => setSelection({ kind: 'login', platform: 'google' })}
+            className={`h-8 px-2.5 rounded-md bg-[#1A1A1A] border hover:bg-[#242424] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
+              selection?.kind === 'login' && selection.platform === 'google'
+                ? 'border-white/25 bg-[#222222]'
+                : 'border-white/[0.08] hover:border-white/[0.16]'
+            }`}
+          >
+            <GoogleIcon colored={googleLoggedIn} className="w-3.5 h-3.5" />
+            <span className="text-white/85">Google</span>
+            <Icon
+              icon={googleLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
+              className={`w-3.5 h-3.5 ${googleLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
+            />
+          </button>
+
+          <button
+            type="button"
+            disabled={!effectiveSlotId}
             onClick={() => setSelection({ kind: 'login', platform: 'twitch' })}
-            className="h-8 px-2.5 rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] hover:border-white/[0.16] text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            className={`h-8 px-2.5 rounded-md bg-[#1A1A1A] border hover:bg-[#242424] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
+              selection?.kind === 'login' && selection.platform === 'twitch'
+                ? 'border-purple-400/40 bg-[#222222]'
+                : 'border-white/[0.08] hover:border-white/[0.16]'
+            }`}
           >
             <Icon icon="ri:twitch-fill" className="w-3.5 h-3.5 text-purple-400" />
             <span className="text-white/85">Twitch</span>
@@ -194,7 +243,11 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
             type="button"
             disabled={!effectiveSlotId}
             onClick={() => setSelection({ kind: 'login', platform: 'kick' })}
-            className="h-8 px-2.5 rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] hover:border-white/[0.16] text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            className={`h-8 px-2.5 rounded-md bg-[#1A1A1A] border hover:bg-[#242424] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
+              selection?.kind === 'login' && selection.platform === 'kick'
+                ? 'border-emerald-400/40 bg-[#222222]'
+                : 'border-white/[0.08] hover:border-white/[0.16]'
+            }`}
           >
             <Icon icon="ri:kick-fill" className="w-3.5 h-3.5 text-emerald-400" />
             <span className="text-white/85">Kick</span>
@@ -208,7 +261,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
 
           <button
             type="button"
-            onClick={() => void window.midgard.streamHubMinimize()}
+            onClick={() => void window.midgardHub.streamHubMinimize()}
             className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
           >
             <Icon icon="solar:minus-bold-duotone" className="w-4 h-4" />
@@ -216,7 +269,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
 
           <button
             type="button"
-            onClick={() => void window.midgard.streamHubMaximize()}
+            onClick={() => void window.midgardHub.streamHubMaximize()}
             className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
           >
             <Icon
@@ -227,7 +280,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
 
           <button
             type="button"
-            onClick={() => void window.midgard.streamHubClose()}
+            onClick={() => void window.midgardHub.streamHubClose()}
             className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-rose-400 hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
           >
             <Icon icon="solar:close-bold-duotone" className="w-4 h-4" />
@@ -251,17 +304,14 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
               <span className="text-[11px] font-medium text-white/45 tabular-nums">
                 {items.length}/{MAX_STREAMS_PER_SLOT}
               </span>
-              {accountOptions.length > 0 && effectiveSlotId && (
-                <Select
-                  value={effectiveSlotId}
-                  options={accountOptions}
-                  onChange={(nextId) => {
-                    setSlotId(nextId);
-                    setSelection(null);
-                  }}
-                  icon="solar:users-group-rounded-bold-duotone"
-                  align="right"
-                />
+              {snapshot.slots.length > 0 && effectiveSlotId && (
+                <button
+                  type="button"
+                  onClick={() => setAccountPickerOpen(true)}
+                  className="h-7 w-7 rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] hover:border-white/[0.16] flex items-center justify-center text-white/75 hover:text-white transition-colors cursor-pointer active:scale-95"
+                >
+                  <Icon icon="solar:users-group-rounded-bold-duotone" className="w-4 h-4" />
+                </button>
               )}
             </div>
           </div>
@@ -312,11 +362,12 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                     <button
                       type="button"
                       onClick={() => {
-                        if (!item.enabled && effectiveSlotId) {
-                          void window.midgard.toggleSlotStream(effectiveSlotId, item.id, true);
+                        if ((!item.enabled || item.state === 'crash-paused') && effectiveSlotId) {
+                          void window.midgardHub.toggleSlotStream(effectiveSlotId, item.id, true);
                         }
                         setSelection({ kind: 'stream', streamId: item.id });
                       }}
+                      title={statusLabels[item.state]}
                       className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                     >
                       <div className="relative h-7 w-7 shrink-0">
@@ -349,7 +400,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                       <button
                         type="button"
                         onClick={() =>
-                          effectiveSlotId && void window.midgard.toggleSlotStream(effectiveSlotId, item.id)
+                          effectiveSlotId && void window.midgardHub.toggleSlotStream(effectiveSlotId, item.id)
                         }
                         className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                       >
@@ -362,7 +413,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                       <button
                         type="button"
                         onClick={() =>
-                          effectiveSlotId && void window.midgard.removeSlotStream(effectiveSlotId, item.id)
+                          effectiveSlotId && void window.midgardHub.removeSlotStream(effectiveSlotId, item.id)
                         }
                         className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/45 hover:text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                       >
@@ -392,21 +443,21 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => void window.midgard.controlStreamHubView(effectiveSlotId, selection, 'back')}
+                    onClick={() => void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'back')}
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:alt-arrow-left-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => void window.midgard.controlStreamHubView(effectiveSlotId, selection, 'reload')}
+                    onClick={() => void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'reload')}
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:restart-bold-duotone" className="w-3.5 h-3.5 text-sky-400" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => void window.midgard.controlStreamHubView(effectiveSlotId, selection, 'home')}
+                    onClick={() => void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'home')}
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:home-2-bold-duotone" className="w-3.5 h-3.5" />
@@ -414,21 +465,21 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                 </div>
 
                 <div className="flex-1 min-w-0 h-6 rounded bg-[#0A0A0A] border border-white/[0.06] px-2.5 flex items-center gap-2 text-xs">
-                  <Icon
-                    icon={
-                      (selection.kind === 'login' ? selection.platform : activeStreamItem?.platform) === 'kick'
-                        ? 'ri:kick-fill'
-                        : 'ri:twitch-fill'
-                    }
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      (selection.kind === 'login' ? selection.platform : activeStreamItem?.platform) === 'kick'
-                        ? 'text-emerald-400'
-                        : 'text-purple-400'
-                    }`}
-                  />
+                  {selection.kind === 'login' && selection.platform === 'google' ? (
+                    <GoogleIcon colored={googleLoggedIn} className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Icon
+                      icon={selection.kind === 'login'
+                        ? loginDetails[selection.platform].icon
+                        : loginDetails[activeStreamItem?.platform ?? 'twitch'].icon}
+                      className={`w-3.5 h-3.5 shrink-0 ${selection.kind === 'login'
+                        ? loginDetails[selection.platform].color
+                        : loginDetails[activeStreamItem?.platform ?? 'twitch'].color}`}
+                    />
+                  )}
                   <span className="text-white/80 font-medium truncate">
                     {selection.kind === 'login'
-                      ? `${selection.platform === 'twitch' ? 'Twitch' : 'Kick'} · ${activeSlot?.name}`
+                      ? `${loginDetails[selection.platform].label} · ${activeSlot?.name}`
                       : `${activeStreamItem?.channel || 'Live'} · ${activeSlot?.name}`}
                   </span>
                 </div>
@@ -436,7 +487,9 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                 <div className="flex items-center gap-1.5 shrink-0">
                   {selection.kind === 'stream' && (
                     <span className="text-[11px] text-white/40 hidden sm:inline">
-                      160p · Silenciada
+                      {activeStreamItem && statusLabels[activeStreamItem.state]}
+                      {activeStreamItem?.videoHeight ? ` · ${activeStreamItem.videoHeight}p` : ''}
+                      {activeStreamItem?.hasView && ' · Silenciada'}
                     </span>
                   )}
                   <button
@@ -452,18 +505,38 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
             </>
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto flex items-center justify-center p-6">
-              <div className="w-full max-w-lg space-y-5">
+              <div className="w-full max-w-2xl space-y-5">
                 <div className="text-center space-y-1.5">
                   <div className="mx-auto h-10 w-10 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center">
-                    <Icon icon="solar:tv-bold-duotone" className="w-5 h-5 text-fuchsia-400" />
+                    <Icon icon="solar:paperclip-bold-duotone" className="w-5 h-5 text-sky-400" />
                   </div>
-                  <h2 className="text-base font-semibold text-white">Conecte a sua Twitch ou Kick</h2>
-                  <p className="text-xs text-white/50">
-                    O bônus de live conta pela sessão isolada desta conta ({activeSlot?.name ?? 'Conta'}).
-                  </p>
+                  <h2 className="text-base font-semibold text-white">Central de Conexões</h2>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <button
+                    type="button"
+                    disabled={!effectiveSlotId}
+                    onClick={() => setSelection({ kind: 'login', platform: 'google' })}
+                    className="rounded-md bg-[#0A0A0A] border border-white/[0.08] hover:border-sky-400/40 hover:bg-[#1A1A1A] p-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="h-9 w-9 rounded-md bg-white/[0.06] border border-white/[0.1] flex items-center justify-center shrink-0">
+                      <GoogleIcon colored={googleLoggedIn} className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-white flex items-center gap-1.5">
+                        Google
+                        <Icon
+                          icon={googleLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
+                          className={`w-3.5 h-3.5 ${googleLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
+                        />
+                      </div>
+                      <div className="text-[11px] text-white/45 truncate">
+                        {googleLoggedIn ? 'Sessão conectada' : 'Entrar no Google'}
+                      </div>
+                    </div>
+                  </button>
+
                   <button
                     type="button"
                     disabled={!effectiveSlotId}
@@ -475,7 +548,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-medium text-white flex items-center gap-1.5">
-                        Conectar Twitch
+                        Twitch
                         <Icon
                           icon={twitchLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
                           className={`w-3.5 h-3.5 ${twitchLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
@@ -484,9 +557,9 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                       <div className="text-[11px] text-white/45 truncate">
                         {twitchLoggedIn
                           ? twitchUser
-                            ? `Conectado como @${twitchUser.replace(/^@/, '')}`
+                            ? `@${twitchUser.replace(/^@/, '')}`
                             : 'Sessão conectada'
-                          : 'Entrar na conta Twitch'}
+                          : 'Entrar na Twitch'}
                       </div>
                     </div>
                   </button>
@@ -502,7 +575,7 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-medium text-white flex items-center gap-1.5">
-                        Conectar Kick
+                        Kick
                         <Icon
                           icon={kickLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
                           className={`w-3.5 h-3.5 ${kickLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
@@ -511,19 +584,15 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
                       <div className="text-[11px] text-white/45 truncate">
                         {kickLoggedIn
                           ? kickUser
-                            ? `Conectado como @${kickUser.replace(/^@/, '')}`
+                            ? `@${kickUser.replace(/^@/, '')}`
                             : 'Sessão conectada'
-                          : 'Entrar na conta Kick'}
+                          : 'Entrar na Kick'}
                       </div>
                     </div>
                   </button>
                 </div>
 
-                <div className="flex items-center gap-3 text-[11px] text-white/35">
-                  <div className="h-px flex-1 bg-white/[0.06]" />
-                  <span>depois, abra uma live</span>
-                  <div className="h-px flex-1 bg-white/[0.06]" />
-                </div>
+                <div className="h-px bg-white/[0.06]" />
 
                 <form onSubmit={handleAddStream} className="space-y-2.5">
                   <div className="grid grid-cols-2 gap-1.5 bg-[#0A0A0A] border border-white/[0.06] rounded-md p-1">
@@ -572,16 +641,68 @@ export function StreamHubView({ initialSlotId }: StreamHubViewProps) {
 
                   {errorMsg && <p className="text-[11px] text-rose-400">{errorMsg}</p>}
                 </form>
-
-                <div className="text-center space-y-1 text-[11px] text-white/40 pt-1">
-                  <p>Clicou numa live dentro do jogo? Ela abre aqui sozinha.</p>
-                  <p>Fechar esta janela não para as lives: elas continuam tocando em 2º plano enquanto a conta estiver ligada.</p>
-                </div>
               </div>
             </div>
           )}
         </section>
       </div>
+
+      {accountPickerOpen && (
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setAccountPickerOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
+        >
+          <div className="w-full max-w-sm rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-hidden mg-pop-enter p-3">
+            <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-3">
+              <Icon icon="solar:users-group-rounded-bold-duotone" className="w-5 h-5 text-white/75" />
+            </div>
+            <div className={`grid ${snapshot.slots.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2 max-h-72 overflow-y-auto`}>
+              {snapshot.slots.map((s) => {
+                const active = s.id === effectiveSlotId;
+                const status = snapshot.streamStatus[s.id];
+                const connected = Boolean(
+                  status?.googleSessionDetected ||
+                    status?.twitchLoggedIn ||
+                    status?.kickLoggedIn ||
+                    status?.items.some((it) => it.enabled),
+                );
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setSlotId(s.id);
+                      setSelection(null);
+                      setAccountPickerOpen(false);
+                    }}
+                    className={`h-12 rounded-md border px-3 flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-95 ${
+                      active
+                        ? 'bg-[#242424] border-white/[0.28] text-white'
+                        : 'bg-[#1A1A1A] border-white/[0.06] text-white/70 hover:bg-[#222222] hover:border-white/[0.14] hover:text-white'
+                    }`}
+                  >
+                    <span className="text-xs font-medium truncate">{s.name}</span>
+                    <Icon
+                      icon={connected ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
+                      className={`w-3.5 h-3.5 shrink-0 ${connected ? 'text-sky-400' : 'text-white/30'}`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setAccountPickerOpen(false)}
+            className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E] mg-pop-enter"
+          >
+            <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

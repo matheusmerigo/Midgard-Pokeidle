@@ -7,6 +7,7 @@ interface SidebarProps {
   activePage: NavPage;
   activeSlot: Slot | null;
   onNavigate: (page: NavPage) => void;
+  onAddAccount: () => void;
   onOpenGroupPicker: () => void;
   onOpenGridPicker: () => void;
   onOpenCacheClean: () => void;
@@ -21,7 +22,7 @@ const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
 
 const ECO_ORDER: EcoMode[] = ['normal', 'eco'];
 
-export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGroupPicker, onOpenGridPicker, onOpenCacheClean, onRequestConfirm }: SidebarProps) {
+export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onAddAccount, onOpenGroupPicker, onOpenGridPicker, onOpenCacheClean, onRequestConfirm }: SidebarProps) {
   const isGroupScope = activePage !== 'workspace' || snapshot.ui.viewMode === 'grid';
   const groupSlots =
     snapshot.groups.length === 0
@@ -223,10 +224,19 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onOpenGr
 
               <button
                 type="button"
-                onClick={onOpenGroupPicker}
-                className="w-10 h-10 rounded-md text-white/40 hover:text-white/85 hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                aria-label="Criar conta"
+                onClick={onAddAccount}
+                className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
               >
-                <Icon icon="solar:users-group-two-rounded-bold-duotone" className="w-[18px] h-[18px]" />
+                <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenGroupPicker}
+                className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+              >
+                <Icon icon="solar:flag-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
               </button>
 
               <button

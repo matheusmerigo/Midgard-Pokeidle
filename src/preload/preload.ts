@@ -20,7 +20,7 @@ export interface MidgardApi {
   getSnapshot: () => Promise<AppSnapshot>;
   onState: (callback: (snapshot: AppSnapshot) => void) => () => void;
   onMetrics: (callback: (metrics: MetricsUpdate) => void) => () => void;
-  onSnapshots: (callback: (snapshots: Record<string, string>) => void) => () => void;
+  onSnapshots: (callback: (snapshots: Record<string, string | null>) => void) => () => void;
   setUi: (
     patch: Partial<{
       activePage: NavPage;
@@ -116,7 +116,7 @@ const api: MidgardApi = {
     return () => ipcRenderer.removeListener('midgard:metrics', handler);
   },
   onSnapshots: (callback) => {
-    const handler = (_event: Electron.IpcRendererEvent, snapshots: Record<string, string>) => callback(snapshots);
+    const handler = (_event: Electron.IpcRendererEvent, snapshots: Record<string, string | null>) => callback(snapshots);
     ipcRenderer.on('midgard:snapshots', handler);
     return () => ipcRenderer.removeListener('midgard:snapshots', handler);
   },

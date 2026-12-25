@@ -50,7 +50,15 @@ export function App() {
     void window.midgard.getSnapshot().then(applySnapshot);
     const offState = window.midgard.onState(applySnapshot);
     const offMetrics = window.midgard.onMetrics(setMetrics);
-    const offSnaps = window.midgard.onSnapshots(setEcoSnapshots);
+    const offSnaps = window.midgard.onSnapshots((changes) => {
+      setEcoSnapshots((prev) => {
+        const next = { ...prev, ...changes };
+        for (const [id, image] of Object.entries(changes)) {
+          if (image === null) delete next[id];
+        }
+        return next as Record<string, string>;
+      });
+    });
     const offMax = window.midgard.onMaximized(setMaximized);
     return () => {
       offState();
@@ -136,6 +144,7 @@ export function App() {
           activePage={snapshot.ui.activePage}
           activeSlot={activeSlot}
           onNavigate={navigate}
+          onAddAccount={openAddModal}
           onOpenGroupPicker={() => setGroupModalOpen(true)}
           onOpenGridPicker={() => setGridModalOpen(true)}
           onOpenCacheClean={() => setCacheModalOpen(true)}
@@ -175,7 +184,6 @@ export function App() {
               {snapshot.ui.activePage === 'accounts' && (
                 <AccountsView
                   snapshot={snapshot}
-                  onAddAccount={openAddModal}
                   onEditAccount={openEditModal}
                   onOpenStream={(slot) => void window.midgard.openStreamHub(slot.id)}
                   onOpenExtensions={setExtensionsSlot}

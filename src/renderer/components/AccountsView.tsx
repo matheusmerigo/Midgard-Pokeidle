@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, Slot } from '../../shared/types';
 import { BroomIcon, type ConfirmRequest } from './ConfirmModal';
 import { GroupNameModal } from './GroupNameModal';
-import { getStreamIconClass } from '../streamHelpers';
+import { getConnectionsIconClass, hasSlotConnection } from '../streamHelpers';
 import { useSlotMetrics } from '../metricsStore';
 import type { SlotMetrics } from '../../shared/types';
 
@@ -26,7 +26,6 @@ function SlotMetricsBadge({ slotId, fallback }: { slotId: string; fallback: Slot
 
 interface AccountsViewProps {
   snapshot: AppSnapshot;
-  onAddAccount: () => void;
   onEditAccount: (slot: Slot) => void;
   onOpenStream: (slot: Slot) => void;
   onOpenExtensions: (slot: Slot) => void;
@@ -37,7 +36,6 @@ interface AccountsViewProps {
 
 export function AccountsView({
   snapshot,
-  onAddAccount,
   onEditAccount,
   onOpenStream,
   onOpenExtensions,
@@ -50,6 +48,19 @@ export function AccountsView({
   const [editingGroupName, setEditingGroupName] = useState('');
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [menuSlotId, setMenuSlotId] = useState<string | null>(null);
+
+  const menuSlot = menuSlotId ? snapshot.slots.find((s) => s.id === menuSlotId) ?? null : null;
+  const menuSlotRunning = menuSlot ? Boolean(snapshot.runtime[menuSlot.id]) : false;
+
+  useEffect(() => {
+    if (!menuSlotId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuSlotId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuSlotId]);
 
   const groupSlots =
     snapshot.groups.length === 0
@@ -105,8 +116,8 @@ export function AccountsView({
                 }`}
               >
                 <Icon
-                  icon="solar:users-group-two-rounded-bold-duotone"
-                  className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-white/40'}`}
+                  icon="solar:flag-bold-duotone"
+                  className={`w-4 h-4 shrink-0 ${active ? 'text-sky-400' : 'text-sky-400/50'}`}
                 />
                 {isEditing ? (
                   <input
@@ -175,13 +186,6 @@ export function AccountsView({
             className="mg-btn-icon text-rose-400/70 hover:text-rose-400 disabled:opacity-30"
           >
             <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px]" />
-          </button>
-          <button
-            type="button"
-            onClick={onAddAccount}
-            className="mg-btn-icon"
-          >
-            <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           </button>
         </div>
       </div>
@@ -276,41 +280,6 @@ export function AccountsView({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      onRequestConfirm({
-                        message: running ? `Desligar "${slot.name}"?` : `Iniciar "${slot.name}"?`,
-                        icon: running ? 'solar:power-bold-duotone' : 'solar:play-bold-duotone',
-                        iconClassName: running ? 'text-rose-400' : 'text-emerald-400',
-                        onConfirm: () => void window.midgard.toggleSlotRunning(slot.id),
-                      })
-                    }
-                    className="mg-btn-icon"
-                  >
-                    {running ? (
-                      <Icon icon="solar:power-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
-                    ) : (
-                      <Icon icon="solar:play-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onRequestConfirm({
-                        message: `Reiniciar "${slot.name}"?`,
-                        icon: 'solar:restart-bold-duotone',
-                        iconClassName: 'text-sky-400',
-                        onConfirm: () => void window.midgard.reloadSlot(slot.id),
-                      })
-                    }
-                    disabled={!running}
-                    className="mg-btn-icon"
-                  >
-                    <Icon icon="solar:restart-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={() => void window.midgard.toggleSlotMute(slot.id)}
                     className="mg-btn-icon"
                   >
@@ -336,68 +305,46 @@ export function AccountsView({
 
                   <button
                     type="button"
+                    aria-label={`Conexões de ${slot.name}`}
                     onClick={() => onOpenStream(slot)}
                     className="mg-btn-icon"
                   >
                     <Icon
-                      icon="solar:clapperboard-play-bold-duotone"
-                      className={`w-[18px] h-[18px] ${getStreamIconClass(slot.streams)}`}
+                      icon={
+                        hasSlotConnection(slot.streams, snapshot.streamStatus[slot.id])
+                          ? 'solar:link-bold-duotone'
+                          : 'solar:unlink-bold-duotone'
+                      }
+                      className={`w-[18px] h-[18px] ${getConnectionsIconClass(slot.streams, snapshot.streamStatus[slot.id])}`}
                     />
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => onOpenExtensions(slot)}
+                    aria-label={`Mais opções de ${slot.name}`}
+                    onClick={() => setMenuSlotId(slot.id)}
                     className="mg-btn-icon"
                   >
-                    <Icon
-                      icon="solar:widget-plus-bold-duotone"
-                      className={`w-[18px] h-[18px] ${
-                        slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
-                          ? 'text-amber-400'
-                          : 'text-white/45'
-                      }`}
-                    />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onEditAccount(slot)}
-                    className="mg-btn-icon"
-                  >
-                    <Icon icon="solar:brush-cross-pen-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
+                    <Icon icon="solar:menu-dots-bold-duotone" className="w-[18px] h-[18px] text-white/75" />
                   </button>
 
                   <button
                     type="button"
                     onClick={() =>
                       onRequestConfirm({
-                        message: `Limpar cookies e login de "${slot.name}"?`,
-                        detail: 'Você precisará entrar novamente nessa conta.',
-                        icon: 'iconaut:broom-duotone',
-                        iconClassName: 'text-amber-400',
-                        onConfirm: () => void window.midgard.clearSlotData(slot.id),
+                        message: running ? `Desligar "${slot.name}"?` : `Iniciar "${slot.name}"?`,
+                        icon: running ? 'solar:power-bold-duotone' : 'solar:play-bold-duotone',
+                        iconClassName: running ? 'text-rose-400' : 'text-emerald-400',
+                        onConfirm: () => void window.midgard.toggleSlotRunning(slot.id),
                       })
                     }
                     className="mg-btn-icon"
                   >
-                    <BroomIcon className="w-[18px] h-[18px] text-amber-400" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onRequestConfirm({
-                        message: `Remover "${slot.name}"?`,
-                        detail: 'Cookies, login e cache desta conta serão apagados.',
-                        icon: 'solar:trash-bin-trash-bold-duotone',
-                        iconClassName: 'text-rose-400',
-                        onConfirm: () => void window.midgard.removeSlot(slot.id),
-                      })
-                    }
-                    className="mg-btn-icon text-rose-400/70 hover:text-rose-400"
-                  >
-                    <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px]" />
+                    {running ? (
+                      <Icon icon="solar:power-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+                    ) : (
+                      <Icon icon="solar:play-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+                    )}
                   </button>
                 </div>
                     </div>
@@ -410,6 +357,121 @@ export function AccountsView({
             </>
         )}
       </div>
+
+      {menuSlot && (
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setMenuSlotId(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
+        >
+          <div className="rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-hidden mg-pop-enter p-3 space-y-2.5">
+            <div className="text-center text-xs font-medium text-white/85 truncate px-1">
+              {menuSlot.name}
+            </div>
+
+            <div className="grid grid-cols-5 gap-2">
+              <button
+                type="button"
+                aria-label={`Reiniciar ${menuSlot.name}`}
+                disabled={!menuSlotRunning}
+                onClick={() => {
+                  const target = menuSlot;
+                  setMenuSlotId(null);
+                  onRequestConfirm({
+                    message: `Reiniciar "${target.name}"?`,
+                    icon: 'solar:restart-bold-duotone',
+                    iconClassName: 'text-sky-400',
+                    onConfirm: () => void window.midgard.reloadSlot(target.id),
+                  });
+                }}
+                className="mg-btn-icon h-10 w-10"
+              >
+                <Icon icon="solar:restart-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
+              </button>
+
+              <button
+                type="button"
+                aria-label={`Extensões de ${menuSlot.name}`}
+                onClick={() => {
+                  const target = menuSlot;
+                  setMenuSlotId(null);
+                  onOpenExtensions(target);
+                }}
+                className="mg-btn-icon h-10 w-10"
+              >
+                <Icon
+                  icon="solar:widget-plus-bold-duotone"
+                  className={`w-[18px] h-[18px] ${
+                    menuSlot.extensions?.some((e) => e.enabled) || menuSlot.scripts?.some((s) => s.enabled)
+                      ? 'text-amber-400'
+                      : 'text-white/45'
+                  }`}
+                />
+              </button>
+
+              <button
+                type="button"
+                aria-label={`Editar ${menuSlot.name}`}
+                onClick={() => {
+                  const target = menuSlot;
+                  setMenuSlotId(null);
+                  onEditAccount(target);
+                }}
+                className="mg-btn-icon h-10 w-10"
+              >
+                <Icon icon="solar:brush-cross-pen-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
+              </button>
+
+              <button
+                type="button"
+                aria-label={`Limpar dados de ${menuSlot.name}`}
+                onClick={() => {
+                  const target = menuSlot;
+                  setMenuSlotId(null);
+                  onRequestConfirm({
+                    message: `Limpar cookies e login de "${target.name}"?`,
+                    detail: 'Você precisará entrar novamente nessa conta.',
+                    icon: 'iconaut:broom-duotone',
+                    iconClassName: 'text-amber-400',
+                    onConfirm: () => void window.midgard.clearSlotData(target.id),
+                  });
+                }}
+                className="mg-btn-icon h-10 w-10"
+              >
+                <BroomIcon className="w-[18px] h-[18px] text-amber-400" />
+              </button>
+
+              <button
+                type="button"
+                aria-label={`Remover ${menuSlot.name}`}
+                onClick={() => {
+                  const target = menuSlot;
+                  setMenuSlotId(null);
+                  onRequestConfirm({
+                    message: `Remover "${target.name}"?`,
+                    detail: 'Cookies, login e cache desta conta serão apagados.',
+                    icon: 'solar:trash-bin-trash-bold-duotone',
+                    iconClassName: 'text-rose-400',
+                    onConfirm: () => void window.midgard.removeSlot(target.id),
+                  });
+                }}
+                className="mg-btn-icon h-10 w-10 text-rose-400/70 hover:text-rose-400"
+              >
+                <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px]" />
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMenuSlotId(null)}
+            className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E] mg-pop-enter"
+          >
+            <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
+          </button>
+        </div>
+      )}
 
       {groupModal && (
         <GroupNameModal

@@ -33,6 +33,7 @@ import {
   cleanUrl,
   newId,
   normalizeStreamUrl,
+  sanitizeSettingsPatch,
 } from './store';
 import { Slots, partitionOf } from './slots';
 import { installChromeWebStoreExtension, readManifestName, searchChromeWebStore } from './extensions';
@@ -83,6 +84,7 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
 let cacheTrimTimer: ReturnType<typeof setInterval> | null = null;
 let cacheTrimIntervalMin = 0;
+let manualCacheClean: Promise<{ clearedSlots: number; freedMB: number }> | null = null;
 let cacheCleanInFlight: Promise<{ clearedSlots: number; freedMB: number }> | null = null;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let resumeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -113,13 +115,13 @@ function clearAllPendingStarts(): void {
   pendingStartTimers.clear();
 }
 
-function cleanupSlotResources(id: string): void {
+async function cleanupSlotResources(id: string): Promise<void> {
   clearPendingStart(id);
   clearMemoryGuardState(id);
-  slots.clearSlotExtensionsCache(id);
-  slots.clearSlotStreamAuth(id);
   slots.stop(id);
-  void session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
+  slots.clearSlotStreamAuth(id);
+  await slots.unloadSlotExtensions(id);
+  await session.fromPartition(partitionOf(id)).clearStorageData().catch(() => {});
 }
 
 function startSlotsStaggered(ids: string[]): void {
@@ -493,21 +495,42 @@ function lockUiNavigation(wc: Electron.WebContents): void {
 }
 
 function registerIpc(): void {
-  handleUiIpc('midgard:getSnapshot', () => buildSnapshot());
+  handleUiIpc('midgard:getSnapshot', () => {
+    slots.replaySnapshots();
+    return buildSnapshot();
+  });
   handleUiIpc('midgard:getHubSnapshot', () => buildHubSnapshot(), 'both');
 
   handleUiIpc(
     'midgard:setUi',
     (
       _e,
-      patch: Partial<{
+      rawPatch: unknown,
+    ) => {
+      if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return;
+      const p = rawPatch as Record<string, unknown>;
+      const validPages: NavPage[] = ['overview', 'workspace', 'accounts', 'settings'];
+      const validModes: ViewMode[] = ['focus', 'grid'];
+      const patch: Partial<{
         activePage: NavPage;
         activeGroupId: string;
         activeSlotId: string | null;
         viewMode: ViewMode;
         gridPreset: GridPreset;
-      }>,
-    ) => {
+      }> = {};
+      if (typeof p.activePage === 'string' && validPages.includes(p.activePage as NavPage)) {
+        patch.activePage = p.activePage as NavPage;
+      }
+      if (typeof p.activeGroupId === 'string') patch.activeGroupId = p.activeGroupId;
+      if (p.activeSlotId === null || typeof p.activeSlotId === 'string') {
+        patch.activeSlotId = p.activeSlotId;
+      }
+      if (typeof p.viewMode === 'string' && validModes.includes(p.viewMode as ViewMode)) {
+        patch.viewMode = p.viewMode as ViewMode;
+      }
+      if (typeof p.gridPreset === 'string' && (p.gridPreset === 'auto' || /^\d+x\d+$/.test(p.gridPreset))) {
+        patch.gridPreset = p.gridPreset as GridPreset;
+      }
       const prevGridPreset = store.get().ui.gridPreset;
       const persists = Boolean(patch.activePage || patch.activeGroupId || patch.viewMode || patch.gridPreset);
       const applyPatch = (c: ReturnType<Store['get']>) => {
@@ -579,7 +602,7 @@ function registerIpc(): void {
     if (!group) return;
     const members = cfg.slots.filter((s) => s.groupId === id);
     for (const s of members) {
-      cleanupSlotResources(s.id);
+      await cleanupSlotResources(s.id);
     }
     store.update((c) => {
       c.slots = c.slots.filter((s) => s.groupId !== id);
@@ -690,7 +713,7 @@ function registerIpc(): void {
       title: 'Selecionar pasta da extensão (manifest.json)',
       properties: ['openDirectory'],
     });
-    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
     const dir = res.filePaths[0];
     const manifestPath = path.join(dir, 'manifest.json');
     if (!fs.existsSync(manifestPath)) {
@@ -727,7 +750,7 @@ function registerIpc(): void {
       properties: ['openFile'],
       filters: [{ name: 'Scripts JavaScript', extensions: ['js'] }],
     });
-    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
     const file = res.filePaths[0];
     let name = path.basename(file).replace(/\.user\.js$/i, '').replace(/\.js$/i, '');
     try {
@@ -750,7 +773,7 @@ function registerIpc(): void {
   handleUiIpc('midgard:removeSlot', async (_e, id: string) => {
     const slot = findSlot(id);
     if (!slot) return;
-    cleanupSlotResources(id);
+    await cleanupSlotResources(id);
     store.update((c) => {
       c.slots = c.slots.filter((s) => s.id !== id);
       if (c.ui.activeSlotId === id) {
@@ -771,9 +794,10 @@ function registerIpc(): void {
       const clampedTo = Math.max(0, Math.min(groupSlots.length - 1, Math.round(toIndex)));
       if (fromIndex === -1 || fromIndex === clampedTo) return;
       const [moved] = groupSlots.splice(fromIndex, 1);
+      if (!moved) return;
       groupSlots.splice(clampedTo, 0, moved);
       let gi = 0;
-      c.slots = c.slots.map((s) => (s.groupId === slot.groupId ? groupSlots[gi++] : s));
+      c.slots = c.slots.map((s) => (s.groupId === slot.groupId ? groupSlots[gi++] ?? s : s));
     });
     pushState(true);
   });
@@ -881,6 +905,9 @@ function registerIpc(): void {
     (_e, slotId: string, platform: StreamPlatform, rawUrlOrChannel: string) => {
       const slot = findSlot(slotId);
       if (!slot) return { error: 'Conta não encontrada.' };
+      if ((platform !== 'twitch' && platform !== 'kick') || typeof rawUrlOrChannel !== 'string') {
+        return { error: 'Plataforma ou canal inválido.' };
+      }
       const normalized = normalizeStreamUrl(platform, rawUrlOrChannel);
       if (String(rawUrlOrChannel ?? '').trim() && !normalized) {
         return { error: `Link inválido para ${platform === 'twitch' ? 'Twitch' : 'Kick'}.` };
@@ -892,6 +919,7 @@ function registerIpc(): void {
           const item = s?.streams?.find((st) => st.id === existing.id);
           if (item) item.enabled = true;
         });
+        slots.resetStreamCrashState(slotId, existing.id);
         slots.syncStream(slotId);
         pushState(true);
         return { ok: true, streamId: existing.id };
@@ -915,11 +943,17 @@ function registerIpc(): void {
   handleUiIpc('midgard:toggleSlotStream', (_e, slotId: string, streamId: string, enabled?: boolean) => {
     const slot = findSlot(slotId);
     if (!slot) return;
+    if (enabled !== undefined && typeof enabled !== 'boolean') return;
+    let nextEnabled = false;
     store.update((c) => {
       const s = c.slots.find((one) => one.id === slotId);
       const item = s?.streams?.find((st) => st.id === streamId);
-      if (item) item.enabled = enabled !== undefined ? Boolean(enabled) : !item.enabled;
+      if (item) {
+        item.enabled = enabled ?? !item.enabled;
+        nextEnabled = item.enabled;
+      }
     });
+    if (nextEnabled) slots.resetStreamCrashState(slotId, streamId);
     slots.syncStream(slotId);
     pushState(true);
   }, 'both');
@@ -978,11 +1012,10 @@ function registerIpc(): void {
   }, 'both');
 
   handleUiIpc('midgard:cycleEcoMode', (_e, id: string) => {
-    const order: EcoMode[] = ['normal', 'eco'];
     store.update((c) => {
       const s = c.slots.find((one) => one.id === id);
       if (!s) return;
-      s.ecoMode = order[(order.indexOf(s.ecoMode) + 1) % order.length];
+      s.ecoMode = s.ecoMode === 'normal' ? 'eco' : 'normal';
       addLog('eco', s.name, `Modo alterado para ${s.ecoMode.toUpperCase()}`);
     });
     slots.applyEco(id);
@@ -990,22 +1023,10 @@ function registerIpc(): void {
     pushState(true);
   });
 
-  handleUiIpc('midgard:updateSettings', (_e, patch: Partial<Settings>) => {
+  handleUiIpc('midgard:updateSettings', (_e, rawPatch: Partial<Settings>) => {
+    const patch = rawPatch && typeof rawPatch === 'object' && !Array.isArray(rawPatch) ? rawPatch : {};
     store.update((c) => {
-      c.settings = {
-        ...c.settings,
-        ...patch,
-        autoCacheCleanMinutes:
-          patch.autoCacheCleanMinutes !== undefined
-            ? Math.min(MAX_CACHE_CLEAN_MINUTES, Math.max(0, Math.round(Number(patch.autoCacheCleanMinutes) || 0)))
-            : c.settings.autoCacheCleanMinutes,
-        twitchChannels: Array.isArray(patch.twitchChannels)
-          ? patch.twitchChannels.map((s) => String(s).trim()).filter(Boolean)
-          : c.settings.twitchChannels,
-        kickChannels: Array.isArray(patch.kickChannels)
-          ? patch.kickChannels.map((s) => String(s).trim()).filter(Boolean)
-          : c.settings.kickChannels,
-      };
+      c.settings = sanitizeSettingsPatch(c.settings, patch);
     });
     if (patch.memoryGuardMB !== undefined) {
       memoryGuardHits.clear();
@@ -1060,17 +1081,23 @@ function registerIpc(): void {
       properties: ['openFile'],
       filters: [{ name: 'Backup JSON', extensions: ['json'] }],
     });
-    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
     try {
       const text = await fs.promises.readFile(res.filePaths[0], 'utf8');
       const parsed = JSON.parse(text) as unknown;
       const validated = store.validateBackup(parsed);
-      clearAllPendingStarts();
-      for (const s of store.get().slots) {
-        clearMemoryGuardState(s.id);
-      }
-      slots.stopAll();
+      const prevSlotIds = store.get().slots.map((s) => s.id);
       const summary = store.applyBackup(validated);
+      const replacedSlots = typeof parsed === 'object' && parsed !== null && 'slots' in parsed && Array.isArray(parsed.slots);
+      clearAllPendingStarts();
+      slots.stopAll();
+      for (const oldId of prevSlotIds) {
+        clearMemoryGuardState(oldId);
+        if (replacedSlots) {
+          await slots.unloadSlotExtensions(oldId);
+          slots.clearSlotStreamAuth(oldId);
+        }
+      }
       applyLoginItem();
       syncCacheTrimTimer();
       slots.syncReconnectTimer();
@@ -1223,7 +1250,7 @@ function openStreamHubWindow(slotId: string, selection?: StreamHubSelection): vo
 
   const icon = nativeImage.createFromPath(getAssetPath('avatar.png'));
   const hub = new BrowserWindow({
-    title: 'Midgard · Lives',
+    title: 'Midgard · Conexões',
     width: 1120,
     height: 700,
     minWidth: 820,
@@ -1529,47 +1556,53 @@ if (!gotLock) {
   app.on('second-instance', () => showWindow());
 }
 
-function getTotalAppMemoryMB(): number {
-  let mem = 0;
-  for (const proc of app.getAppMetrics()) {
-    const memKB = proc.memory.privateBytes ?? proc.memory.workingSetSize;
-    mem += Math.round(memKB / 1024);
+function clearAllSessionsCache(manual = false): Promise<{ clearedSlots: number; freedMB: number }> {
+  if (manual) {
+    if (manualCacheClean) return manualCacheClean;
+    const pending = cacheCleanInFlight;
+    manualCacheClean = (pending ? pending.then(() => runCacheClean(true)) : runCacheClean(true))
+      .finally(() => { manualCacheClean = null; });
+    return manualCacheClean;
   }
-  return mem;
+  return manualCacheClean ?? cacheCleanInFlight ?? runCacheClean(false);
 }
 
-function clearAllSessionsCache(manual = false): Promise<{ clearedSlots: number; freedMB: number }> {
-  if (cacheCleanInFlight) {
-    if (!manual) return cacheCleanInFlight;
-    return cacheCleanInFlight.then(() => clearAllSessionsCache(true));
-  }
+function runCacheClean(manual: boolean): Promise<{ clearedSlots: number; freedMB: number }> {
   cacheCleanInFlight = (async () => {
-    const beforeMB = getTotalAppMemoryMB();
     const targetSlots = manual
       ? store.get().slots
       : store.get().slots.filter((s) => slots.isRunning(s.id));
-    const sessions = [
-      session.defaultSession,
-      ...targetSlots.map((s) => session.fromPartition(partitionOf(s.id))),
-    ];
+    const slotSessions = targetSlots.map((s) => session.fromPartition(partitionOf(s.id)));
+    const allSessions = [session.defaultSession, ...slotSessions];
     const storages: ('shadercache' | 'cachestorage')[] = manual
       ? ['shadercache', 'cachestorage']
       : ['cachestorage'];
-    let okCount = 0;
+    const beforeBytesList = await Promise.all(
+      allSessions.map((ses) => ses.getCacheSize().catch(() => null)),
+    );
+
     let failCount = 0;
+    let slotOkCount = 0;
     await Promise.all(
-      sessions.map(async (ses) => {
+      allSessions.map(async (ses, idx) => {
         try {
           await ses.clearCache();
           await ses.clearStorageData({ storages });
-          okCount += 1;
+          if (idx > 0) slotOkCount += 1;
         } catch {
           failCount += 1;
         }
       }),
     );
-    const afterMB = getTotalAppMemoryMB();
-    const freedMB = Math.max(0, beforeMB - afterMB);
+
+    const afterBytesList = await Promise.all(
+      allSessions.map((ses) => ses.getCacheSize().catch(() => null)),
+    );
+    const freedBytes = afterBytesList.reduce<number>((total, after, index) => {
+      const before = beforeBytesList[index];
+      return before == null || after == null ? total : total + before - after;
+    }, 0);
+    const freedMB = Math.max(0, Math.round(freedBytes / (1024 * 1024)));
     if (manual || freedMB > 0 || failCount > 0) {
       const suffix = failCount > 0 ? ` · ${failCount} falha(s)` : '';
       addLog(
@@ -1580,9 +1613,8 @@ function clearAllSessionsCache(manual = false): Promise<{ clearedSlots: number; 
           : `Cache de sessões limpo (logins preservados${suffix})`,
       );
     }
-    pollMetrics();
     pushState(true);
-    return { clearedSlots: Math.max(0, okCount - 1), freedMB };
+    return { clearedSlots: slotOkCount, freedMB };
   })().finally(() => {
     cacheCleanInFlight = null;
   });

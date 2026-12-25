@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { flipFuses, FuseVersion, FuseV1Options } = require('@electron/fuses');
+const { flipFuses, getCurrentFuseWire, FuseState, FuseVersion, FuseV1Options } = require('@electron/fuses');
 
 exports.default = async function afterPack(context) {
   const { appOutDir, electronPlatformName, packager } = context;
@@ -16,7 +16,7 @@ exports.default = async function afterPack(context) {
     executablePath = path.join(appOutDir, productName);
   }
 
-  await flipFuses(executablePath, {
+  const desired = {
     version: FuseVersion.V1,
     [FuseV1Options.RunAsNode]: false,
     [FuseV1Options.EnableCookieEncryption]: true,
@@ -24,5 +24,13 @@ exports.default = async function afterPack(context) {
     [FuseV1Options.EnableNodeCliInspectArguments]: false,
     [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
     [FuseV1Options.OnlyLoadAppFromAsar]: true,
-  });
+  };
+  await flipFuses(executablePath, desired);
+  const applied = await getCurrentFuseWire(executablePath);
+  for (const [key, enabled] of Object.entries(desired)) {
+    const expected = key === 'version' ? desired.version : enabled ? FuseState.ENABLE : FuseState.DISABLE;
+    if (applied[key] !== expected) {
+      throw new Error('Electron fuse verification failed for ' + (FuseV1Options[key] ?? key));
+    }
+  }
 };

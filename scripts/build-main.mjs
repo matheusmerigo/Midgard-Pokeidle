@@ -18,6 +18,13 @@ const entries = [
     external: ['electron', 'adm-zip', 'electron-updater'],
   },
   {
+    input: path.join(rootDir, 'src/main/extensionWorker.ts'),
+    file: path.join(outDir, 'main/extensionWorker.js'),
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron', 'adm-zip'],
+  },
+  {
     input: path.join(rootDir, 'src/preload/preload.ts'),
     file: path.join(outDir, 'preload/preload.js'),
     platform: 'node',
@@ -41,9 +48,9 @@ const entries = [
   {
     input: path.join(rootDir, 'src/preload/streamPreload.ts'),
     file: path.join(outDir, 'preload/streamPreload.js'),
-    platform: 'browser',
-    format: 'iife',
-    external: [],
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron'],
   },
   {
     input: path.join(rootDir, 'src/preload/trayPreload.ts'),

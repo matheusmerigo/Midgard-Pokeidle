@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { Icon } from '@iconify/react';
 import type { AppSnapshot, GridPreset, LayoutRect, Slot } from '../../shared/types';
 import type { ConfirmRequest } from './ConfirmModal';
-import { getStreamIconClass } from '../streamHelpers';
+import { getConnectionsIconClass, hasSlotConnection } from '../streamHelpers';
 import { useSlotMetrics } from '../metricsStore';
 import type { SlotMetrics } from '../../shared/types';
 
@@ -215,12 +215,17 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
             </button>
             <button
               type="button"
+              aria-label={`Conexões de ${slot.name}`}
               onClick={() => onOpenStream(slot)}
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
-                icon="solar:clapperboard-play-bold-duotone"
-                className={`w-3.5 h-3.5 ${getStreamIconClass(slot.streams)}`}
+                icon={
+                  hasSlotConnection(slot.streams, snapshot.streamStatus[slot.id])
+                    ? 'solar:link-bold-duotone'
+                    : 'solar:unlink-bold-duotone'
+                }
+                className={`w-3.5 h-3.5 ${getConnectionsIconClass(slot.streams, snapshot.streamStatus[slot.id])}`}
               />
             </button>
             <button

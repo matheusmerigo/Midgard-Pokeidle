@@ -24,8 +24,7 @@ export function setMetrics(next: MetricsUpdate): void {
     currentTotal.totalCpu !== next.totalCpu || currentTotal.totalMemoryMB !== next.totalMemoryMB;
   const changedSlotIds: string[] = [];
 
-  for (const key of Object.keys(next.slots)) {
-    const incoming = next.slots[key];
+  for (const [key, incoming] of Object.entries(next.slots)) {
     const cached = slotCache.get(key);
     if (!cached || cached.cpuPercent !== incoming.cpuPercent || cached.memoryMB !== incoming.memoryMB) {
       slotCache.set(key, { cpuPercent: incoming.cpuPercent, memoryMB: incoming.memoryMB });

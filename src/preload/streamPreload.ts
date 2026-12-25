@@ -1,4 +1,8 @@
-// Forces lowest video quality (160p), mutes playback, and auto-claims Twitch point chests.
+import { ipcRenderer } from 'electron';
+import { streamOrigin } from '../main/origins';
+import type { PlaybackState } from '../shared/types';
+
+const platform = streamOrigin(window.location.href);
 const CHEST_CHECK_MS = 15_000;
 const PLAYER_RELOAD_COOLDOWN_MS = 60_000;
 
@@ -16,11 +20,10 @@ function tryReloadErroredPlayer(): boolean {
 
 function applyLowestQualityStorage(): void {
   try {
-    const host = window.location.hostname.toLowerCase();
-    if (host.includes('twitch.tv')) {
+    if (platform === 'twitch') {
       window.localStorage.setItem('video-quality', JSON.stringify({ default: '160p30' }));
       window.localStorage.setItem('mature', 'true');
-    } else if (host.includes('kick.com')) {
+    } else if (platform === 'kick') {
       window.localStorage.setItem('kick_video_quality', '160p');
       window.localStorage.setItem('videoQuality', '160p');
       window.localStorage.setItem('player-quality', '160p');
@@ -30,11 +33,26 @@ function applyLowestQualityStorage(): void {
   }
 }
 
-applyLowestQualityStorage();
+let lastVideo: HTMLVideoElement | null = null;
+let lastTime = 0;
+let lastReport = '';
+
+function reportPlayback(video: HTMLVideoElement | null): void {
+  let state: PlaybackState = 'buffering';
+  if (video && !video.error) {
+    if (video.paused || video.ended) state = 'paused';
+    else if (video.readyState >= 2 && video.currentTime > (video === lastVideo ? lastTime : 0)) state = 'watching';
+  }
+  lastVideo = video;
+  lastTime = video?.currentTime ?? 0;
+  const height = video?.videoHeight ?? 0;
+  const report = state + ':' + height;
+  if (lastReport === report) return;
+  lastReport = report;
+  ipcRenderer.send('midgard:playback', state, height);
+}
 
 function tickStreamHelpers(): void {
-  const host = window.location.hostname.toLowerCase();
-
   let mainVideo: HTMLVideoElement | null = null;
   let mainArea = -1;
   for (const video of document.querySelectorAll('video')) {
@@ -47,6 +65,7 @@ function tickStreamHelpers(): void {
       mainVideo = video;
     }
   }
+  reportPlayback(mainVideo);
   if (mainVideo) {
     if (mainVideo.error && tryReloadErroredPlayer()) return;
     if (mainVideo.paused && mainVideo.readyState >= 2) {
@@ -54,7 +73,7 @@ function tickStreamHelpers(): void {
     }
   }
 
-  if (host.includes('twitch.tv')) {
+  if (platform === 'twitch') {
     const reloadBtn = document.querySelector<HTMLButtonElement>('button[data-a-target="player-error-reload-button"]');
     if (reloadBtn && tryReloadErroredPlayer()) return;
 
@@ -68,8 +87,11 @@ function tickStreamHelpers(): void {
   }
 }
 
-setInterval(tickStreamHelpers, CHEST_CHECK_MS);
-window.addEventListener('DOMContentLoaded', () => {
+if (platform) {
   applyLowestQualityStorage();
-  setTimeout(tickStreamHelpers, 3000);
-});
+  setInterval(tickStreamHelpers, CHEST_CHECK_MS);
+  window.addEventListener('DOMContentLoaded', () => {
+    applyLowestQualityStorage();
+    setTimeout(tickStreamHelpers, 3000);
+  });
+}

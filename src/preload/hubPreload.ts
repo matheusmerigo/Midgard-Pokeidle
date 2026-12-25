@@ -50,4 +50,5 @@ const hubApi = {
   streamHubClose: (): Promise<void> => ipcRenderer.invoke('midgard:streamHubClose'),
 };
 
-contextBridge.exposeInMainWorld('midgard', hubApi);
+export type HubApi = typeof hubApi;
+contextBridge.exposeInMainWorld('midgardHub', hubApi);

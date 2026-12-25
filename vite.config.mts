@@ -19,10 +19,10 @@ const cspPlugin: Plugin = {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), cspPlugin],
-  root: path.resolve(__dirname, 'src/renderer'),
+  root: path.resolve(import.meta.dirname, 'src/renderer'),
   base: './',
   build: {
-    outDir: path.resolve(__dirname, 'dist'),
+    outDir: path.resolve(import.meta.dirname, 'dist'),
     emptyOutDir: true,
     target: 'es2022',
     modulePreload: {

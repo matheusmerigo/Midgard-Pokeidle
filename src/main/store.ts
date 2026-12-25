@@ -1,34 +1,65 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { streamOrigin } from './origins';
 import {
   MAX_CACHE_CLEAN_MINUTES,
   MAX_STREAMS_PER_SLOT,
   type AppConfig,
   type EcoMode,
+  type Settings,
   type SlotExtension,
   type SlotScript,
   type SlotStream,
   type StreamPlatform,
 } from '../shared/types';
 
+export function sanitizeSettingsPatch(current: Settings, raw: unknown): Settings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...current };
+  }
+  const patch = raw as Record<string, unknown>;
+  const boolOr = (val: unknown, fallback: boolean): boolean =>
+    typeof val === 'boolean' ? val : fallback;
+  const channelsOr = (val: unknown, fallback: string[]): string[] =>
+    Array.isArray(val)
+      ? val
+          .filter((c): c is string => typeof c === 'string')
+          .map((c) => c.trim())
+          .filter(Boolean)
+          .slice(0, 64)
+      : fallback;
+
+  return {
+    closeToTray: boolOr(patch.closeToTray, current.closeToTray),
+    openAtLogin: boolOr(patch.openAtLogin, current.openAtLogin),
+    muteAll: boolOr(patch.muteAll, current.muteAll),
+    autoReconnect: boolOr(patch.autoReconnect, current.autoReconnect),
+    preventSleep: boolOr(patch.preventSleep, current.preventSleep),
+    defaultEcoMode: patch.defaultEcoMode !== undefined ? cleanEcoMode(patch.defaultEcoMode, current.defaultEcoMode) : current.defaultEcoMode,
+    memoryGuardMB:
+      typeof patch.memoryGuardMB === 'number' && Number.isFinite(patch.memoryGuardMB)
+        ? Math.min(16_384, Math.max(0, Math.round(patch.memoryGuardMB)))
+        : current.memoryGuardMB,
+    autoCacheCleanMinutes:
+      typeof patch.autoCacheCleanMinutes === 'number' && Number.isFinite(patch.autoCacheCleanMinutes)
+        ? Math.min(MAX_CACHE_CLEAN_MINUTES, Math.max(0, Math.round(patch.autoCacheCleanMinutes)))
+        : current.autoCacheCleanMinutes,
+    twitchChannels: channelsOr(patch.twitchChannels, current.twitchChannels),
+    kickChannels: channelsOr(patch.kickChannels, current.kickChannels),
+  };
+}
+
 export function normalizeStreamUrl(platform: StreamPlatform, raw: unknown): string {
-  const trimmed = String(raw ?? '').trim();
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) {
     const cleaned = cleanUrl(trimmed);
-    if (!cleaned) return '';
-    try {
-      const host = new URL(cleaned).hostname.toLowerCase().replace(/^www\./, '');
-      const allowed = platform === 'twitch' ? 'twitch.tv' : 'kick.com';
-      if (host !== allowed && !host.endsWith(`.${allowed}`)) return '';
-      return cleaned;
-    } catch {
-      return '';
-    }
+    return cleaned && streamOrigin(cleaned) === platform ? cleaned : '';
   }
   const slug = trimmed.replace(/^@/, '').replace(/^\/+/, '').split(/[/?#]/)[0]?.trim();
-  if (!slug) return '';
+  if (!slug || !/^[\w-]+$/.test(slug)) return '';
   return platform === 'twitch' ? `https://www.twitch.tv/${slug}` : `https://kick.com/${slug}`;
 }
 
@@ -50,7 +81,7 @@ export function cleanStreams(
           id,
           platform,
           url: normalizeStreamUrl(platform, item.url),
-          enabled: Boolean(item.enabled),
+          enabled: item.enabled === true,
         };
       });
   }
@@ -61,7 +92,7 @@ export function cleanStreams(
       id: newId(),
       platform: 'twitch',
       url: normalizeStreamUrl('twitch', legacy.twitchUrl),
-      enabled: Boolean(legacy.twitchEnabled),
+      enabled: legacy.twitchEnabled === true,
     });
   }
   if (legacy.kickEnabled || (typeof legacy.kickUrl === 'string' && legacy.kickUrl.trim())) {
@@ -69,7 +100,7 @@ export function cleanStreams(
       id: newId(),
       platform: 'kick',
       url: normalizeStreamUrl('kick', legacy.kickUrl),
-      enabled: Boolean(legacy.kickEnabled),
+      enabled: legacy.kickEnabled === true,
     });
   }
   return migrated;
@@ -83,7 +114,7 @@ export function cleanExtensions(raw: unknown): SlotExtension[] {
       id: String(item.id || newId()),
       name: cleanName(item.name, 'Extensão'),
       path: String(item.path ?? '').trim(),
-      enabled: Boolean(item.enabled),
+      enabled: item.enabled === true,
     }))
     .filter((item) => Boolean(item.path));
 }
@@ -96,7 +127,7 @@ export function cleanScripts(raw: unknown): SlotScript[] {
       id: String(item.id || newId()),
       name: cleanName(item.name, 'Script'),
       path: String(item.path ?? '').trim(),
-      enabled: Boolean(item.enabled),
+      enabled: item.enabled === true,
     }))
     .filter((item) => Boolean(item.path));
 }
@@ -111,12 +142,16 @@ export function cleanName(raw: unknown, fallback: string): string {
 }
 
 export function cleanUrl(raw: unknown): string | null {
-  const trimmed = String(raw ?? '').trim();
-  if (!trimmed) return null;
-  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\x00-\x20\\]/.test(trimmed)) return null;
+  const explicitHttp = /^https?:\/\/[^/]/i.test(trimmed);
+  const hostWithPort = /^(?:localhost|[a-z\d.-]+\.[a-z\d-]+):\d+(?:[/?#]|$)/i.test(trimmed);
+  if (!explicitHttp && !hostWithPort && /^[a-z][a-z\d+.-]*:/i.test(trimmed)) return null;
+  if (trimmed.startsWith('/')) return null;
   try {
-    const parsed = new URL(withProto);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const parsed = new URL(explicitHttp ? trimmed : 'https://' + trimmed);
+    if (parsed.username || parsed.password || !parsed.hostname) return null;
     return parsed.toString();
   } catch {
     return null;
@@ -157,6 +192,14 @@ function defaultConfig(): AppConfig {
 }
 
 // [Config Store]
+function validateFlags(record: Record<string, unknown>, keys: string[]): void {
+  for (const key of keys) {
+    if (key in record && typeof record[key] !== 'boolean') {
+      throw new Error(`Campo "${key}" deve ser booleano.`);
+    }
+  }
+}
+
 export class Store {
   private readonly filePath: string;
   private data: AppConfig;
@@ -186,10 +229,11 @@ export class Store {
             };
           })
       : base.groups;
+    if (!groups.length) groups.push(...base.groups);
     const groupIds = new Set(groups.map((g) => g.id));
     const seenSlotIds = new Set<string>();
     const slots = Array.isArray(raw.slots)
-      ? raw.slots.map((s) => {
+      ? raw.slots.filter((s) => s && typeof s === 'object' && !Array.isArray(s)).map((s) => {
           let id = String(s.id || newId());
           if (seenSlotIds.has(id)) id = newId();
           seenSlotIds.add(id);
@@ -199,13 +243,15 @@ export class Store {
           const scripts = cleanScripts(s.scripts).map((sc) =>
             disableImportedCode ? { ...sc, enabled: false } : sc,
           );
+          const rawProxy = (s as unknown as Record<string, unknown>).proxy;
+          const hadLegacyProxy = typeof rawProxy === 'string' && rawProxy.trim().length > 0;
           return {
             id,
             groupId: groupIds.has(s.groupId) ? s.groupId : groups[0]?.id ?? '',
             name: cleanName(s.name, 'Conta'),
             url: cleanUrl(s.url) || 'https://pokeidle.io',
-            running: Boolean(s.running),
-            muted: Boolean(s.muted),
+            running: hadLegacyProxy ? false : s.running === true,
+            muted: s.muted === true,
             ecoMode: cleanEcoMode(s.ecoMode, 'eco'),
             zoomFactor: typeof s.zoomFactor === 'number' && s.zoomFactor >= 0.4 && s.zoomFactor <= 2 ? s.zoomFactor : 1,
             focusZoomFactor:
@@ -218,21 +264,7 @@ export class Store {
           };
         })
       : [];
-    const settings = {
-      ...base.settings,
-      ...(raw.settings || {}),
-      autoCacheCleanMinutes:
-        typeof raw.settings?.autoCacheCleanMinutes === 'number' &&
-        Number.isFinite(raw.settings.autoCacheCleanMinutes)
-          ? Math.min(MAX_CACHE_CLEAN_MINUTES, Math.max(0, Math.round(raw.settings.autoCacheCleanMinutes)))
-          : base.settings.autoCacheCleanMinutes,
-      twitchChannels: Array.isArray(raw.settings?.twitchChannels)
-        ? raw.settings.twitchChannels.map((c) => String(c).trim()).filter(Boolean)
-        : [],
-      kickChannels: Array.isArray(raw.settings?.kickChannels)
-        ? raw.settings.kickChannels.map((c) => String(c).trim()).filter(Boolean)
-        : [],
-    };
+    const settings = sanitizeSettingsPatch(base.settings, raw.settings);
     const ui = {
       ...base.ui,
       ...(raw.ui || {}),
@@ -254,20 +286,75 @@ export class Store {
   }
 
   validateBackup(raw: unknown): AppConfig {
-    if (!raw || typeof raw !== 'object') {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Error('Arquivo de backup inválido.');
     }
-    const obj = raw as Partial<AppConfig>;
-    if (!Array.isArray(obj.groups) && !Array.isArray(obj.slots) && !obj.settings) {
+    const obj = raw as Record<string, unknown>;
+    const hasGroups = 'groups' in obj && obj.groups !== undefined;
+    const hasSlots = 'slots' in obj && obj.slots !== undefined;
+    const hasSettings = 'settings' in obj && obj.settings !== undefined;
+    if (!hasGroups && !hasSlots && !hasSettings) {
       throw new Error('Formato de backup não reconhecido.');
     }
-    const disableImportedCode = Array.isArray(obj.slots);
+    if (hasGroups) {
+      if (!Array.isArray(obj.groups) || obj.groups.length === 0) {
+        throw new Error('Seção "groups" inválida ou vazia no backup.');
+      }
+      for (const g of obj.groups) {
+        if (!g || typeof g !== 'object' || Array.isArray(g)) {
+          throw new Error('Grupo malformado no backup.');
+        }
+        const name = (g as Record<string, unknown>).name;
+        if (typeof name !== 'string' || !name.trim()) {
+          throw new Error('Grupo sem nome válido no backup.');
+        }
+      }
+    }
+    if (hasSlots) {
+      if (!Array.isArray(obj.slots)) {
+        throw new Error('Seção "slots" inválida no backup.');
+      }
+      for (const s of obj.slots) {
+        if (!s || typeof s !== 'object' || Array.isArray(s)) {
+          throw new Error('Conta malformada no backup.');
+        }
+        const slotObj = s as Record<string, unknown>;
+        if (slotObj.url !== undefined && cleanUrl(slotObj.url) === null) {
+          throw new Error('URL de conta inválida no backup.');
+        }
+        validateFlags(slotObj, ['running', 'muted', 'twitchEnabled', 'kickEnabled']);
+        for (const key of ['streams', 'scripts', 'extensions']) {
+          if (!(key in slotObj)) continue;
+          const list = slotObj[key];
+          if (!Array.isArray(list)) throw new Error(`Lista "${key}" inválida no backup.`);
+          for (const item of list) {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+              throw new Error(`Item inválido em "${key}".`);
+            }
+            validateFlags(item, ['enabled']);
+            if (key === 'streams' && (item.platform !== 'twitch' && item.platform !== 'kick' ||
+                (item.url !== undefined && item.url !== '' && !normalizeStreamUrl(item.platform, item.url)))) {
+              throw new Error('Plataforma ou canal inválido no backup.');
+            }
+          }
+        }
+      }
+    }
+    if (hasSettings) {
+      if (!obj.settings || typeof obj.settings !== 'object' || Array.isArray(obj.settings)) {
+        throw new Error('Seção "settings" inválida no backup.');
+      }
+      validateFlags(obj.settings as Record<string, unknown>, [
+        'closeToTray', 'openAtLogin', 'muteAll', 'autoReconnect', 'preventSleep',
+      ]);
+    }
+    const disableImportedCode = hasSlots;
     const currentBounds = this.data.ui.windowBounds;
     return this.sanitizeConfig(
       {
-        groups: obj.groups ?? this.data.groups,
-        slots: obj.slots ?? this.data.slots,
-        settings: obj.settings ?? this.data.settings,
+        groups: hasGroups ? (obj.groups as AppConfig['groups']) : this.data.groups,
+        slots: hasSlots ? (obj.slots as AppConfig['slots']) : this.data.slots,
+        settings: sanitizeSettingsPatch(this.data.settings, obj.settings),
         ui: {
           ...this.data.ui,
           windowBounds: currentBounds,
@@ -287,6 +374,8 @@ export class Store {
     } catch (err) {
       this.data = prev;
       this.revision = prevRev;
+      // flushSync cancelled the debounce for edits made before the failed import.
+      if (prevRev > this.savedRevision) this.scheduleSave();
       throw err;
     }
     return { groups: next.groups.length, slots: next.slots.length };

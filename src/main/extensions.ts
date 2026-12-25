@@ -1,6 +1,7 @@
+import { validateManifest } from './manifest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, net } from 'electron';
+import { BrowserWindow, net, utilityProcess } from 'electron';
 
 export interface WebStoreSearchResult {
   id: string;
@@ -12,10 +13,11 @@ const WEBSTORE_ID_RE = /(?:\/detail\/(?:[^/?#]+\/)?|^)([a-p]{32})(?:[/?#]|$)/i;
 const MAX_CRX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_CRX_ENTRIES = 2000;
 const MAX_CRX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+const WORKER_TIMEOUT_MS = 30_000;
 
 export function extractWebStoreId(input: string): string | null {
   const match = WEBSTORE_ID_RE.exec(input.trim());
-  return match ? match[1].toLowerCase() : null;
+  return match?.[1]?.toLowerCase() ?? null;
 }
 
 export function readManifestName(dir: string, fallback: string): string {
@@ -44,48 +46,111 @@ export function readManifestName(dir: string, fallback: string): string {
   }
 }
 
-function extractZipFromCrx(buffer: Buffer): Buffer {
-  if (buffer.length < 16) {
-    throw new Error('Arquivo CRX inválido ou vazio.');
-  }
-  if (buffer.toString('ascii', 0, 4) !== 'Cr24') {
-    throw new Error('Formato CRX inválido (cabeçalho Cr24 ausente).');
-  }
-
-  const version = buffer.readUInt32LE(4);
-  let zipOffset = -1;
-  if (version === 3) {
-    zipOffset = 12 + buffer.readUInt32LE(8);
-  } else if (version === 2) {
-    zipOffset = 16 + buffer.readUInt32LE(8) + buffer.readUInt32LE(12);
-  } else {
-    throw new Error(`Versão CRX não suportada (${version}).`);
+async function downloadCrxToFile(url: string, destPath: string): Promise<void> {
+  const res = await net.fetch(url, { signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`Falha ao baixar extensão (HTTP ${res.status}).`);
   }
 
-  if (
-    zipOffset < 12 ||
-    zipOffset + 4 > buffer.length ||
-    buffer[zipOffset] !== 0x50 ||
-    buffer[zipOffset + 1] !== 0x4b
-  ) {
-    throw new Error('Payload ZIP do CRX inválido.');
+  const contentLength = Number(res.headers.get('content-length') || 0);
+  if (contentLength > MAX_CRX_DOWNLOAD_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error('Extensão excede o limite máximo permitido (25 MB).');
   }
 
-  return buffer.subarray(zipOffset);
+  const fh = await fs.promises.open(destPath, 'w');
+  try {
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      let downloaded = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          downloaded += value.byteLength;
+          if (downloaded > MAX_CRX_DOWNLOAD_BYTES) {
+            await reader.cancel().catch(() => {});
+            throw new Error('Extensão excede o limite máximo permitido (25 MB).');
+          }
+          await fh.writeFile(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    } else {
+      throw new Error('Resposta da loja sem fluxo de dados.');
+    }
+  } finally {
+    await fh.close();
+  }
 }
+
+function runExtractionWorker(crxPath: string, stageDir: string, expectedExtId: string): Promise<void> {
+  const workerPath = path.resolve(__dirname, './extensionWorker.js');
+  return new Promise<void>((resolve, reject) => {
+    const child = utilityProcess.fork(workerPath, [], {
+      serviceName: 'Midgard Extension Installer',
+    });
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill();
+      if (err) reject(err);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      finish(new Error('Tempo limite excedido ao extrair extensão.'));
+    }, WORKER_TIMEOUT_MS);
+
+    child.once('message', (msg: { ok?: boolean; error?: string }) => {
+      if (msg?.ok) finish();
+      else finish(new Error(msg?.error || 'Falha ao validar/extrair extensão.'));
+    });
+    child.once('exit', (code) => {
+      if (!settled) {
+        finish(new Error(`Processo de extração encerrado inesperadamente (código ${code}).`));
+      }
+    });
+    child.postMessage({
+      crxPath,
+      stageDir,
+      expectedExtId,
+      maxEntries: MAX_CRX_ENTRIES,
+      maxUncompressedBytes: MAX_CRX_UNCOMPRESSED_BYTES,
+    });
+  });
+}
+
+type InstalledExtension = { id: string; name: string; path: string };
+const installations = new Map<string, Promise<InstalledExtension>>();
 
 export async function installChromeWebStoreExtension(
   rawIdOrUrl: string,
   extensionsRootDir: string,
   preferredName?: string,
-): Promise<{ id: string; name: string; path: string }> {
+): Promise<InstalledExtension> {
   const extId = extractWebStoreId(rawIdOrUrl);
   if (!extId) {
     throw new Error('ID ou link da Chrome Web Store inválido.');
   }
 
-  const targetDir = path.join(extensionsRootDir, extId);
-  if (fs.existsSync(path.join(targetDir, 'manifest.json'))) {
+  const targetDir = path.resolve(extensionsRootDir, extId);
+  const pending = installations.get(targetDir);
+  if (pending) return pending;
+  const task = installExtension(extId, targetDir, preferredName).finally(() => installations.delete(targetDir));
+  installations.set(targetDir, task);
+  return task;
+}
+
+async function installExtension(extId: string, targetDir: string, preferredName?: string): Promise<InstalledExtension> {
+  const extensionsRootDir = path.dirname(targetDir);
+  if (fs.existsSync(targetDir)) {
+    if (!(await fs.promises.lstat(targetDir)).isDirectory()) throw new Error('Diretório de extensão inválido.');
+    validateManifest(targetDir);
     const name = readManifestName(targetDir, preferredName || extId);
     return { id: extId, name, path: targetDir };
   }
@@ -93,86 +158,17 @@ export async function installChromeWebStoreExtension(
   const chromeVersion = process.versions.chrome || '130.0.0.0';
   const crxUrl =
     `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
-  const res = await net.fetch(crxUrl, { signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) {
-    throw new Error(`Falha ao baixar extensão (HTTP ${res.status}).`);
-  }
 
-  const contentLength = Number(res.headers.get('content-length') || 0);
-  if (contentLength > MAX_CRX_DOWNLOAD_BYTES) {
-    throw new Error('Extensão excede o limite máximo permitido (25 MB).');
-  }
-
-  let crxBuffer: Buffer;
-  if (res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader();
-    const chunks: Buffer[] = [];
-    let downloaded = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        downloaded += value.byteLength;
-        if (downloaded > MAX_CRX_DOWNLOAD_BYTES) {
-          await reader.cancel().catch(() => {});
-          throw new Error('Extensão excede o limite máximo permitido (25 MB).');
-        }
-        chunks.push(Buffer.from(value));
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    crxBuffer = Buffer.concat(chunks, downloaded);
-  } else {
-    crxBuffer = Buffer.from(await res.arrayBuffer());
-    if (crxBuffer.length > MAX_CRX_DOWNLOAD_BYTES) {
-      throw new Error('Extensão excede o limite máximo permitido (25 MB).');
-    }
-  }
-  const zipBuffer = extractZipFromCrx(crxBuffer);
-
-  fs.mkdirSync(extensionsRootDir, { recursive: true });
-  const stageDir = path.join(extensionsRootDir, `.tmp-${extId}-${Date.now()}`);
+  await fs.promises.mkdir(extensionsRootDir, { recursive: true });
+  const temp = await fs.promises.mkdtemp(path.join(extensionsRootDir, '.tmp-' + extId + '-'));
+  const stageDir = path.join(temp, 'unpacked');
+  const crxPath = path.join(temp, 'download.crx');
   try {
-    const AdmZip = require('adm-zip') as typeof import('adm-zip');
-    const zip = new AdmZip(zipBuffer);
-    const entries = zip.getEntries();
-    if (entries.length > MAX_CRX_ENTRIES) {
-      throw new Error('Extensão contém arquivos demais.');
-    }
-    const stageBase = path.resolve(stageDir);
-    fs.mkdirSync(stageBase, { recursive: true });
-    let actualTotalSize = 0;
-    for (const entry of entries) {
-      const resolved = path.resolve(stageBase, entry.entryName);
-      if (resolved !== stageBase && !resolved.startsWith(stageBase + path.sep)) {
-        throw new Error('Arquivo CRX contém caminho inválido.');
-      }
-      if (entry.isDirectory) {
-        fs.mkdirSync(resolved, { recursive: true });
-        continue;
-      }
-      const declaredSize = Math.max(0, entry.header.size || 0);
-      if (declaredSize > MAX_CRX_UNCOMPRESSED_BYTES || actualTotalSize + declaredSize > MAX_CRX_UNCOMPRESSED_BYTES) {
-        throw new Error('Extensão descompactada excede o limite permitido (50 MB).');
-      }
-      const data = entry.getData();
-      actualTotalSize += data.length;
-      if (actualTotalSize > MAX_CRX_UNCOMPRESSED_BYTES) {
-        throw new Error('Extensão descompactada excede o limite permitido (50 MB).');
-      }
-      fs.mkdirSync(path.dirname(resolved), { recursive: true });
-      fs.writeFileSync(resolved, data);
-    }
-    if (!fs.existsSync(path.join(stageDir, 'manifest.json'))) {
-      throw new Error('Extensão baixada não contém manifest.json.');
-    }
-    fs.rmSync(targetDir, { recursive: true, force: true });
-    fs.renameSync(stageDir, targetDir);
-  } catch (err) {
-    fs.rmSync(stageDir, { recursive: true, force: true });
-    throw err;
+    await downloadCrxToFile(crxUrl, crxPath);
+    await runExtractionWorker(crxPath, stageDir, extId);
+    await fs.promises.rename(stageDir, targetDir);
+  } finally {
+    await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 3 }).catch(console.error);
   }
 
   const name = readManifestName(targetDir, preferredName || extId);
@@ -204,6 +200,7 @@ export async function searchChromeWebStore(query: string): Promise<WebStoreSearc
   });
 
   try {
+    searchWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     searchWin.webContents.setAudioMuted(true);
     const searchUrl = `https://chromewebstore.google.com/search/${encodeURIComponent(trimmed)}`;
     let loadTimeout: ReturnType<typeof setTimeout> | null = null;

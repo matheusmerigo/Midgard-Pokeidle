@@ -34,7 +34,7 @@ export function GroupPickerModal({
     >
       <div className="w-full max-w-sm rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-hidden mg-pop-enter p-3">
         <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-3">
-          <Icon icon="solar:users-group-two-rounded-bold-duotone" className="w-5 h-5 text-white/75" />
+          <Icon icon="solar:flag-bold-duotone" className="w-5 h-5 text-sky-400" />
         </div>
         {groups.length === 0 ? (
           <p className="py-4 text-center text-xs text-white/45">Nenhum grupo criado.</p>
@@ -59,8 +59,8 @@ export function GroupPickerModal({
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Icon
-                    icon="solar:users-group-two-rounded-bold-duotone"
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-white/45'}`}
+                    icon="solar:flag-bold-duotone"
+                    className={`w-4 h-4 shrink-0 ${active ? 'text-sky-400' : 'text-sky-400/50'}`}
                   />
                   <span className="text-xs font-medium truncate">{group.name}</span>
                 </div>

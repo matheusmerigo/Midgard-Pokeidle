@@ -105,7 +105,8 @@ export interface AppConfig {
   settings: Settings;
 }
 
-export type StreamState = 'off' | 'waiting-account' | 'loading' | 'watching' | 'no-channel';
+export type PlaybackState = 'watching' | 'buffering' | 'paused';
+export type StreamState = 'off' | 'waiting-account' | 'loading' | PlaybackState | 'no-channel' | 'crash-paused';
 
 export interface StreamItemStatus {
   id: string;
@@ -116,6 +117,8 @@ export interface StreamItemStatus {
   avatarUrl?: string;
   enabled: boolean;
   state: StreamState;
+  videoHeight?: number;
+  hasView?: boolean;
 }
 
 export interface SlotStreamStatus {
@@ -123,12 +126,15 @@ export interface SlotStreamStatus {
   twitchUser?: string;
   kickLoggedIn: boolean;
   kickUser?: string;
+  googleSessionDetected: boolean;
   items: StreamItemStatus[];
 }
 
+export type LoginPlatform = StreamPlatform | 'google';
+
 export type StreamHubSelection =
   | { kind: 'stream'; streamId: string }
-  | { kind: 'login'; platform: StreamPlatform };
+  | { kind: 'login'; platform: LoginPlatform };
 
 export interface AppSnapshot {
   groups: Group[];
