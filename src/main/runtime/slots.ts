@@ -1193,7 +1193,7 @@ export class Slots {
         ([id, r]) => r.ecoPaused && (!onlyIds || onlyIds.has(id)),
       );
       for (const [id] of entries) {
-        if (!this.hostVisible) break;
+        if (!this.hostVisible || this.rects.size === 0) break;
         const rt = this.runtimes.get(id);
         const current = this.rects.get(id);
         const wc = this.liveWc(rt);
