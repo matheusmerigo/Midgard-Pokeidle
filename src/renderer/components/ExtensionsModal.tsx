@@ -187,7 +187,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
       <div className="w-full max-w-md rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-hidden mg-pop-enter">
         <form id="midgard-extensions-form" onSubmit={handleSubmit} className="p-5 space-y-3">
           <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center">
-            <Icon icon="ph:puzzle-piece-duotone" className="w-5 h-5 text-amber-400" />
+            <Icon icon="solar:widget-plus-bold-duotone" className="w-5 h-5 text-amber-400" />
           </div>
 
           <div className="text-center pb-1">
@@ -198,7 +198,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
           <div className="rounded-md bg-[#0A0A0A] border border-white/[0.06] p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400">
-                <Icon icon="ph:puzzle-piece-duotone" className="w-3.5 h-3.5 shrink-0" />
+                <Icon icon="solar:widget-plus-bold-duotone" className="w-3.5 h-3.5 shrink-0" />
                 Extensões Chrome
               </span>
               <button
@@ -235,10 +235,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                 {searching ? (
                   <Icon icon="solar:refresh-bold-duotone" className="w-[18px] h-[18px] text-sky-400 animate-spin" />
                 ) : (
-                  <svg viewBox="0 0 16 16" className="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="7" cy="7" r="4.5" />
-                    <path d="m10.5 10.5 3 3" />
-                  </svg>
+                  <Icon icon="solar:magnifer-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
                 )}
               </button>
             </div>
@@ -261,7 +258,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                         {item.iconUrl ? (
                           <img src={item.iconUrl} alt="" className="w-4 h-4 rounded shrink-0" />
                         ) : (
-                          <Icon icon="ph:puzzle-piece-duotone" className="w-4 h-4 text-amber-400 shrink-0" />
+                          <Icon icon="solar:widget-plus-bold-duotone" className="w-4 h-4 text-amber-400 shrink-0" />
                         )}
                         <span className="text-xs text-white/90 truncate">{item.name}</span>
                       </div>
@@ -273,9 +270,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                         className="mg-btn-icon shrink-0"
                       >
                         {alreadyAdded && !busy ? (
-                          <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-                          </svg>
+                          <Icon icon="solar:check-circle-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
                         ) : (
                           <Icon
                             icon={busy ? 'solar:refresh-bold-duotone' : 'solar:download-minimalistic-bold-duotone'}
@@ -370,9 +365,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
           title="Fechar (Esc)"
           className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
         >
-          <svg viewBox="0 0 16 16" className="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <Icon icon="solar:close-circle-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
         </button>
 
         <button
@@ -385,9 +378,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
           {saving ? (
             <Icon icon="solar:refresh-bold-duotone" className="w-4 h-4 text-emerald-400 animate-spin" />
           ) : (
-            <svg viewBox="0 0 16 16" className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-            </svg>
+            <Icon icon="solar:check-circle-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           )}
         </button>
       </div>

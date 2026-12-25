@@ -234,7 +234,7 @@ export function WorkspaceView({ snapshot, ecoSnapshots, modalOpen, onAddAccount,
               className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon
-                icon="ph:puzzle-piece-duotone"
+                icon="solar:widget-plus-bold-duotone"
                 className={`w-[13px] h-[13px] ${
                   slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
                     ? 'text-amber-400'

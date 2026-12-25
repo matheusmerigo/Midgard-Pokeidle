@@ -245,14 +245,7 @@ export function AccountsView({
                           title="Arrastar para reordenar"
                           className="text-white/25 group-hover/row:text-white/55 cursor-grab active:cursor-grabbing shrink-0"
                         >
-                          <svg viewBox="0 0 12 16" className="w-3 h-4" fill="currentColor">
-                            <circle cx="3.5" cy="3.5" r="1.15" />
-                            <circle cx="8.5" cy="3.5" r="1.15" />
-                            <circle cx="3.5" cy="8" r="1.15" />
-                            <circle cx="8.5" cy="8" r="1.15" />
-                            <circle cx="3.5" cy="12.5" r="1.15" />
-                            <circle cx="8.5" cy="12.5" r="1.15" />
-                          </svg>
+                          <Icon icon="solar:hamburger-menu-bold-duotone" className="w-4 h-4" />
                         </div>
 
                         <div className="min-w-0 flex-1 flex items-center gap-2.5">
@@ -379,7 +372,7 @@ export function AccountsView({
                     className="mg-btn-icon"
                   >
                     <Icon
-                      icon="ph:puzzle-piece-duotone"
+                      icon="solar:widget-plus-bold-duotone"
                       className={`w-[18px] h-[18px] ${
                         slot.extensions?.some((e) => e.enabled) || slot.scripts?.some((s) => s.enabled)
                           ? 'text-amber-400'

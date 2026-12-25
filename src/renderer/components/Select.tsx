@@ -93,9 +93,7 @@ export function Select<T extends string = string>({
               >
                 <span className="truncate">{opt.label}</span>
                 {active && (
-                  <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0 text-white/55" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-                  </svg>
+                  <Icon icon="solar:check-circle-bold-duotone" className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                 )}
               </button>
             );
