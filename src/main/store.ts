@@ -164,9 +164,12 @@ export function cleanEcoMode(raw: unknown, fallback: EcoMode = 'eco'): EcoMode {
   return fallback;
 }
 
+export const CURRENT_SCHEMA_VERSION = 1;
+
 function defaultConfig(): AppConfig {
   const defaultGroupId = 'default';
   return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     groups: [{ id: defaultGroupId, name: 'Principal' }],
     slots: [],
     ui: {
@@ -271,7 +274,33 @@ export class Store {
       activeGroupId: raw.ui?.activeGroupId && groupIds.has(raw.ui.activeGroupId) ? raw.ui.activeGroupId : groups[0]?.id ?? '',
       activeSlotId: null,
     };
-    return { groups, slots, ui, settings };
+    const schemaVersion =
+      typeof raw.schemaVersion === 'number' && Number.isFinite(raw.schemaVersion)
+        ? Math.max(CURRENT_SCHEMA_VERSION, Math.floor(raw.schemaVersion))
+        : CURRENT_SCHEMA_VERSION;
+    return { schemaVersion, groups, slots, ui, settings };
+  }
+
+  private backupExistingSync(): void {
+    try {
+      if (!fs.existsSync(this.filePath)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      fs.copyFileSync(this.filePath, `${this.filePath}.bak`);
+    } catch {
+      // Primary missing or corrupted: preserve existing .bak.
+    }
+  }
+
+  private async backupExistingAsync(): Promise<void> {
+    try {
+      const content = await fs.promises.readFile(this.filePath, 'utf8');
+      const parsed = JSON.parse(content) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      await fs.promises.copyFile(this.filePath, `${this.filePath}.bak`);
+    } catch {
+      // Primary missing or corrupted: preserve existing .bak.
+    }
   }
 
   private cleanupOrphanTemps(): void {
@@ -311,13 +340,17 @@ export class Store {
   private load(): AppConfig {
     const base = defaultConfig();
     this.cleanupOrphanTemps();
-    try {
-      if (!fs.existsSync(this.filePath)) return base;
-      const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<AppConfig>;
-      return this.sanitizeConfig(raw);
-    } catch {
-      return base;
+    for (const candidate of [this.filePath, `${this.filePath}.bak`]) {
+      try {
+        if (!fs.existsSync(candidate)) continue;
+        const raw = JSON.parse(fs.readFileSync(candidate, 'utf8')) as Partial<AppConfig>;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+        return this.sanitizeConfig(raw);
+      } catch {
+        // Try backup file if primary config is corrupted.
+      }
     }
+    return base;
   }
 
   validateBackup(raw: unknown): AppConfig {
@@ -449,14 +482,19 @@ export class Store {
       .then(async () => {
         if (targetRev <= this.savedRevision) return;
         await fs.promises.mkdir(dir, { recursive: true });
-        const handle = await fs.promises.open(tmp, 'w');
+        await fs.promises.writeFile(tmp, payload, 'utf8');
+        const handle = await fs.promises.open(tmp, 'r+');
         try {
-          await handle.writeFile(payload, 'utf8');
           await handle.sync();
         } finally {
           await handle.close();
         }
         // Re-check and publish synchronously so flushSync() cannot interleave between check and rename.
+        if (targetRev <= this.savedRevision) {
+          await fs.promises.rm(tmp, { force: true }).catch(() => {});
+          return;
+        }
+        await this.backupExistingAsync();
         if (targetRev <= this.savedRevision) {
           await fs.promises.rm(tmp, { force: true }).catch(() => {});
           return;
@@ -497,6 +535,7 @@ export class Store {
       } finally {
         fs.closeSync(fd);
       }
+      this.backupExistingSync();
       this.renameWithRetrySync(tmp, this.filePath);
       this.savedRevision = targetRev;
     } catch (err) {

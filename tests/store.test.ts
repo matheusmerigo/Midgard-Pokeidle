@@ -35,7 +35,7 @@ test('Store: async write cannot overwrite a newer flushSync revision', async (t)
       release.resolve();
       await internal.writeQueue;
     }
-    assert.deepEqual(fs.readdirSync(dir), ['midgard-config.json']);
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => !f.endsWith('.bak')), ['midgard-config.json']);
 
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'midgard-config.json'), 'utf8')) as {
       settings: { memoryGuardMB: number };
@@ -211,13 +211,51 @@ test('URLs reject credentials and non-web schemes but preserve local ports', () 
 test('Store: cleans only its own orphan .tmp files on startup', () => {
   const dir = makeTempDir();
   try {
-    const storeTmp = path.join(dir, 'config.json.1234.1.tmp');
+    const storeTmp = path.join(dir, 'midgard-config.json.1234.1.tmp');
     const otherTmp = path.join(dir, 'unrelated.tmp');
     fs.writeFileSync(storeTmp, '{}', 'utf8');
     fs.writeFileSync(otherTmp, 'keep', 'utf8');
     new Store(dir);
     assert.equal(fs.existsSync(storeTmp), false);
     assert.equal(fs.existsSync(otherTmp), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store: falls back to .bak when primary config is corrupted and sets schemaVersion', () => {
+  const dir = makeTempDir();
+  try {
+    const store1 = new Store(dir);
+    store1.update((cfg) => {
+      cfg.settings.memoryGuardMB = 512;
+    });
+    store1.flushSync(true);
+    store1.update((cfg) => {
+      cfg.settings.memoryGuardMB = 768;
+    });
+    store1.flushSync(true);
+    assert.equal(fs.existsSync(path.join(dir, 'midgard-config.json.bak')), true);
+
+    fs.writeFileSync(path.join(dir, 'midgard-config.json'), '{corrupted-json', 'utf8');
+    const store2 = new Store(dir);
+    assert.equal(store2.get().schemaVersion, 1);
+    assert.equal(store2.get().settings.memoryGuardMB, 512);
+
+    // A write while primary is still corrupted on disk must not overwrite .bak with corrupt JSON.
+    fs.writeFileSync(path.join(dir, 'midgard-config.json'), '{corrupted-json', 'utf8');
+    store2.update((cfg) => {
+      cfg.settings.memoryGuardMB = 640;
+    });
+    store2.flushSync(true);
+    const bakAfter = JSON.parse(fs.readFileSync(path.join(dir, 'midgard-config.json.bak'), 'utf8')) as {
+      settings: { memoryGuardMB: number };
+    };
+    assert.equal(bakAfter.settings.memoryGuardMB, 512);
+
+    // Higher schemaVersion from a newer build must not be downgraded.
+    const preserved = store2.sanitizeConfig({ schemaVersion: 99, groups: [{ id: 'g', name: 'G' }], slots: [] });
+    assert.equal(preserved.schemaVersion, 99);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

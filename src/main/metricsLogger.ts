@@ -80,4 +80,15 @@ export class MetricsLogger {
       }),
     );
   }
+
+  logError(kind: 'uncaughtException' | 'unhandledRejection', err: unknown): void {
+    const message = err instanceof Error ? err.stack || err.message : String(err);
+    this.appendLine(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        kind,
+        message: message.slice(0, 2000),
+      }),
+    );
+  }
 }

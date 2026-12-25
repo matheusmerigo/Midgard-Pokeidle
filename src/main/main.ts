@@ -1570,6 +1570,56 @@ if (!gotLock) {
   app.on('second-instance', () => showWindow());
 }
 
+const FATAL_RESTART_WINDOW_MS = 60 * 60_000;
+const FATAL_RESTART_MAX_IN_WINDOW = 3;
+
+function shouldRelaunchAfterFatalError(): boolean {
+  try {
+    const statePath = path.join(app.getPath('userData'), 'logs', 'fatal-restarts.json');
+    const now = Date.now();
+    let timestamps: number[] = [];
+    if (fs.existsSync(statePath)) {
+      const parsed = JSON.parse(fs.readFileSync(statePath, 'utf8')) as unknown;
+      if (Array.isArray(parsed)) {
+        timestamps = parsed.filter(
+          (ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && now - ts < FATAL_RESTART_WINDOW_MS,
+        );
+      }
+    }
+    if (timestamps.length >= FATAL_RESTART_MAX_IN_WINDOW) return false;
+    timestamps.push(now);
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, JSON.stringify(timestamps), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let handlingFatalError = false;
+process.on('uncaughtException', (err) => {
+  console.error('[Main] Uncaught exception:', err);
+  metricsLogger?.logError('uncaughtException', err);
+  if (handlingFatalError) return;
+  handlingFatalError = true;
+  const wasQuitting = quitting;
+  quitting = true;
+  try {
+    store?.flushSync();
+  } catch {
+    // Best-effort flush before exit.
+  }
+  if (!wasQuitting && shouldRelaunchAfterFatalError()) {
+    app.relaunch();
+  }
+  app.exit(1);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Main] Unhandled rejection:', reason);
+  metricsLogger?.logError('unhandledRejection', reason);
+});
+
 function clearAllSessionsCache(manual = false): Promise<{ clearedSlots: number; freedMB: number }> {
   if (manual) {
     if (manualCacheClean) return manualCacheClean;

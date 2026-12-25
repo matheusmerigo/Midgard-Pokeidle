@@ -149,7 +149,10 @@ function detectStreamPlatformUrl(rawUrl: string): { platform: StreamPlatform; ur
   return platform ? { platform, url: rawUrl } : null;
 }
 
+type SlotPhase = 'starting' | 'running' | 'reloading' | 'crash-paused' | 'stopping';
+
 interface RuntimeEntry {
+  phase: SlotPhase;
   view: WebContentsView;
   loading: boolean;
   crashed: boolean;
@@ -245,6 +248,13 @@ export class Slots {
       onLog: this.onLog,
       onProcessCrash: this.onProcessCrash,
     });
+  }
+
+  private setPhase(id: string, rt: RuntimeEntry, next: SlotPhase): boolean {
+    if (this.runtimes.get(id) !== rt) return false;
+    if (rt.phase === 'stopping' && next !== 'stopping') return false;
+    rt.phase = next;
+    return true;
   }
 
   getStreamStatus(allSlots: Slot[]): Record<string, SlotStreamStatus> {
@@ -542,6 +552,7 @@ export class Slots {
     this.win.contentView.addChildView(view);
 
     const rt: RuntimeEntry = {
+      phase: 'starting',
       view,
       loading: true,
       crashed: false,
@@ -659,13 +670,14 @@ export class Slots {
       if (this.runtimes.get(id) !== rt) return;
       rt.loading = false;
       rt.crashed = false;
+      this.setPhase(id, rt, 'running');
       this.onChange();
       if (!rt.warming && this.hostVisible && this.rects.get(id)?.ecoPaused) {
         this.scheduleEcoRefresh();
       }
     });
     wc.on('render-process-gone', (_event, details) => {
-      if (this.runtimes.get(id) !== rt) return;
+      if (this.runtimes.get(id) !== rt || rt.phase === 'stopping') return;
       rt.loading = false;
       rt.crashed = true;
       if (rt.reconnectTimer) {
@@ -679,10 +691,12 @@ export class Slots {
       rt.crashTimestamps = rt.crashTimestamps.filter((ts) => now - ts < CRASH_WINDOW_MS);
       rt.crashTimestamps.push(now);
       if (rt.crashTimestamps.length >= CRASH_MAX_IN_WINDOW) {
+        this.setPhase(id, rt, 'crash-paused');
         this.onLog('crash', slot.name, `Múltiplas quedas seguidas (${reason}); recarregamento automático pausado`);
         this.onChange();
         return;
       }
+      this.setPhase(id, rt, 'reloading');
       const delay = CRASH_BACKOFF_MS[Math.min(rt.crashTimestamps.length - 1, CRASH_BACKOFF_MS.length - 1)] ?? CRASH_BACKOFF_MS[0];
       this.onLog('crash', slot.name, `Processo travou (${reason}); recarregando em ${Math.round(delay / 1000)}s`);
       this.onChange();
@@ -712,6 +726,7 @@ export class Slots {
   stop(id: string): void {
     const rt = this.runtimes.get(id);
     if (!rt) return;
+    this.setPhase(id, rt, 'stopping');
     const slot = this.getSlot(id);
     if (rt.warmTimer) clearTimeout(rt.warmTimer);
     if (rt.reconnectTimer) clearTimeout(rt.reconnectTimer);
@@ -835,7 +850,7 @@ export class Slots {
     if (!this.getSettings().autoReconnect || !net.isOnline()) return;
     const now = Date.now();
     for (const [id, rt] of this.runtimes) {
-      if (rt.loading || rt.reconnectTimer) continue;
+      if (rt.loading || rt.reconnectTimer || rt.phase === 'crash-paused' || rt.phase === 'stopping') continue;
       if (now - rt.lastReconnectAt < RECONNECT_COOLDOWN_MS) continue;
       const wc = rt.view.webContents;
       if (!wc || wc.isDestroyed()) continue;
@@ -868,7 +883,7 @@ export class Slots {
   enqueueReload(id: string, reason: string, minGapMs = 2500): void {
     const rt = this.runtimes.get(id);
     const wc = rt?.view.webContents;
-    if (!rt || !wc || wc.isDestroyed()) return;
+    if (!rt || !wc || wc.isDestroyed() || rt.phase === 'crash-paused' || rt.phase === 'stopping') return;
     const existing = this.reloadQueue.find((item) => item.id === id);
     if (existing) {
       existing.reason = reason;
@@ -924,10 +939,13 @@ export class Slots {
     const rt = this.runtimes.get(id);
     const slot = this.getSlot(id);
     const wc = rt?.view.webContents;
-    if (rt && wc && !wc.isDestroyed()) {
+    if (rt && wc && !wc.isDestroyed() && rt.phase !== 'stopping') {
       if (reason === 'Recarregada manualmente') {
         rt.crashTimestamps = [];
+      } else if (rt.phase === 'crash-paused') {
+        return;
       }
+      this.setPhase(id, rt, 'reloading');
       wc.reload();
       if (slot) this.onLog('reload', slot.name, reason);
     }

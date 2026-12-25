@@ -99,6 +99,7 @@ export interface UiState {
 }
 
 export interface AppConfig {
+  schemaVersion?: number;
   groups: Group[];
   slots: Slot[];
   ui: UiState;
