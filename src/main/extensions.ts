@@ -96,7 +96,7 @@ export async function installChromeWebStoreExtension(
   fs.mkdirSync(extensionsRootDir, { recursive: true });
   const stageDir = path.join(extensionsRootDir, `.tmp-${extId}-${Date.now()}`);
   try {
-    const { default: AdmZip } = await import('adm-zip');
+    const AdmZip = require('adm-zip') as typeof import('adm-zip');
     const zip = new AdmZip(zipBuffer);
     const stageBase = path.resolve(stageDir);
     for (const entry of zip.getEntries()) {
