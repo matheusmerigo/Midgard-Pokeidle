@@ -435,7 +435,7 @@ export class Slots {
     this.prepareSession(id, partition);
     const label = platform === 'twitch' ? 'Twitch' : 'Kick';
     const created = new BrowserWindow({
-      title: `Midgard · ${label} · ${slotName}`,
+      title: `${label} - ${slotName}`,
       icon: getWindowIcon(),
       width: 960,
       height: 580,
