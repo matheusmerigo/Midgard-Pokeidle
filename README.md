@@ -1,23 +1,20 @@
-# Midgard · PokeIdle
-
-Hub multi-conta econômico para rodar múltiplas sessões de PokeIdle e lives em segundo plano com baixo consumo de CPU e RAM.
-
 ## Download
 
-- **[Baixar última versão (Windows x64)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest)**
-- Veja o histórico de mudanças em [CHANGELOG.md](./CHANGELOG.md).
+| Platform | Package | Link |
+| --- | --- | --- |
+| Windows x64 | Installer (`.exe`) | [Latest Release](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) |
 
-> **Sobre o Windows SmartScreen:** por ser um executável independente sem certificado pago de assinatura digital, o Windows pode exibir um aviso na primeira execução (*"O Windows protegeu o computador"* → **Mais informações** → **Executar assim mesmo**). Cada release inclui o hash `SHA-256` para conferência.
+- Histórico de versões em [CHANGELOG.md](./CHANGELOG.md).
+- Caso o Windows SmartScreen exiba aviso na primeira execução (executável sem certificado pago), clique em **Mais informações** → **Executar assim mesmo** e confira o hash `SHA-256` na página da release.
 
-## Recursos
+## Features
 
-- **Sessões isoladas por conta** — cookies, logins, proxy e extensões independentes por janela.
-- **Modo Eco inteligente** — limita contas em 2º plano para 15 FPS, reduz animações e pausa a renderização visual mantendo o jogo ativo.
-- **Stream Hub integrado** — assista lives da **Twitch** e **Kick** em 160p silenciadas em segundo plano usando a sessão de cada conta.
-- **Workspace em Grade ou Foco** — organize contas em grupos, grade personalizável e atalhos rápidos na bandeja do sistema.
-- **Memory Guard e limpeza de RAM** — recarrega automaticamente contas com uso excessivo de memória e limpa cache/shaders sem perder logins.
+- Sessões isoladas por conta (cookies, logins, proxy e extensões independentes)
+- Modo Eco em 15 FPS em 2º plano com snapshots automáticos
+- Stream Hub integrado (Twitch e Kick em 160p silenciadas em 2º plano)
+- Workspace em Grade ou Foco com grupos e menu na bandeja
+- Memory Guard, reconexão automática e limpeza de cache RAM preservando logins
 
-## Suporte e Sugestões
+## Support
 
-Encontrou algum bug ou tem uma ideia de melhoria?
-Abra uma issue em **[Issues](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)**.
+Reporte bugs ou envie sugestões em [Issues](https://github.com/matheusmerigo/Midgard-Pokeidle/issues).
