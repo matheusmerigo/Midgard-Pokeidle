@@ -1,6 +1,7 @@
 import { Icon } from '@iconify/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AppSnapshot, GridPreset, LayoutRect, Slot, SlotMetrics } from '../../shared/types';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { resolveGridDimensions } from '../../shared/grid';
+import type { AppSnapshot, LayoutRect, Slot, SlotMetrics } from '../../shared/types';
 import type { ConfirmRequest } from '../modals/ConfirmModal';
 import { useSlotMetrics } from '../state/metricsStore';
 import { getConnectionsIconClass, hasSlotConnection } from '../state/streamHelpers';
@@ -8,7 +9,7 @@ import { getConnectionsIconClass, hasSlotConnection } from '../state/streamHelpe
 function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
   const slotMetric = useSlotMetrics(slotId) ?? fallback;
   return (
-    <div className="hidden md:inline-flex items-center gap-1.5 rounded bg-[#1A1A1A] border border-white/[0.08] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
+    <div className="mg-slot-metrics inline-flex items-center gap-1.5 rounded bg-[#1A1A1A] border border-white/[0.08] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
       <span className="inline-flex items-center gap-1">
         <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3 h-3 shrink-0 text-emerald-400" />
         <span className="text-white/90 font-medium w-[30px] text-right">
@@ -22,18 +23,6 @@ function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotM
       </span>
     </div>
   );
-}
-
-function resolveGridDimensions(preset: GridPreset, count: number): { cols: number; rows: number } {
-  const match = /^(\d+)x(\d+)$/.exec(preset);
-  if (match) {
-    const cols = Math.max(1, Number(match[1]));
-    const rows = Math.max(1, Number(match[2]));
-    return { cols, rows: Math.max(rows, Math.ceil(count / cols)) };
-  }
-  const cols = Math.min(3, Math.max(1, Math.ceil(Math.sqrt(Math.max(1, count)))));
-  const rows = Math.max(1, Math.ceil(count / cols));
-  return { cols, rows };
 }
 
 interface WorkspacePageProps {
@@ -58,8 +47,7 @@ export function WorkspacePage({
   onRequestConfirm,
 }: WorkspacePageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const runtimeRef = useRef(snapshot.runtime);
-  runtimeRef.current = snapshot.runtime;
+  const [pageAnchor, setPageAnchor] = useState<string | null>(null);
   const [graceSlotId, setGraceSlotId] = useState<string | null>(null);
   const prevActiveIdRef = useRef<string | null>(null);
   const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -74,74 +62,86 @@ export function WorkspacePage({
     : (groupSlots.find((s) => s.id === snapshot.ui.activeSlotId) ?? groupSlots[0] ?? null);
   const gridPreset = snapshot.ui.gridPreset || 'auto';
   const gridDims = resolveGridDimensions(gridPreset, groupSlots.length);
-  const runningKey = groupSlots
-    .filter((s) => Boolean(snapshot.runtime[s.id]))
-    .map((s) => s.id)
-    .join(',');
-  const ecoKey = groupSlots.map((s) => `${s.id}:${s.ecoMode}`).join(',');
-  const warmingKey = groupSlots.map((s) => `${s.id}:${Boolean(snapshot.runtime[s.id]?.warming)}`).join(',');
+  const pageIndex = Math.floor(
+    Math.max(
+      0,
+      groupSlots.findIndex((slot) => slot.id === (activeSlot?.id ?? pageAnchor)),
+    ) / gridDims.capacity,
+  );
+  const pageStart = pageIndex * gridDims.capacity;
+  const changePage = (index: number) => {
+    const target = groupSlots[index * gridDims.capacity];
+    if (!target) return;
+    setPageAnchor(target.id);
+    onSetUi({ activeSlotId: target.id });
+  };
 
-  const syncLayout = useCallback(() => {
-    if (modalOpen || !stageRef.current) {
+  const layoutKey = JSON.stringify([
+    isGrid,
+    gridPreset,
+    pageStart,
+    activeSlot?.id,
+    graceSlotId,
+    modalOpen,
+    groupSlots.map(({ id, ecoMode }) => [id, ecoMode, snapshot.runtime[id]?.warming ?? null]),
+  ]);
+  useLayoutEffect(() => {
+    const root = stageRef.current;
+    if (!root || modalOpen) {
       void window.midgard.setLayout([]);
       return;
     }
-
-    const rects: LayoutRect[] = [];
-    const nodes = stageRef.current.querySelectorAll<HTMLElement>('[data-slot-stage]');
-    nodes.forEach((el) => {
-      const id = el.dataset.slotStage;
-      if (!id || !runtimeRef.current[id]) return;
-      const box = el.getBoundingClientRect();
-      if (box.width >= 2 && box.height >= 2) {
-        rects.push({
-          id,
-          x: box.left,
-          y: box.top,
-          width: box.width,
-          height: box.height,
-          ecoPaused: el.dataset.ecoPaused === '1',
-        });
+    const stages = root.querySelectorAll<HTMLElement>('[data-slot-stage][data-running="true"]');
+    let last = '';
+    let disposed = false;
+    function syncLayout() {
+      if (disposed) return;
+      const rects: LayoutRect[] = [];
+      for (const stage of stages) {
+        const id = stage.dataset.slotStage;
+        if (!id || !stage.isConnected) continue;
+        const box = stage.getBoundingClientRect();
+        const x = Math.round(box.left);
+        const y = Math.round(box.top);
+        const width = Math.round(box.right) - x;
+        const height = Math.round(box.bottom) - y;
+        if (width >= 2 && height >= 2) {
+          rects.push({ id, x, y, width, height, ecoPaused: stage.dataset.ecoPaused === '1' });
+        }
       }
-    });
-    void window.midgard.setLayout(rects);
-  }, [modalOpen]);
-
-  useEffect(() => {
+      const scale = window.devicePixelRatio;
+      const signature = JSON.stringify([layoutKey, scale, rects]);
+      if (last === signature) return;
+      last = signature;
+      void window.midgard.setLayout(rects, scale);
+    }
     syncLayout();
-    const el = stageRef.current;
-    if (!el) return;
-    let rafId = 0;
-    const scheduleSync = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        syncLayout();
-      });
-    };
-    const observer = new ResizeObserver(scheduleSync);
-    observer.observe(el);
-    window.addEventListener('resize', scheduleSync);
+    const observer = new ResizeObserver(syncLayout);
+    const offMeasure = window.midgard.onMeasureWorkspace(syncLayout);
+    observer.observe(root);
+    for (const stage of stages) observer.observe(stage);
+    const watchScale = () => window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    let resolution = watchScale();
+    function onScale() {
+      resolution.removeEventListener('change', onScale);
+      resolution = watchScale();
+      resolution.addEventListener('change', onScale);
+      syncLayout();
+    }
+    resolution.addEventListener('change', onScale);
+    window.addEventListener('resize', syncLayout);
     return () => {
-      if (rafId) cancelAnimationFrame(rafId);
+      disposed = true;
+      offMeasure();
+      resolution.removeEventListener('change', onScale);
+      window.removeEventListener('resize', syncLayout);
       observer.disconnect();
-      window.removeEventListener('resize', scheduleSync);
     };
-  }, [
-    syncLayout,
-    runningKey,
-    ecoKey,
-    warmingKey,
-    graceSlotId,
-    snapshot.ui.viewMode,
-    gridPreset,
-    snapshot.ui.activeSlotId,
-    snapshot.ui.activeGroupId,
-    groupSlots.length,
-  ]);
+  }, [layoutKey, modalOpen]);
 
   useEffect(() => {
     const nextId = isGrid ? (activeSlot?.id ?? null) : null;
+    if (nextId) setPageAnchor(nextId);
     const prevId = prevActiveIdRef.current;
     prevActiveIdRef.current = nextId;
 
@@ -167,7 +167,7 @@ export function WorkspacePage({
       }
       setGraceSlotId(null);
     }
-  }, [isGrid, activeSlot?.id]);
+  }, [isGrid, activeSlot?.id, graceSlotId]);
 
   useEffect(() => {
     return () => {
@@ -186,11 +186,12 @@ export function WorkspacePage({
     return () => document.removeEventListener('mousedown', onPointerDown, true);
   }, [isGrid, snapshot.ui.activeSlotId, modalOpen, onSetUi]);
 
-  useEffect(() => {
-    return () => {
+  useLayoutEffect(
+    () => () => {
       void window.midgard.setLayout([]);
-    };
-  }, []);
+    },
+    [],
+  );
 
   const renderSlotCard = (slot: Slot, focusMode: boolean) => {
     const rt = snapshot.runtime[slot.id];
@@ -202,33 +203,40 @@ export function WorkspacePage({
     const snapUrl = ecoSnapshots[slot.id];
     const currentZoom = focusMode ? slot.focusZoomFactor || 1 : slot.zoomFactor || 1;
     const zoomKey = focusMode ? 'focusZoomFactor' : 'zoomFactor';
+
     return (
       <div
         key={slot.id}
         data-slot-card={slot.id}
         onMouseDown={(e) => {
           e.nativeEvent.stopPropagation();
-          if (!focusMode && !isActive) {
+          if (!focusMode && !isActive && !(e.target as Element).closest('button')) {
             onSetUi({ activeSlotId: slot.id });
           }
         }}
-        className={`rounded-md bg-[#141414] border flex flex-col overflow-hidden transition-colors duration-150 ${
-          focusMode
-            ? 'h-full w-full border-white/[0.06]'
-            : isActive
-              ? 'border-white/[0.16]'
-              : 'border-white/[0.06]'
+        className={`mg-slot-card min-h-0 min-w-0 rounded-md bg-[#141414] border border-white/[0.06] flex flex-col overflow-hidden ${
+          focusMode ? 'h-full w-full' : ''
         }`}
       >
-        <div className="h-8 pl-2 pr-[5px] border-b border-white/[0.05] flex items-center justify-between gap-2 text-[11px]">
+        <div
+          className={`mg-slot-header shrink-0 h-8 pl-2 pr-[5px] flex items-center justify-between gap-2 text-[11px] transition-colors duration-150 ${
+            !focusMode && isActive ? 'bg-white/[0.03]' : ''
+          }`}
+        >
           <div className="flex items-center gap-1.5 min-w-0">
             <span
               className={`h-1.5 w-1.5 rounded-full shrink-0 ${running ? 'bg-emerald-400' : 'bg-white/25'}`}
             />
-            <span className="font-medium text-white truncate">{slot.name}</span>
+            <span
+              className={`font-medium truncate transition-colors duration-150 ${
+                focusMode || isActive ? 'text-white' : 'text-white/65'
+              }`}
+            >
+              {slot.name}
+            </span>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="mg-slot-controls flex items-center gap-1 shrink-0">
             {rt && <SlotMetricsPill slotId={slot.id} fallback={rt} />}
             <button
               type="button"
@@ -353,15 +361,16 @@ export function WorkspacePage({
         </div>
         <div
           data-slot-stage={slot.id}
+          data-running={running}
           data-eco-paused={ecoPaused ? '1' : '0'}
-          className="relative flex-1 bg-[#0A0A0A] flex items-center justify-center overflow-hidden"
+          className="relative min-h-0 flex-1 bg-[#0A0A0A] rounded-[5px] flex items-center justify-center overflow-hidden"
         >
-          {ecoPaused && snapUrl && (
+          {running && slot.ecoMode === 'eco' && snapUrl && (
             <img
               src={snapUrl}
               alt={slot.name}
               draggable={false}
-              className="w-full h-full object-contain select-none opacity-90"
+              className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none"
             />
           )}
           {ecoPaused && !snapUrl && (
@@ -399,7 +408,7 @@ export function WorkspacePage({
   return (
     <div
       ref={stageRef}
-      className="h-full w-full rounded-md bg-[#141414] border border-white/[0.08] p-2 overflow-hidden"
+      className="h-full w-full flex flex-col rounded-md bg-[#141414] border border-white/[0.08] p-2 overflow-hidden"
     >
       {groupSlots.length === 0 ? (
         <div className="h-full rounded-md border border-dashed border-white/[0.1] flex flex-col items-center justify-center text-center gap-3 p-6">
@@ -410,15 +419,15 @@ export function WorkspacePage({
         </div>
       ) : isGrid ? (
         <div
-          key={`grid-${gridPreset}`}
-          className="h-full grid gap-2 mg-workspace-enter"
+          key="grid"
+          className="min-h-0 flex-1 grid gap-2"
           style={{
             gridTemplateColumns: `repeat(${gridDims.cols}, minmax(0, 1fr))`,
             gridTemplateRows: `repeat(${gridDims.rows}, minmax(0, 1fr))`,
           }}
         >
           {Array.from({ length: gridDims.cols * gridDims.rows }).map((_, idx) => {
-            const slot = groupSlots[idx];
+            const slot = groupSlots[pageStart + idx];
             if (!slot) {
               return (
                 <div
@@ -442,10 +451,36 @@ export function WorkspacePage({
           })}
         </div>
       ) : activeSlot ? (
-        <div key={`focus-${activeSlot.id}`} className="h-full w-full mg-workspace-enter">
+        <div key={`focus-${activeSlot.id}`} className="h-full w-full">
           {renderSlotCard(activeSlot, true)}
         </div>
       ) : null}
+      {isGrid && gridDims.pages > 1 && (
+        <nav
+          aria-label="Páginas da grade"
+          className="mt-1 flex gap-3 items-center justify-center text-xs text-white/80"
+        >
+          <button
+            type="button"
+            className="cursor-pointer rounded px-2 py-1 hover:bg-white/10 disabled:opacity-30"
+            disabled={pageIndex === 0}
+            onClick={() => changePage(pageIndex - 1)}
+          >
+            Anterior
+          </button>
+          <span>
+            {pageIndex + 1} / {gridDims.pages}
+          </span>
+          <button
+            type="button"
+            className="cursor-pointer rounded px-2 py-1 hover:bg-white/10 disabled:opacity-30"
+            disabled={pageIndex + 1 >= gridDims.pages}
+            onClick={() => changePage(pageIndex + 1)}
+          >
+            Próxima
+          </button>
+        </nav>
+      )}
     </div>
   );
 }

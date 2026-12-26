@@ -30,10 +30,10 @@ export interface MidgardApi {
       gridPreset: GridPreset;
     }>,
   ) => Promise<void>;
-  setLayout: (rects: LayoutRect[]) => Promise<void>;
+  setLayout: (rects: LayoutRect[], scale?: number) => Promise<void>;
   addGroup: (name: string) => Promise<void>;
   renameGroup: (id: string, name: string) => Promise<void>;
-  removeGroup: (id: string) => Promise<{ error?: string } | void>;
+  removeGroup: (id: string) => Promise<void>;
   addSlot: (input: SlotInput) => Promise<{ ok?: boolean; error?: string }>;
   updateSlot: (
     id: string,
@@ -104,6 +104,7 @@ export interface MidgardApi {
   winMaximize: () => Promise<void>;
   winClose: () => Promise<void>;
   onMaximized: (callback: (maximized: boolean) => void) => () => void;
+  onMeasureWorkspace: (callback: () => void) => () => void;
 }
 
 const api: MidgardApi = {
@@ -125,7 +126,7 @@ const api: MidgardApi = {
     return () => ipcRenderer.removeListener('midgard:snapshots', handler);
   },
   setUi: (patch) => ipcRenderer.invoke('midgard:setUi', patch),
-  setLayout: (rects) => ipcRenderer.invoke('midgard:setLayout', rects),
+  setLayout: (rects, scale) => ipcRenderer.invoke('midgard:setLayout', rects, scale),
   addGroup: (name) => ipcRenderer.invoke('midgard:addGroup', name),
   renameGroup: (id, name) => ipcRenderer.invoke('midgard:renameGroup', id, name),
   removeGroup: (id) => ipcRenderer.invoke('midgard:removeGroup', id),
@@ -167,6 +168,11 @@ const api: MidgardApi = {
   winMinimize: () => ipcRenderer.invoke('midgard:winMinimize'),
   winMaximize: () => ipcRenderer.invoke('midgard:winMaximize'),
   winClose: () => ipcRenderer.invoke('midgard:winClose'),
+  onMeasureWorkspace: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('midgard:measureWorkspace', handler);
+    return () => ipcRenderer.removeListener('midgard:measureWorkspace', handler);
+  },
   onMaximized: (callback) => {
     const handler = (_e: Electron.IpcRendererEvent, maximized: boolean) => callback(maximized);
     ipcRenderer.on('midgard:maximized', handler);

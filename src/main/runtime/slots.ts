@@ -6,6 +6,7 @@ import {
   nativeImage,
   net,
   powerMonitor,
+  screen,
   session,
   type WebContents,
   WebContentsView,
@@ -22,11 +23,46 @@ import type {
   ViewMode,
 } from '../../shared/types';
 import { allowedPopup, allowedStorageOrigin, streamOrigin } from './origins';
+import {
+  BOUNDS_SETTLE_MS,
+  isRuntimeGeometrySettled,
+  isRuntimeViewSettled,
+  normalizeLayoutBounds,
+  VISIBLE_SETTLE_MS,
+  ZOOM_SETTLE_MS,
+} from './slotGeometry';
 import { type HubRect, StreamManager } from './streams';
 
 // [Types & Constants]
 
 const VIEW_BACKGROUND = '#0A0A0A';
+
+function hasGameFrame(image: NativeImage): boolean {
+  if (image.isEmpty()) return false;
+  // Chromium can return a full-size black surface while the window is being hidden.
+  const pixels = image.resize({ width: 16, height: 16, quality: 'good' }).toBitmap();
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] && Math.max(pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0) > 12) return true;
+  }
+  return false;
+}
+
+// A stalled renderer must not hold the entire snapshot queue.
+async function withCaptureDeadline<T>(operation: Promise<T>, timeoutMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 let cachedWindowIcon: NativeImage | null = null;
 function getWindowIcon(): NativeImage {
@@ -43,6 +79,7 @@ const RECONNECT_COOLDOWN_MS = 60_000;
 const CRASH_BACKOFF_MS = [2_500, 10_000, 30_000] as const;
 const CRASH_WINDOW_MS = 120_000;
 const CRASH_MAX_IN_WINDOW = 5;
+const UNRESPONSIVE_RELOAD_MS = 15_000;
 
 const ALLOWED_PERMISSIONS = new Set([
   'fullscreen',
@@ -169,9 +206,12 @@ interface RuntimeEntry {
   visible: boolean;
   visibleSince: number;
   boundsKey: string;
+  layoutGeneration: number;
   warmTimer: ReturnType<typeof setTimeout> | null;
+  previewTimer?: ReturnType<typeof setTimeout>;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   crashReloadTimer: ReturnType<typeof setTimeout> | null;
+  unresponsiveTimer: ReturnType<typeof setTimeout> | null;
   crashTimestamps: number[];
   reconnectAttempts: number;
   lastReconnectAt: number;
@@ -181,6 +221,8 @@ interface RuntimeEntry {
   ecoRafIntervalMs: number | null;
   snapW: number;
   snapH: number;
+  zoomChangedAt: number;
+  boundsChangedAt: number;
   cpuPercent: number;
   memoryMB: number;
 }
@@ -229,6 +271,9 @@ export class Slots {
   private ecoResizePending = false;
   private capturingEco = false;
   private hostVisible = true;
+  private restoreGeneration = 0;
+  private layoutScale = 0;
+  private preparingHide = false;
   private readonly preparedPartitions = new Set<string>();
 
   constructor(opts: SlotsOptions) {
@@ -572,10 +617,12 @@ export class Slots {
       warming: true,
       visible: false,
       visibleSince: 0,
+      layoutGeneration: 0,
       boundsKey: '',
       warmTimer: null,
       reconnectTimer: null,
       crashReloadTimer: null,
+      unresponsiveTimer: null,
       crashTimestamps: [],
       reconnectAttempts: 0,
       lastReconnectAt: 0,
@@ -585,6 +632,8 @@ export class Slots {
       ecoRafIntervalMs: null,
       snapW: 0,
       snapH: 0,
+      zoomChangedAt: 0,
+      boundsChangedAt: 0,
       cpuPercent: 0,
       memoryMB: 0,
     };
@@ -640,6 +689,10 @@ export class Slots {
         clearTimeout(rt.crashReloadTimer);
         rt.crashReloadTimer = null;
       }
+      if (rt.unresponsiveTimer) {
+        clearTimeout(rt.unresponsiveTimer);
+        rt.unresponsiveTimer = null;
+      }
       rt.warming = true;
       rt.ecoCssKey = null;
       rt.ecoCssApplied = false;
@@ -647,14 +700,21 @@ export class Slots {
       rt.ecoRafIntervalMs = null;
       this.applyEco(id);
     });
+    const syncZoom = () => {
+      if (this.runtimes.get(id) === rt && !wc.isDestroyed()) this.applyZoom(id);
+    };
+    wc.on('did-navigate', syncZoom);
     wc.on('dom-ready', () => {
       if (this.runtimes.get(id) !== rt || wc.isDestroyed()) return;
+      this.applyZoom(id);
       if (wc.getURL().toLowerCase().includes('pokeidle')) {
         void wc.insertCSS(POKEIDLE_DARK_BG_CSS).catch(() => {});
       }
       this.injectScripts(id, rt, wc);
     });
     wc.on('did-finish-load', () => {
+      if (this.runtimes.get(id) !== rt || wc.isDestroyed()) return;
+      this.applyZoom(id);
       if (!wc.getURL().startsWith('chrome-error://')) {
         rt.reconnectAttempts = 0;
       }
@@ -688,6 +748,23 @@ export class Slots {
       if (!rt.warming && this.hostVisible && this.rects.get(id)?.ecoPaused) {
         this.scheduleEcoRefresh();
       }
+      this.scheduleFirstPreview(id, rt);
+    });
+    wc.on('unresponsive', () => {
+      if (this.runtimes.get(id) !== rt || rt.phase === 'stopping' || rt.unresponsiveTimer) return;
+      this.onLog('crash', slot.name, 'Aba sem resposta; aguardando recuperação');
+      rt.unresponsiveTimer = setTimeout(() => {
+        rt.unresponsiveTimer = null;
+        if (this.runtimes.get(id) === rt && this.liveWc(rt) && rt.phase !== 'stopping') {
+          this.reload(id, 'Recarregando aba congelada');
+        }
+      }, UNRESPONSIVE_RELOAD_MS);
+    });
+    wc.on('responsive', () => {
+      if (this.runtimes.get(id) !== rt || !rt.unresponsiveTimer) return;
+      clearTimeout(rt.unresponsiveTimer);
+      rt.unresponsiveTimer = null;
+      this.onLog('start', slot.name, 'Aba voltou a responder');
     });
     wc.on('render-process-gone', (_event, details) => {
       if (this.runtimes.get(id) !== rt || rt.phase === 'stopping') return;
@@ -696,6 +773,10 @@ export class Slots {
       if (rt.reconnectTimer) {
         clearTimeout(rt.reconnectTimer);
         rt.reconnectTimer = null;
+      }
+      if (rt.unresponsiveTimer) {
+        clearTimeout(rt.unresponsiveTimer);
+        rt.unresponsiveTimer = null;
       }
       const reason = details?.reason ?? 'unknown';
       const exitCode = details?.exitCode ?? -1;
@@ -748,14 +829,23 @@ export class Slots {
 
   stop(id: string): void {
     const rt = this.runtimes.get(id);
-    if (!rt) return;
+    if (!rt) {
+      // Login views can exist before the game is started.
+      this.streams.closeSlot(id);
+      return;
+    }
     this.setPhase(id, rt, 'stopping');
     const slot = this.getSlot(id);
     if (rt.warmTimer) clearTimeout(rt.warmTimer);
+    if (rt.previewTimer) clearTimeout(rt.previewTimer);
     if (rt.reconnectTimer) clearTimeout(rt.reconnectTimer);
     if (rt.crashReloadTimer) {
       clearTimeout(rt.crashReloadTimer);
       rt.crashReloadTimer = null;
+    }
+    if (rt.unresponsiveTimer) {
+      clearTimeout(rt.unresponsiveTimer);
+      rt.unresponsiveTimer = null;
     }
     for (let i = this.reloadQueue.length - 1; i >= 0; i -= 1) {
       if (this.reloadQueue[i]?.id === id) this.reloadQueue.splice(i, 1);
@@ -776,7 +866,7 @@ export class Slots {
     this.streams.closeSlot(id);
     this.streams.ensureCheckTimer();
     this.syncReconnectTimer();
-    if (slot) this.onLog('stop', slot.name, 'Conta parada (0% CPU/RAM)');
+    if (slot) this.onLog('stop', slot.name, 'Conta parada');
     this.syncEcoTimer();
     this.onChange();
   }
@@ -1007,15 +1097,19 @@ export class Slots {
     return this.getViewMode() === 'focus' ? slot.focusZoomFactor || 1 : slot.zoomFactor || 1;
   }
 
-  applyZoom(id?: string): void {
-    const ids = id ? [id] : [...this.runtimes.keys()];
-    for (const one of ids) {
-      const rt = this.runtimes.get(one);
-      const slot = this.getSlot(one);
-      if (rt && slot && !rt.view.webContents.isDestroyed()) {
-        rt.view.webContents.setZoomFactor(this.getEffectiveZoom(slot));
-      }
-    }
+  applyZoom(id: string): void {
+    const rt = this.runtimes.get(id);
+    const slot = this.getSlot(id);
+    const wc = this.liveWc(rt);
+    if (!rt || !slot || !wc) return;
+    const zoom = this.getEffectiveZoom(slot);
+    if (Math.abs(wc.getZoomFactor() - zoom) <= 0.001) return;
+    wc.setZoomFactor(zoom);
+    rt.snapW = 0;
+    rt.snapH = 0;
+    rt.layoutGeneration++;
+    rt.zoomChangedAt = Date.now();
+    if (this.rects.get(id)?.ecoPaused) this.scheduleEcoRefresh();
   }
 
   // [Eco Snapshots & Layout]
@@ -1078,16 +1172,6 @@ export class Slots {
     }, ms);
   }
 
-  warmAll(ms = WARMUP_MS): void {
-    for (const [id, rt] of this.runtimes) {
-      rt.warming = true;
-      this.applyEco(id);
-      this.startWarmupTimer(id, rt, ms);
-    }
-    this.refresh();
-    this.onChange();
-  }
-
   applyEco(id?: string): void {
     const ids = id ? [id] : [...this.runtimes.keys()];
     for (const one of ids) {
@@ -1102,6 +1186,7 @@ export class Slots {
           : ECO_RAF_HIDDEN_INTERVAL_MS;
       rt.view.webContents.setBackgroundThrottling(shouldThrottle);
       this.syncEcoPageOptimizations(one, rt, rafIntervalMs, shouldThrottle && !rt.visible);
+      if (slot.ecoMode === 'eco') this.scheduleFirstPreview(one, rt);
       this.applyMute(one);
     }
   }
@@ -1116,23 +1201,89 @@ export class Slots {
     this.onSnapshots?.(Object.fromEntries(this.snapshots));
   }
 
+  private scheduleFirstPreview(id: string, rt: RuntimeEntry): void {
+    if (
+      !rt.visible ||
+      rt.loading ||
+      rt.previewTimer ||
+      this.snapshots.has(id) ||
+      this.getSlot(id)?.ecoMode !== 'eco'
+    )
+      return;
+    rt.previewTimer = setTimeout(() => {
+      delete rt.previewTimer;
+      if (
+        this.hostVisible &&
+        !this.preparingHide &&
+        this.runtimes.get(id) === rt &&
+        rt.visible &&
+        !rt.loading &&
+        isRuntimeGeometrySettled(rt) &&
+        !this.snapshots.has(id) &&
+        this.getSlot(id)?.ecoMode === 'eco'
+      ) {
+        void this.captureViewImage(id, rt, true, 'preview');
+      }
+    }, ZOOM_SETTLE_MS);
+  }
+
   private async captureViewImage(
     id: string,
     rt: RuntimeEntry,
-    targetWidth: number,
     emit = true,
+    mode: 'live' | 'hidden' | 'minimize' | 'preview' = 'live',
   ): Promise<boolean> {
+    const generation = this.restoreGeneration;
+    const layout = rt.layoutGeneration;
     const wc = this.liveWc(rt);
     if (!wc || rt.loading || !this.hostVisible) return false;
+    const slot = this.getSlot(id);
+    const expectedZoom = slot ? this.getEffectiveZoom(slot) : 1;
+    if (Math.abs(wc.getZoomFactor() - expectedZoom) > 0.001) {
+      this.applyZoom(id);
+      return false;
+    }
+    if (!isRuntimeGeometrySettled(rt)) return false;
     try {
-      const img = await wc.capturePage();
-      if (!this.hostVisible || wc.isDestroyed() || img.isEmpty()) return false;
-      const size = img.getSize();
-      const maxWidth = Math.max(320, Math.min(960, targetWidth));
-      const scaled = size.width > maxWidth ? img.resize({ width: maxWidth, quality: 'good' }) : img;
-      const dataUrl = `data:image/jpeg;base64,${scaled.toJPEG(75).toString('base64')}`;
+      const bounds = rt.view.getBounds();
+      if (bounds.width < 2 || bounds.height < 2) return false;
+      const img = await withCaptureDeadline(
+        mode === 'live' || mode === 'preview'
+          ? wc.capturePage()
+          : wc.capturePage(undefined, { stayHidden: true }),
+        2000,
+      );
+      if (
+        !img ||
+        layout !== rt.layoutGeneration ||
+        generation !== this.restoreGeneration ||
+        (mode === 'preview' && (this.preparingHide || !rt.visible || this.snapshots.has(id))) ||
+        (!this.hostVisible && mode !== 'minimize') ||
+        rt.loading ||
+        this.runtimes.get(id) !== rt ||
+        wc.isDestroyed() ||
+        !hasGameFrame(img)
+      )
+        return false;
+      const currentBounds = rt.view.getBounds();
+      if (
+        bounds.width !== currentBounds.width ||
+        bounds.height !== currentBounds.height ||
+        !isRuntimeGeometrySettled(rt) ||
+        Math.abs(wc.getZoomFactor() - expectedZoom) > 0.001
+      )
+        return false;
+      const scale = screen.getDisplayMatching(this.win.getBounds()).scaleFactor || 1;
+      const imgSize = img.getSize();
+      const dipW =
+        Math.abs(imgSize.width - bounds.width) <= 4 ? imgSize.width : Math.round(imgSize.width / scale);
+      const dipH =
+        Math.abs(imgSize.height - bounds.height) <= 4 ? imgSize.height : Math.round(imgSize.height / scale);
+      if (Math.abs(dipW - bounds.width) > 4 || Math.abs(dipH - bounds.height) > 4) {
+        return false;
+      }
+      const dataUrl = `data:image/png;base64,${img.toPNG().toString('base64')}`;
       if (this.runtimes.get(id) === rt) {
-        const bounds = rt.view.getBounds();
         rt.snapW = bounds.width;
         rt.snapH = bounds.height;
         if (this.snapshots.get(id) !== dataUrl) {
@@ -1209,7 +1360,11 @@ export class Slots {
   private syncViewBounds(rt: RuntimeEntry, rect: Pick<LayoutRect, 'x' | 'y' | 'width' | 'height'>): void {
     const nextKey = `${rect.x},${rect.y},${rect.width},${rect.height}`;
     if (rt.boundsKey !== nextKey) {
+      rt.layoutGeneration++;
       rt.boundsKey = nextKey;
+      rt.snapW = 0;
+      rt.snapH = 0;
+      rt.boundsChangedAt = Date.now();
       rt.view.setBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
     }
   }
@@ -1221,56 +1376,77 @@ export class Slots {
     }
     if (!this.hostVisible) return;
     this.capturingEco = true;
+    const generation = this.restoreGeneration;
     let updated = false;
     try {
       const entries = [...this.rects.entries()].filter(
         ([id, r]) => r.ecoPaused && (!onlyIds || onlyIds.has(id)),
       );
       for (const [id] of entries) {
-        if (!this.hostVisible || this.rects.size === 0) break;
+        if (!this.hostVisible || generation !== this.restoreGeneration || this.rects.size === 0) break;
         const rt = this.runtimes.get(id);
         const current = this.rects.get(id);
         const wc = this.liveWc(rt);
-        if (!rt || !current || !current.ecoPaused || rt.loading || rt.warming || !wc) continue;
+        if (!rt || !current?.ecoPaused || rt.loading || rt.warming || !wc) continue;
 
-        const stillCurrent = () => this.runtimes.get(id) === rt && Boolean(this.liveWc(rt));
-        wc.setBackgroundThrottling(false);
+        const stillCurrent = () =>
+          generation === this.restoreGeneration && this.runtimes.get(id) === rt && Boolean(this.liveWc(rt));
         this.syncViewBounds(rt, current);
-        if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) {
-          this.applyEco(id);
-          continue;
-        }
-        rt.view.setVisible(true);
-        await new Promise((r) => setTimeout(r, 250));
+        if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) continue;
+
+        const needsFreshSize =
+          !this.snapshots.has(id) ||
+          Math.abs(current.width - rt.snapW) > 2 ||
+          Math.abs(current.height - rt.snapH) > 2;
+        let ok = needsFreshSize ? false : await this.captureViewImage(id, rt, false, 'hidden');
         if (!stillCurrent()) continue;
-        if (!this.hostVisible || !this.rects.get(id)?.ecoPaused) {
-          if (!this.hostVisible || !this.rects.get(id)) {
+
+        if (!ok && this.snapshots.has(id) && this.hostVisible && this.rects.get(id)?.ecoPaused) {
+          const settleMs = Math.max(
+            ZOOM_SETTLE_MS - (Date.now() - rt.zoomChangedAt),
+            BOUNDS_SETTLE_MS - (Date.now() - rt.boundsChangedAt),
+          );
+          if (settleMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, settleMs));
+            if (!stillCurrent() || !this.hostVisible || !this.rects.get(id)?.ecoPaused) continue;
+          }
+          // Request a composited frame without placing the native view over the saved image.
+          ok = await this.captureViewImage(id, rt, false);
+          if (!stillCurrent()) continue;
+        } else if (!ok && this.hostVisible && this.rects.get(id)?.ecoPaused) {
+          wc.setBackgroundThrottling(false);
+          rt.view.setVisible(true);
+          const settleMs = Math.max(
+            250,
+            ZOOM_SETTLE_MS - (Date.now() - rt.zoomChangedAt),
+            BOUNDS_SETTLE_MS - (Date.now() - rt.boundsChangedAt),
+          );
+          await new Promise((r) => setTimeout(r, settleMs));
+          if (!stillCurrent()) continue;
+          const ready =
+            this.hostVisible &&
+            this.rects.get(id)?.ecoPaused &&
+            (await withCaptureDeadline(
+              wc.executeJavaScript(
+                'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))',
+              ),
+              750,
+            ));
+          if (!stillCurrent()) continue;
+          if (ready && this.hostVisible && this.rects.get(id)?.ecoPaused) {
+            ok = await this.captureViewImage(id, rt, false);
+          }
+          if (!stillCurrent()) continue;
+          const after = this.rects.get(id);
+          if (!this.hostVisible || !after || after.ecoPaused) {
             rt.visible = false;
             rt.view.setVisible(false);
-          }
-          this.applyEco(id);
-          continue;
-        }
-        let ok = await this.captureViewImage(id, rt, current.width, false);
-        if (!stillCurrent()) continue;
-        if (!ok && this.hostVisible && this.rects.get(id)?.ecoPaused) {
-          await new Promise((r) => setTimeout(r, 250));
-          if (!stillCurrent()) continue;
-          if (this.hostVisible && this.rects.get(id)?.ecoPaused) {
-            ok = await this.captureViewImage(id, rt, current.width, false);
+            this.applyEco(id);
+          } else {
+            rt.visible = true;
           }
         }
-        if (!stillCurrent()) continue;
         if (ok) updated = true;
-
-        const after = this.rects.get(id);
-        if (!this.hostVisible || !after || after.ecoPaused) {
-          rt.visible = false;
-          rt.view.setVisible(false);
-          this.applyEco(id);
-        } else {
-          rt.visible = true;
-        }
       }
     } finally {
       if (updated) this.emitSnapshots();
@@ -1282,16 +1458,33 @@ export class Slots {
     }
   }
 
-  setLayout(list: LayoutRect[]): void {
+  setLayout(list: LayoutRect[], scale?: number): void {
+    if (typeof scale === 'number' && Number.isFinite(scale) && scale > 0 && scale !== this.layoutScale) {
+      this.layoutScale = scale;
+      for (const rt of this.runtimes.values()) {
+        rt.boundsKey = '';
+        rt.snapW = 0;
+        rt.layoutGeneration++;
+      }
+    }
     const next = new Map<string, LayoutRect>();
     for (const item of Array.isArray(list) ? list.slice(0, 64) : []) {
       if (!item || !this.runtimes.has(item.id)) continue;
-      const x = Math.round(Number(item.x));
-      const y = Math.round(Number(item.y));
-      const width = Math.round(Number(item.width));
-      const height = Math.round(Number(item.height));
-      if (![x, y, width, height].every(Number.isFinite) || width < 1 || height < 1) continue;
-      next.set(item.id, { id: item.id, x, y, height, width, ecoPaused: Boolean(item.ecoPaused) });
+      const normalized = normalizeLayoutBounds(item.x, item.y, item.width, item.height);
+      if (!normalized) continue;
+      next.set(item.id, { id: item.id, ...normalized, ecoPaused: item.ecoPaused === true });
+    }
+    for (const [id, previous] of this.rects) {
+      const rt = this.runtimes.get(id);
+      const current = next.get(id);
+      if (!rt || (current && current.ecoPaused === previous.ecoPaused)) continue;
+      rt.layoutGeneration++;
+      if (!current) {
+        // Release ownership before any other view can occupy these coordinates.
+        rt.view.setVisible(false);
+        rt.visible = false;
+        this.applyEco(id);
+      }
     }
     this.rects = next;
     this.refresh();
@@ -1304,9 +1497,55 @@ export class Slots {
     }
   }
 
+  prepareHostHide(): void {
+    if (!this.hostVisible || this.preparingHide) return;
+    this.preparingHide = true;
+    for (const [id, rt] of this.runtimes) {
+      if (
+        rt.visible &&
+        Date.now() - rt.visibleSince >= VISIBLE_SETTLE_MS &&
+        this.getSlot(id)?.ecoMode === 'eco' &&
+        isRuntimeGeometrySettled(rt)
+      ) {
+        void this.captureViewImage(id, rt, true, 'minimize');
+      }
+    }
+  }
+
+  private async revealAfterRestore(id: string, rt: RuntimeEntry): Promise<void> {
+    const generation = this.restoreGeneration;
+    const current = () =>
+      this.hostVisible &&
+      generation === this.restoreGeneration &&
+      this.runtimes.get(id) === rt &&
+      rt.visible &&
+      Boolean(this.liveWc(rt));
+    const wc = rt.view.webContents;
+    try {
+      for (let attempt = 0; attempt < 2 && current(); attempt++) {
+        wc.invalidate();
+        const frame = await withCaptureDeadline(wc.capturePage(), 500);
+        if (!frame || !current() || hasGameFrame(frame)) break;
+      }
+    } catch {
+      // Never leave an interactive account behind a snapshot if capture is unavailable.
+    } finally {
+      if (current()) rt.view.setVisible(true);
+    }
+  }
+
   setHostVisible(visible: boolean): boolean {
     const next = Boolean(visible);
     if (this.hostVisible === next) return false;
+    if (!next) this.prepareHostHide();
+    else {
+      this.preparingHide = false;
+      this.restoreGeneration++;
+      for (const [id, rect] of this.rects) {
+        const rt = this.runtimes.get(id);
+        if (rt && rect.ecoPaused) rt.snapW = 0;
+      }
+    }
     this.hostVisible = next;
     if (!this.hostVisible) {
       if (this.ecoResizeTimer) {
@@ -1314,76 +1553,58 @@ export class Slots {
         this.ecoResizeTimer = null;
       }
       this.ecoResizePending = false;
-    } else {
-      for (const rt of this.runtimes.values()) {
-        rt.snapW = 0;
-        rt.snapH = 0;
-      }
     }
-    this.refresh();
+    this.refresh(next);
     this.syncEcoTimer();
-    if (this.hostVisible) this.scheduleEcoRefresh();
+    if (this.hostVisible && this.getStaleEcoSnapshotIds().size > 0) {
+      this.scheduleEcoRefresh();
+    }
     return true;
   }
 
-  private captureAndHideView(id: string, rt: RuntimeEntry, width: number, retryOnEmpty: boolean): void {
-    if (Date.now() - rt.visibleSince < 300) {
-      rt.view.setVisible(false);
-      this.applyEco(id);
-      if (retryOnEmpty) this.scheduleEcoRefresh();
-      return;
-    }
-    void this.captureViewImage(id, rt, width)
-      .then((ok) => {
-        if (
-          !ok &&
-          retryOnEmpty &&
-          this.hostVisible &&
-          this.rects.get(id)?.ecoPaused &&
-          !this.snapshots.has(id)
-        ) {
+  private pauseView(id: string, rt: RuntimeEntry): void {
+    const pending = isRuntimeViewSettled(rt) ? this.captureViewImage(id, rt, true, 'hidden') : null;
+    rt.view.setVisible(false);
+    this.applyEco(id);
+    if (pending) {
+      void pending.then((ok) => {
+        if (!ok && this.runtimes.get(id) === rt && this.rects.get(id)?.ecoPaused && !this.snapshots.has(id)) {
           this.scheduleEcoRefresh();
         }
-      })
-      .finally(() => {
-        if (this.runtimes.get(id) !== rt) return;
-        const latest = this.rects.get(id);
-        if (!this.hostVisible || !latest || (latest.ecoPaused && !rt.warming)) {
-          rt.view.setVisible(false);
-          this.applyEco(id);
-        }
       });
+    }
   }
 
-  refresh(): void {
+  refresh(restoring = false): void {
     for (const [id, rt] of this.runtimes) {
       const rect = this.hostVisible ? this.rects.get(id) : undefined;
       const shouldPauseEco = Boolean(rect?.ecoPaused && !rt.warming);
-      if (rect && !shouldPauseEco) {
+      if (rect) {
         this.syncViewBounds(rt, rect);
+        this.applyZoom(id);
+      }
+      if (rect && !shouldPauseEco) {
         if (!rt.visible) {
           rt.visible = true;
           rt.visibleSince = Date.now();
-          rt.view.setVisible(true);
           this.applyEco(id);
+          if (restoring && this.snapshots.has(id) && this.getSlot(id)?.ecoMode === 'eco') {
+            void this.revealAfterRestore(id, rt);
+          } else {
+            rt.view.setVisible(true);
+          }
         }
       } else if (rect && shouldPauseEco) {
         if (rt.visible) {
           rt.visible = false;
-          this.captureAndHideView(id, rt, rect.width, true);
+          this.pauseView(id, rt);
         } else if (!this.snapshots.has(id)) {
           this.scheduleEcoRefresh();
         }
       } else if (rt.visible) {
         rt.visible = false;
-        const slot = this.getSlot(id);
-        if (this.hostVisible && slot?.ecoMode === 'eco') {
-          const width = rt.view.getBounds().width || 640;
-          this.captureAndHideView(id, rt, width, false);
-        } else {
-          rt.view.setVisible(false);
-          this.applyEco(id);
-        }
+        rt.view.setVisible(false);
+        this.applyEco(id);
       } else if (this.capturingEco) {
         rt.view.setVisible(false);
         this.applyEco(id);

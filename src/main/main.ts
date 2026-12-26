@@ -147,12 +147,13 @@ function syncEcoIdleTimer(): void {
     clearTimeout(ecoIdleTimer);
     ecoIdleTimer = null;
   }
+  if (!isHostActive()) return;
   const cur = store?.get().ui;
   if (!cur || !slots || cur.activePage !== 'workspace' || cur.viewMode !== 'grid' || !cur.activeSlotId) {
     return;
   }
   const active = findSlot(cur.activeSlotId);
-  if (!active || active.ecoMode !== 'eco' || !slots.isRunning(active.id)) return;
+  if (active?.ecoMode !== 'eco' || !slots.isRunning(active.id)) return;
 
   const targetId = active.id;
   ecoIdleTimer = setTimeout(() => {
@@ -169,9 +170,7 @@ function syncEcoIdleTimer(): void {
 }
 
 function getAssetPath(fileName: string): string {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, 'assets', fileName)
-    : path.resolve(__dirname, '../../assets', fileName);
+  return path.resolve(__dirname, '../../assets', fileName);
 }
 
 function addLog(type: ActivityLogItem['type'], slotName: string, message: string): void {
@@ -204,11 +203,11 @@ function buildSnapshot(): AppSnapshot {
   };
 }
 
-function buildHubSnapshot(): HubSnapshot {
+function buildHubSnapshot(streamStatus?: HubSnapshot['streamStatus']): HubSnapshot {
   const cfg = store.get();
   return {
     slots: cfg.slots.map((s) => ({ id: s.id, name: s.name })),
-    streamStatus: slots ? slots.getStreamStatus(cfg.slots) : {},
+    streamStatus: streamStatus ?? (slots ? slots.getStreamStatus(cfg.slots) : {}),
   };
 }
 
@@ -247,11 +246,12 @@ function broadcastState(): void {
   const sendMain = isHostActive();
   const sendHub = isStreamHubActive();
   if (!sendMain && !sendHub) return;
-  if (sendMain) {
-    win!.webContents.send('midgard:state', buildSnapshot());
+  const snapshot = sendMain ? buildSnapshot() : undefined;
+  if (snapshot) {
+    win!.webContents.send('midgard:state', snapshot);
   }
   if (sendHub) {
-    streamHubWin!.webContents.send('midgard:hubState', buildHubSnapshot());
+    streamHubWin!.webContents.send('midgard:hubState', buildHubSnapshot(snapshot?.streamStatus));
   }
 }
 
@@ -325,8 +325,10 @@ function createTray(): void {
   tray.on('click', () => {
     closeTrayMenu();
     if (!win || win.isDestroyed()) return;
-    if (win.isVisible() && !win.isMinimized()) win.hide();
-    else showWindow();
+    if (win.isVisible() && !win.isMinimized()) {
+      slots?.prepareHostHide();
+      win.hide();
+    } else showWindow();
   });
   tray.on('right-click', () => {
     openTrayMenu(icon, buildTrayMenuState());

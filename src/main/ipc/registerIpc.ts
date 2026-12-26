@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, type BrowserWindow, dialog, ipcMain, session } from 'electron';
 import type { TrayAction } from '../../preload/tray';
+import { isGridPreset } from '../../shared/grid';
 import {
   type ActivityLogItem,
   type AppSnapshot,
@@ -25,6 +26,7 @@ import {
   readManifestName,
   searchChromeWebStore,
 } from '../extensions/extensions';
+import { normalizeLayoutBounds } from '../runtime/slotGeometry';
 import { partitionOf, type Slots } from '../runtime/slots';
 import {
   cleanEcoMode,
@@ -40,6 +42,13 @@ import {
 import { checkForUpdates, downloadUpdate, getUpdateStatus, installUpdate } from '../updater';
 import { closeTrayMenu, isTrayWebContents } from '../windows/trayMenu';
 import { createUiIpc } from './security';
+
+function validSelection(slot: Slot, selection: StreamHubSelection): boolean {
+  if (selection?.kind === 'login') {
+    return ['google', 'kick', 'twitch'].includes(selection.platform);
+  }
+  return selection?.kind === 'stream' && !!slot.streams?.some((s) => s.id === selection.streamId);
+}
 
 export interface IpcContext {
   staggerStartMs: number;
@@ -84,7 +93,6 @@ export function registerIpc(ctx: IpcContext): void {
   handleUiIpc('midgard:setUi', (_e, rawPatch: unknown) => {
     if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return;
     const store = ctx.getStore();
-    const slots = ctx.getSlots();
     const p = rawPatch as Record<string, unknown>;
     const validPages: NavPage[] = ['overview', 'workspace', 'accounts', 'settings'];
     const validModes: ViewMode[] = ['focus', 'grid'];
@@ -105,10 +113,7 @@ export function registerIpc(ctx: IpcContext): void {
     if (typeof p.viewMode === 'string' && validModes.includes(p.viewMode as ViewMode)) {
       patch.viewMode = p.viewMode as ViewMode;
     }
-    if (typeof p.gridPreset === 'string' && (p.gridPreset === 'auto' || /^\d+x\d+$/.test(p.gridPreset))) {
-      patch.gridPreset = p.gridPreset as GridPreset;
-    }
-    const prevGridPreset = store.get().ui.gridPreset;
+    if (isGridPreset(p.gridPreset)) patch.gridPreset = p.gridPreset;
     const persists = Boolean(patch.activePage || patch.activeGroupId || patch.viewMode || patch.gridPreset);
     const applyPatch = (c: ReturnType<Store['get']>) => {
       if (patch.activePage) c.ui.activePage = patch.activePage;
@@ -131,14 +136,12 @@ export function registerIpc(ctx: IpcContext): void {
     };
     if (persists) store.update(applyPatch);
     else store.updateMemory(applyPatch);
-    if (patch.viewMode) slots?.applyZoom();
-    if (patch.gridPreset && patch.gridPreset !== prevGridPreset) slots?.warmAll();
     ctx.syncEcoIdleTimer();
     ctx.pushState(true);
   });
 
-  handleUiIpc('midgard:setLayout', (_e, rects: LayoutRect[]) => {
-    ctx.getSlots()?.setLayout(rects);
+  handleUiIpc('midgard:setLayout', (_e, rects: LayoutRect[], scale?: number) => {
+    ctx.getSlots()?.setLayout(rects, scale);
   });
 
   ipcMain.on('midgard:slotInteraction', (event) => {
@@ -405,7 +408,7 @@ export function registerIpc(ctx: IpcContext): void {
     const slots = ctx.getSlots();
     if (!slot || !slots) return;
     const wasRunning = slots.isRunning(id);
-    if (wasRunning) slots.stop(id);
+    slots.stop(id);
     try {
       await session.fromPartition(partitionOf(id)).clearStorageData();
       slots.clearSlotStreamAuth(id);
@@ -514,6 +517,8 @@ export function registerIpc(ctx: IpcContext): void {
 
   // [Connections & Streams]
   handleUiIpc('midgard:openStreamHub', (_e, slotId: string, selection?: StreamHubSelection) => {
+    const slot = ctx.findSlot(slotId);
+    if (!slot || (selection !== undefined && !validSelection(slot, selection))) return;
     ctx.openConnectionsWindow(slotId, selection);
   });
 
@@ -605,7 +610,13 @@ export function registerIpc(ctx: IpcContext): void {
       selection: StreamHubSelection | null,
       rect: { x: number; y: number; width: number; height: number } | null,
     ) => {
-      ctx.getSlots()?.setStreamHubView(ctx.getConnectionsWindow(), slotId, selection, rect);
+      const slot = slotId && ctx.findSlot(slotId);
+      const bounds = rect && normalizeLayoutBounds(rect.x, rect.y, rect.width, rect.height);
+      if (!slot || !selection || !validSelection(slot, selection) || !bounds) {
+        ctx.getSlots()?.clearStreamHubView();
+        return;
+      }
+      ctx.getSlots()?.setStreamHubView(ctx.getConnectionsWindow(), slot.id, selection, bounds);
     },
     'both',
   );
@@ -613,6 +624,8 @@ export function registerIpc(ctx: IpcContext): void {
   handleUiIpc(
     'midgard:controlStreamHubView',
     (_e, slotId: string, selection: StreamHubSelection, action: 'back' | 'reload' | 'home') => {
+      const slot = ctx.findSlot(slotId);
+      if (!slot || !validSelection(slot, selection) || !['back', 'reload', 'home'].includes(action)) return;
       ctx.getSlots()?.controlStreamHubView(slotId, selection, action);
     },
     'both',
@@ -758,7 +771,10 @@ export function registerIpc(ctx: IpcContext): void {
   // [Window & Tray Controls]
   handleUiIpc('midgard:winMinimize', () => {
     const win = ctx.getMainWindow();
-    if (win && !win.isDestroyed()) win.minimize();
+    if (win && !win.isDestroyed()) {
+      ctx.getSlots()?.prepareHostHide();
+      win.minimize();
+    }
   });
 
   handleUiIpc('midgard:winMaximize', () => {
@@ -871,7 +887,6 @@ export function registerIpc(ctx: IpcContext): void {
         if (s) s.running = true;
       });
       if (!slots.isRunning(target.id)) slots.start(target.id);
-      slots.applyZoom();
       ctx.showWindow();
       ctx.syncEcoIdleTimer();
       ctx.pushState(true);

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isGridPreset } from '../../shared/grid';
 import {
   type AppConfig,
   type EcoMode,
@@ -154,7 +155,7 @@ export function cleanUrl(raw: unknown): string | null {
   if (!explicitHttp && !hostWithPort && /^[a-z][a-z\d+.-]*:/i.test(trimmed)) return null;
   if (trimmed.startsWith('/')) return null;
   try {
-    const parsed = new URL(explicitHttp ? trimmed : 'https://' + trimmed);
+    const parsed = new URL(explicitHttp ? trimmed : `https://${trimmed}`);
     if (parsed.username || parsed.password || !parsed.hostname) return null;
     return parsed.toString();
   } catch {
@@ -281,6 +282,8 @@ export class Store {
     const ui = {
       ...base.ui,
       ...(raw.ui || {}),
+      gridPreset: isGridPreset(raw.ui?.gridPreset) ? raw.ui.gridPreset : base.ui.gridPreset,
+      viewMode: raw.ui?.viewMode === 'grid' ? ('grid' as const) : base.ui.viewMode,
       activeGroupId:
         raw.ui?.activeGroupId && groupIds.has(raw.ui.activeGroupId)
           ? raw.ui.activeGroupId
@@ -295,25 +298,38 @@ export class Store {
   }
 
   private backupExistingSync(): void {
+    const tmp = `${this.filePath}.${process.pid}.sync.bak.tmp`;
     try {
       if (!fs.existsSync(this.filePath)) return;
-      const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as unknown;
+      const content = fs.readFileSync(this.filePath, 'utf8');
+      const parsed = JSON.parse(content) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-      fs.copyFileSync(this.filePath, `${this.filePath}.bak`);
+      fs.writeFileSync(tmp, content, 'utf8');
+      this.renameWithRetrySync(tmp, `${this.filePath}.bak`);
     } catch {
-      // Primary missing or corrupted: preserve existing .bak.
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        // Startup cleanup will retry locked files.
+      }
     }
   }
 
-  private async backupExistingAsync(): Promise<void> {
+  private async backupExistingAsync(targetRev: number): Promise<void> {
+    const tmp = `${this.filePath}.${process.pid}.${targetRev}.bak.tmp`;
     try {
       const content = await fs.promises.readFile(this.filePath, 'utf8');
       const parsed = JSON.parse(content) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-      await fs.promises.copyFile(this.filePath, `${this.filePath}.bak`);
+      await fs.promises.writeFile(tmp, content, 'utf8');
+      if (targetRev > this.savedRevision) {
+        this.renameWithRetrySync(tmp, `${this.filePath}.bak`);
+        return;
+      }
     } catch {
       // Primary missing or corrupted: preserve existing .bak.
     }
+    await fs.promises.rm(tmp, { force: true }).catch(() => {});
   }
 
   private cleanupOrphanTemps(): void {
@@ -514,7 +530,7 @@ export class Store {
           await fs.promises.rm(tmp, { force: true }).catch(() => {});
           return;
         }
-        await this.backupExistingAsync();
+        await this.backupExistingAsync(targetRev);
         if (targetRev <= this.savedRevision) {
           await fs.promises.rm(tmp, { force: true }).catch(() => {});
           return;
@@ -525,6 +541,10 @@ export class Store {
           const code = (err as NodeJS.ErrnoException)?.code;
           if (code === 'EPERM' || code === 'EBUSY') {
             await new Promise((r) => setTimeout(r, 40));
+            if (targetRev <= this.savedRevision) {
+              await fs.promises.rm(tmp, { force: true });
+              return;
+            }
             this.renameWithRetrySync(tmp, this.filePath);
           } else {
             throw err;

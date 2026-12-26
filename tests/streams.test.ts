@@ -8,6 +8,8 @@ import { allowedPopup, streamOrigin } from '../src/main/runtime/origins';
 const electronMock = `
   import { EventEmitter } from 'node:events';
   export const session = {};
+  export const nativeImage = {}, net = {}, powerMonitor = {};
+  export const screen = { getDisplayMatching: () => ({ scaleFactor: 1 }) };
   export class BrowserWindow {}
   export class BaseWindow {}
   let id = 0;
@@ -25,13 +27,213 @@ const electronMock = `
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === 'electron')
-      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(electronMock) };
+      return { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(electronMock)}` };
     return next(specifier, context);
   },
 });
 globalThis.__dirname = import.meta.dirname;
 const { StreamManager } = await import('../src/main/runtime/streams');
+const { Slots } = await import('../src/main/runtime/slots');
 const { session } = await import('electron');
+
+function createSlots() {
+  return new Slots({
+    win: { isVisible: () => true, isMinimized: () => false, getBounds: () => ({}) },
+    getSlot: (id) => ({ id, zoomFactor: 1 }),
+    getViewMode: () => 'grid',
+  });
+}
+
+test('Stopping a login-only slot closes just its own connection view', () => {
+  const slots = createSlots();
+  slots.prepareSession = () => {};
+  const streams = slots.streams;
+  streams.getOrCreateLoginView('a', 'google');
+  streams.getOrCreateLoginView('b', 'google');
+  slots.stop('a');
+  assert.deepEqual([...streams.loginViews.keys()], ['b:login:google']);
+  streams.closeAll();
+});
+
+const ecoBounds = { x: 0, y: 0, width: 320, height: 240 };
+function ecoImage(color = 180) {
+  return {
+    isEmpty: () => false,
+    getSize: () => ecoBounds,
+    resize: () => ({ toBitmap: () => Buffer.from([color, color, color, 255]) }),
+    toPNG: () => Buffer.from([color]),
+  };
+}
+
+function ecoHost(t, paused = false) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10000 });
+  const slots = createSlots();
+  slots.applyEco = () => {};
+  slots.getSlot = (id) => ({ id, zoomFactor: 1, ecoMode: 'eco' });
+  const capture = t.mock.fn(async () => ecoImage());
+  const view = {
+    webContents: { capturePage: capture, invalidate() {}, getZoomFactor: () => 1, isDestroyed: () => false },
+    getBounds: () => ecoBounds,
+    setBounds() {},
+    setVisible(value) {
+      this.shown = value;
+    },
+    shown: !paused,
+  };
+  slots.runtimes.set('a', {
+    view,
+    visible: !paused,
+    visibleSince: 0,
+    zoomChangedAt: 0,
+    boundsChangedAt: 0,
+    boundsKey: '0,0,320,240',
+    layoutGeneration: 0,
+    snapW: 320,
+    snapH: 240,
+  });
+  slots.rects.set('a', { id: 'a', ...ecoBounds, ecoPaused: paused });
+  return { slots, view, capture };
+}
+
+test('Leaving the grid immediately hides native views even with a stalled Eco capture', async (t) => {
+  const { slots, view, capture } = ecoHost(t);
+  const late = Promise.withResolvers();
+  capture.mock.mockImplementation(() => late.promise);
+  slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: true }]);
+  assert.equal(capture.mock.callCount(), 1);
+  assert.equal(view.shown, false);
+  slots.setLayout([]);
+  assert.equal(view.shown, false);
+  slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: false }]);
+  late.resolve(ecoImage());
+  await nextTurn();
+  assert.equal(view.shown, true);
+  assert.equal(slots.snapshots.size, 0);
+});
+
+test('Focus zoom follows bounds even for an already visible view and DPI invalidates previews', (t) => {
+  const { slots, view } = ecoHost(t);
+  const events: string[] = [];
+  let zoom = 1;
+  view.setBounds = () => events.push('bounds');
+  view.webContents.getZoomFactor = () => zoom;
+  view.webContents.setZoomFactor = (v) => {
+    zoom = v;
+    events.push('zoom');
+  };
+  slots.getSlot = () => ({ zoomFactor: 1, focusZoomFactor: 1.5, ecoMode: 'eco' });
+  slots.getViewMode = () => 'focus';
+  const rect = { id: 'a', ...ecoBounds, width: 720, ecoPaused: false };
+  slots.setLayout([rect], 1);
+  assert.equal(zoom, 1.5);
+  assert.deepEqual(events, ['bounds', 'zoom']);
+  slots.setLayout([rect], 1);
+  assert.equal(events.length, 2);
+  slots.runtimes.get('a').snapW = 720;
+  slots.setLayout([rect], 1.25);
+  assert.equal(slots.runtimes.get('a').snapW, 0);
+  assert.deepEqual(events, ['bounds', 'zoom', 'bounds']);
+});
+
+test('Eco prepares a single backup frame even if the minimize capture stalls', async (t) => {
+  const { slots, capture } = ecoHost(t);
+  const rt = slots.runtimes.get('a');
+  slots.scheduleFirstPreview('a', rt);
+  slots.scheduleFirstPreview('a', rt);
+  t.mock.timers.tick(450);
+  await nextTurn();
+  const backup = slots.snapshots.get('a');
+  assert.ok(backup);
+  assert.equal(capture.mock.callCount(), 1);
+  capture.mock.mockImplementation(() => new Promise(() => {}));
+  slots.setHostVisible(false);
+  t.mock.timers.tick(60000);
+  await nextTurn();
+  assert.equal(capture.mock.callCount(), 2);
+  assert.equal(slots.snapshots.get('a'), backup);
+});
+
+test('Eco minimizes once, keeps the saved frame and reveals the live view after a valid frame', async (t) => {
+  const { slots, view, capture } = ecoHost(t);
+  slots.prepareHostHide();
+  slots.setHostVisible(false);
+  await nextTurn();
+  assert.equal(capture.mock.callCount(), 1);
+  assert.equal(view.shown, false);
+  assert.ok(slots.snapshots.has('a'));
+  const ready = Promise.withResolvers();
+  capture.mock.mockImplementationOnce(async () => ecoImage(0));
+  capture.mock.mockImplementation(() => ready.promise);
+  slots.setHostVisible(true);
+  await nextTurn();
+  assert.equal(view.shown, false);
+  ready.resolve(ecoImage());
+  await nextTurn();
+  assert.equal(view.shown, true);
+});
+
+test('Eco ignores blank captures and stale restore work after another minimize', async (t) => {
+  const { slots, view, capture } = ecoHost(t);
+  slots.snapshots.set('a', 'last');
+  capture.mock.mockImplementation(async () => ecoImage(10));
+  slots.setHostVisible(false);
+  await nextTurn();
+  assert.equal(slots.snapshots.get('a'), 'last');
+  const late = Promise.withResolvers();
+  capture.mock.mockImplementation(() => late.promise);
+  slots.setHostVisible(true);
+  slots.setHostVisible(false);
+  late.resolve(ecoImage());
+  await nextTurn();
+  assert.equal(view.shown, false);
+  assert.equal(slots.snapshots.get('a'), 'last');
+});
+
+test('Paused Eco tiles stay frozen while minimized and refresh on restore without exposing the view', async (t) => {
+  const { slots, view, capture } = ecoHost(t, true);
+  slots.snapshots.set('a', 'last');
+  slots.syncEcoTimer();
+  slots.setHostVisible(false);
+  t.mock.timers.tick(60000);
+  assert.equal(capture.mock.callCount(), 0);
+  slots.setHostVisible(true);
+  t.mock.timers.tick(300);
+  await nextTurn();
+  assert.equal(capture.mock.callCount(), 1);
+  assert.notEqual(slots.snapshots.get('a'), 'last');
+  assert.equal(view.shown, false);
+});
+
+test('A stalled Eco frame or capture cannot block the next slot or publish a late image', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10000 });
+  const slots = createSlots();
+  slots.applyEco = () => {};
+  const late = Promise.withResolvers();
+  const bounds = { x: 0, y: 0, width: 320, height: 240 };
+  const image = ecoImage();
+  for (const id of ['frames', 'capture', 'ok']) {
+    const wc = {
+      getZoomFactor: () => 1,
+      isDestroyed: () => false,
+      setBackgroundThrottling() {},
+      executeJavaScript: () => (id === 'frames' ? new Promise(() => {}) : Promise.resolve(true)),
+      capturePage: () => (id === 'capture' ? late.promise : Promise.resolve(image)),
+    };
+    const view = { webContents: wc, getBounds: () => bounds, setBounds() {}, setVisible() {} };
+    slots.runtimes.set(id, { view, layoutGeneration: 0, zoomChangedAt: 0, boundsChangedAt: 0 });
+    slots.rects.set(id, { id, ...bounds, ecoPaused: true });
+  }
+  const pending = slots.refreshEcoSnapshots();
+  for (const ms of [250, 750, 250, 2000, 250]) {
+    t.mock.timers.tick(ms);
+    await nextTurn();
+  }
+  await pending;
+  late.resolve(image);
+  await nextTurn();
+  assert.deepEqual([...slots.snapshots.keys()], ['ok']);
+  assert.equal(slots.capturingEco, false);
+});
 
 function setup(t, ids = ['a']) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1000000 });
@@ -133,6 +335,20 @@ test('Player IPC accepts only valid samples from the selected platform and main 
   assert.equal(entry.videoHeight, 720);
   wc.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
   assert.equal(entry.videoHeight, undefined);
+});
+
+test('Global channel probes are shared across slots and duplicate entries', async (t) => {
+  const { manager } = setup(t, ['a', 'b']);
+  manager.opts.getSettings = () => ({ kickChannels: ['demo', '@demo', 'other'] });
+  const checked = [];
+  manager.isChannelLive = async (_, url) => {
+    checked.push(url);
+    return 'live';
+  };
+  const stream = { platform: 'kick', url: '' };
+  const results = await Promise.all([manager.resolveStreamUrl(stream), manager.resolveStreamUrl(stream)]);
+  assert.deepEqual(checked, ['https://kick.com/demo', 'https://kick.com/other']);
+  assert.deepEqual(results, ['https://kick.com/demo', 'https://kick.com/demo']);
 });
 
 test('Offline channels do not start views and fallback excludes removed channels', async (t) => {

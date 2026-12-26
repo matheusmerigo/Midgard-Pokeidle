@@ -47,7 +47,7 @@ function reportPlayback(video: HTMLVideoElement | null): void {
   lastVideo = video;
   lastTime = video?.currentTime ?? 0;
   const height = video?.videoHeight ?? 0;
-  const report = state + ':' + height;
+  const report = `${state}:${height}`;
   if (lastReport === report) return;
   lastReport = report;
   ipcRenderer.send('midgard:playback', state, height);

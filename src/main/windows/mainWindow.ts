@@ -12,6 +12,7 @@ import type { MetricsLogger } from '../storage/metricsLogger';
 import { newId, normalizeStreamUrl, type Store } from '../storage/store';
 import { getUpdateStatus, isInstallingUpdate } from '../updater';
 import { createSplashWindow, type SplashController } from './splash';
+import { observeWorkspaceBounds } from './workspaceLayout';
 
 export interface MainWindowContext {
   isMac: boolean;
@@ -75,6 +76,7 @@ export function createMainWindow(ctx: MainWindowContext): void {
     },
   });
   ctx.setMainWindow(win);
+  observeWorkspaceBounds(win);
 
   if (process.platform === 'win32') {
     win.hookWindowMessage(0x00a1, (wParam) => {
@@ -183,7 +185,9 @@ export function createMainWindow(ctx: MainWindowContext): void {
   const updateHostVisibility = () => {
     if (win.isDestroyed()) return;
     const visible = win.isVisible() && !win.isMinimized();
-    if (slots.setHostVisible(visible) && visible) {
+    if (!slots.setHostVisible(visible)) return;
+    ctx.syncEcoIdleTimer();
+    if (visible) {
       ctx.pushState(true);
       win.webContents.send('midgard:updateStatus', getUpdateStatus());
     }
@@ -192,7 +196,10 @@ export function createMainWindow(ctx: MainWindowContext): void {
 
   win.on('show', updateHostVisibility);
   win.on('hide', updateHostVisibility);
-  win.on('minimize', updateHostVisibility);
+  win.on('minimize', () => {
+    if (win.isDestroyed()) return;
+    if (slots.setHostVisible(false)) ctx.syncEcoIdleTimer();
+  });
   win.on('restore', () => {
     updateHostVisibility();
     if (!win.isDestroyed() && win.isMinimized()) {
@@ -214,6 +221,8 @@ export function createMainWindow(ctx: MainWindowContext): void {
   win.on('moved', schedulePersistWindowBounds);
   win.webContents.on('did-finish-load', () => {
     if (!win.isDestroyed()) {
+      win.webContents.setZoomFactor(1);
+      void win.webContents.setVisualZoomLevelLimits(1, 1);
       win.webContents.send('midgard:maximized', win.isMaximized());
     }
   });
@@ -222,6 +231,7 @@ export function createMainWindow(ctx: MainWindowContext): void {
     persistWindowBounds();
     if (!ctx.isQuitting() && !isInstallingUpdate() && store.get().settings.closeToTray) {
       event.preventDefault();
+      slots.prepareHostHide();
       win.hide();
     } else if (!ctx.isQuitting() && !ctx.isMac) {
       ctx.setQuitting(true);

@@ -15,7 +15,7 @@ interface AccountModalProps {
     url: string;
     groupId: string;
     ecoMode: EcoMode;
-  }) => Promise<{ ok?: boolean; error?: string } | void>;
+  }) => Promise<{ ok?: boolean; error?: string }>;
 }
 
 export function AccountModal({

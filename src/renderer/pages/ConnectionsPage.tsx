@@ -54,10 +54,17 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    void window.midgardHub.getSnapshot().then(setSnapshot);
-    const offState = window.midgardHub.onState(setSnapshot);
+    let needsInitial = true;
+    const offState = window.midgardHub.onState((next) => {
+      needsInitial = false;
+      setSnapshot(next);
+    });
+    void window.midgardHub.getSnapshot().then((next) => {
+      if (needsInitial) setSnapshot(next);
+    });
     const offMax = window.midgardHub.onStreamHubMaximized(setMaximized);
     const offFocus = window.midgardHub.onStreamHubFocus((payload) => {
+      setAccountPickerOpen(false);
       setSlotId(payload.slotId);
       setSelection(payload.selection ?? null);
       if (payload.selection?.kind === 'login' && payload.selection.platform !== 'google') {
@@ -67,6 +74,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
       void window.midgardHub.refreshStreamAuth(payload.slotId);
     });
     return () => {
+      needsInitial = false;
       offState();
       offMax();
       offFocus();
@@ -77,8 +85,14 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
     if (slotId) void window.midgardHub.refreshStreamAuth(slotId);
   }, [slotId]);
 
-  const activeSlot = snapshot?.slots.find((s) => s.id === slotId) ?? snapshot?.slots[0] ?? null;
+  const activeSlot = snapshot?.slots.find((s) => s.id === slotId) ?? null;
   const effectiveSlotId = activeSlot?.id ?? null;
+  const fallbackId = snapshot?.slots[0]?.id;
+  useEffect(() => {
+    if (!snapshot || effectiveSlotId) return;
+    setSelection(null);
+    if (fallbackId) setSlotId(fallbackId);
+  }, [snapshot, effectiveSlotId, fallbackId]);
   const streamStatus = effectiveSlotId ? snapshot?.streamStatus[effectiveSlotId] : undefined;
   const items = streamStatus?.items ?? [];
   const twitchItems = items.filter((i) => i.platform === 'twitch');
@@ -94,11 +108,10 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
     }
   }, [snapshot, selection, activeStreamItem]);
 
+  const selectedPlatform = activeStreamItem?.platform;
   useEffect(() => {
-    if (activeStreamItem) {
-      setTab(activeStreamItem.platform);
-    }
-  }, [activeStreamItem?.id, activeStreamItem?.platform]);
+    if (selectedPlatform) setTab(selectedPlatform);
+  }, [selectedPlatform]);
 
   useEffect(() => {
     if (!accountPickerOpen) return;
@@ -109,8 +122,9 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [accountPickerOpen]);
 
+  const waitingForView = selection?.kind === 'stream' && !activeStreamItem?.hasView;
   const syncStageBounds = useCallback(() => {
-    if (accountPickerOpen || !effectiveSlotId || !selection || !stageRef.current) {
+    if (accountPickerOpen || waitingForView || !effectiveSlotId || !selection || !stageRef.current) {
       void window.midgardHub.setStreamHubView(null, null, null);
       return;
     }
@@ -125,7 +139,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
       width: box.width,
       height: box.height,
     });
-  }, [accountPickerOpen, effectiveSlotId, selection, activeStreamItem?.hasView]);
+  }, [accountPickerOpen, effectiveSlotId, selection, waitingForView]);
 
   useEffect(() => {
     syncStageBounds();

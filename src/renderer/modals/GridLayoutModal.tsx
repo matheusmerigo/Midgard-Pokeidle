@@ -1,21 +1,7 @@
 import { Icon } from '@iconify/react';
 import { useEffect } from 'react';
+import { GRID_PRESETS } from '../../shared/grid';
 import type { GridPreset, ViewMode } from '../../shared/types';
-
-export const GRID_PRESETS: { value: GridPreset; label: string; cols: number; rows: number }[] = [
-  { value: 'auto', label: 'Auto', cols: 0, rows: 0 },
-  { value: '2x1', label: '2 × 1 (Colunas)', cols: 2, rows: 1 },
-  { value: '3x1', label: '3 × 1 (Colunas)', cols: 3, rows: 1 },
-  { value: '4x1', label: '4 × 1 (Colunas)', cols: 4, rows: 1 },
-  { value: '2x2', label: '2 × 2', cols: 2, rows: 2 },
-  { value: '1x2', label: '1 × 2 (Linhas)', cols: 1, rows: 2 },
-  { value: '1x3', label: '1 × 3 (Linhas)', cols: 1, rows: 3 },
-  { value: '1x4', label: '1 × 4 (Linhas)', cols: 1, rows: 4 },
-  { value: '3x2', label: '3 × 2', cols: 3, rows: 2 },
-  { value: '2x3', label: '2 × 3', cols: 2, rows: 3 },
-  { value: '4x2', label: '4 × 2', cols: 4, rows: 2 },
-  { value: '3x3', label: '3 × 3', cols: 3, rows: 3 },
-];
 
 interface GridLayoutModalProps {
   viewMode: ViewMode;

@@ -35,7 +35,7 @@ export function readManifestName(dir: string, fallback: string): string {
       try {
         const messages = JSON.parse(fs.readFileSync(msgFile, 'utf8')) as Record<string, { message?: string }>;
         const resolved = messages?.[msgKey]?.message ?? messages?.[msgKey.toLowerCase()]?.message;
-        if (resolved && resolved.trim()) return resolved.trim().slice(0, 48);
+        if (resolved?.trim()) return resolved.trim().slice(0, 48);
       } catch {
         // Ignore malformed locale file.
       }
@@ -166,7 +166,7 @@ async function installExtension(
   const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
 
   await fs.promises.mkdir(extensionsRootDir, { recursive: true });
-  const temp = await fs.promises.mkdtemp(path.join(extensionsRootDir, '.tmp-' + extId + '-'));
+  const temp = await fs.promises.mkdtemp(path.join(extensionsRootDir, `.tmp-${extId}-`));
   const stageDir = path.join(temp, 'unpacked');
   const crxPath = path.join(temp, 'download.crx');
   try {

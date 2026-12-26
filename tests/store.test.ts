@@ -56,6 +56,77 @@ test('Store: async write cannot overwrite a newer flushSync revision', async (t)
   }
 });
 
+test('Store: a delayed backup cannot replace the last valid configuration', async (t) => {
+  const dir = makeTempDir();
+  const file = path.join(dir, 'midgard-config.json');
+  const store = new Store(dir);
+  const save = (memoryGuardMB: number) =>
+    store.applyBackup(store.validateBackup({ settings: { memoryGuardMB } }));
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const write = fs.promises.writeFile;
+  const internal = store as unknown as { writeAsync(): void; writeQueue: Promise<void> };
+  try {
+    save(100);
+    t.mock.method(fs.promises, 'writeFile', async (...args: Parameters<typeof write>) => {
+      await write(...args);
+      if (String(args[0]).endsWith('.bak.tmp')) {
+        started.resolve();
+        await release.promise;
+      }
+    });
+    store.update((cfg) => {
+      cfg.settings.memoryGuardMB = 200;
+    });
+    internal.writeAsync();
+    await started.promise;
+    save(300);
+    save(400);
+    release.resolve();
+    await internal.writeQueue;
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).settings.memoryGuardMB, 400);
+    assert.equal(JSON.parse(fs.readFileSync(`${file}.bak`, 'utf8')).settings.memoryGuardMB, 300);
+  } finally {
+    release.resolve();
+    await internal.writeQueue;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store: a busy-file retry cannot replace a newer imported configuration', async (t) => {
+  const dir = makeTempDir();
+  const file = path.join(dir, 'midgard-config.json');
+  const store = new Store(dir);
+  const original = fs.renameSync;
+  let attempts = 0;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === file && !String(from).includes('.sync.') && ++attempts <= 3) {
+      if (attempts === 3)
+        queueMicrotask(() => {
+          store.applyBackup(store.validateBackup({ settings: { memoryGuardMB: 900 } }));
+        });
+      throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    }
+    return original(from, to);
+  });
+  try {
+    store.update((cfg) => {
+      cfg.settings.memoryGuardMB = 400;
+    });
+    const internal = store as unknown as { writeAsync(): void; writeQueue: Promise<void> };
+    internal.writeAsync();
+    await internal.writeQueue;
+    assert.equal(store.get().settings.memoryGuardMB, 900);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).settings.memoryGuardMB, 900);
+    assert.equal(
+      fs.readdirSync(dir).some((name) => name.endsWith('.tmp')),
+      false,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Store: failed import reschedules edits still waiting for debounce', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(console, 'error', () => {});

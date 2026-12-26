@@ -15,8 +15,10 @@
     "start": "npm run build && electron .",
     "test": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/test-loader.mjs --test tests/*.test.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
-    "lint": "biome check src scripts tests",
-    "format": "biome check --write src scripts tests",
+    "lint": "biome check src scripts tests vite.config.mts",
+    "format": "biome check --write src scripts tests vite.config.mts",
+    "smoke": "node scripts/smoke-packaged.mjs",
+    "test:layout": "npm run build:renderer && node scripts/test-layout.mjs",
     "dist": "npm run typecheck && npm test && npm run build && npm run build:bytecode && electron-builder --publish never"
   },
   "build": {

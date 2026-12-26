@@ -20,6 +20,7 @@
 | `src/preload/` | Context-isolated preload scripts (`main.ts`, `connections.ts`, `game.ts`, `stream.ts`, `tray.ts`) |
 | `src/renderer/` | React UI (`App.tsx`, `pages/`, `modals/`, `components/`, `state/`, `icons.ts`, `index.css`) |
 | `src/shared/types.ts` | Shared IPC and config types |
+| `src/shared/grid.ts` | Supported grid presets, validation and page dimensions |
 | `tests/` | Automated regression tests (`store.test.ts`, `crx.test.ts`, `runtime.test.ts`, `streams.test.ts`) |
 | `assets/` | App icons, logo, and splash frames (`avatar.png`, `icon.png`, `logo.png`, `splash-*.png`) |
 
@@ -30,8 +31,9 @@
 | `npm start` | Build `main` & `renderer` and launch Electron |
 | `npm run dev` | Generate icons, build `main` process, and start Vite dev server |
 | `npm test` | Run native `node:test` regression suite |
+| `npm run test:layout` | Build the renderer and check grid, focus, pagination and native view bounds at five display scales in a desktop session |
 | `npm run typecheck` | Run TypeScript type-checking (`tsconfig.json` and `tsconfig.main.json`) |
-| `npm run lint` | Run Biome lint & format check (`src/`, `scripts/`, `tests/`) |
+| `npm run lint` | Run Biome lint & format check (`src/`, `scripts/`, `tests/`, `vite.config.mts`) |
 | `npm run format` | Auto-format and organize imports with Biome |
 | `npm run build` | Build `dist-electron/` and `dist/` |
 | `npm run build:bytecode` | Compile `dist-electron/main/main.js` into `main.jsc` |

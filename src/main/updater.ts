@@ -77,7 +77,7 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
       message: 'Disponível apenas na versão instalada (.exe).',
     });
   }
-  if (status.status === 'checking' || status.status === 'downloading') return status;
+  if (installing || ['checking', 'downloading', 'downloaded'].includes(status.status)) return status;
   try {
     const updater = ensureAutoUpdater();
     setStatus({ status: 'checking', message: undefined });

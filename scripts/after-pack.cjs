@@ -30,7 +30,7 @@ exports.default = async function afterPack(context) {
   for (const [key, enabled] of Object.entries(desired)) {
     const expected = key === 'version' ? desired.version : enabled ? FuseState.ENABLE : FuseState.DISABLE;
     if (applied[key] !== expected) {
-      throw new Error('Electron fuse verification failed for ' + (FuseV1Options[key] ?? key));
+      throw new Error(`Electron fuse verification failed for ${FuseV1Options[key] ?? key}`);
     }
   }
 };

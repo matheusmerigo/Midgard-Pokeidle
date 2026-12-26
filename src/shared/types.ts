@@ -1,10 +1,12 @@
+import type { GridPreset } from './grid';
+
 export type EcoMode = 'normal' | 'eco';
 
 export type NavPage = 'overview' | 'workspace' | 'accounts' | 'settings';
 
 export type ViewMode = 'focus' | 'grid';
 
-export type GridPreset = 'auto' | `${number}x${number}`;
+export type { GridPreset };
 
 export interface Group {
   id: string;

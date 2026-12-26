@@ -610,7 +610,9 @@ export class StreamManager {
     if (stream.url) return stream.url;
     const settings = this.opts.getSettings();
     const rawList = stream.platform === 'twitch' ? settings.twitchChannels : settings.kickChannels;
-    const list = rawList.map((entry) => normalizeStreamUrl(stream.platform, entry)).filter(Boolean);
+    const list = [
+      ...new Set(rawList.map((entry) => normalizeStreamUrl(stream.platform, entry)).filter(Boolean)),
+    ];
     if (list.length === 0) return null;
 
     const fallback = currentUrl && list.includes(currentUrl) ? currentUrl : null;
@@ -1014,7 +1016,7 @@ export class StreamManager {
 
     const latestSlot = this.opts.getSlot(slotId);
     const latestStream = latestSlot?.streams?.find((s) => s.id === stream.id);
-    if (!latestSlot || !latestStream || !latestStream.enabled) {
+    if (!latestSlot || !latestStream?.enabled) {
       this.close(key);
       return;
     }
