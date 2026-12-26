@@ -10,7 +10,6 @@ interface SidebarProps {
   onAddAccount: () => void;
   onOpenGroupPicker: () => void;
   onOpenGridPicker: () => void;
-  onOpenCacheClean: () => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
@@ -18,9 +17,10 @@ const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: 'solar:chart-2-bold-duotone' },
   { id: 'workspace', label: 'Workspace (Jogos)', icon: 'solar:layers-bold-duotone' },
   { id: 'accounts', label: 'Contas e Grupos', icon: 'solar:users-group-rounded-bold-duotone' },
+  { id: 'streams', label: 'Lives e Conexões', icon: 'solar:link-bold-duotone' },
 ];
 
-const ECO_ORDER: EcoMode[] = ['normal', 'eco'];
+const ECO_ORDER: EcoMode[] = ['normal', 'eco', 'ultra'];
 
 export function Sidebar({
   snapshot,
@@ -30,7 +30,6 @@ export function Sidebar({
   onAddAccount,
   onOpenGroupPicker,
   onOpenGridPicker,
-  onOpenCacheClean,
   onRequestConfirm,
 }: SidebarProps) {
   const isGroupScope = activePage !== 'workspace' || snapshot.ui.viewMode === 'grid';
@@ -52,9 +51,11 @@ export function Sidebar({
       : false;
 
   const refEco: EcoMode = isGroupScope
-    ? groupSlots.length > 0 && groupSlots.every((s) => s.ecoMode === 'eco')
-      ? 'eco'
-      : 'normal'
+    ? groupSlots.length > 0 && groupSlots.every((s) => s.ecoMode === 'ultra')
+      ? 'ultra'
+      : groupSlots.length > 0 && groupSlots.every((s) => s.ecoMode === 'eco')
+        ? 'eco'
+        : 'normal'
     : (activeSlot?.ecoMode ?? 'eco');
 
   const handleTogglePower = () => {
@@ -205,26 +206,15 @@ export function Sidebar({
 
         <button
           type="button"
-          onClick={onOpenCacheClean}
-          className="w-10 h-10 rounded-md hover:bg-[#141414]/60 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-        >
-          <Icon
-            icon="solar:broom-bold-duotone"
-            className={`w-[18px] h-[18px] ${
-              snapshot.settings.autoCacheCleanMinutes > 0 ? 'text-amber-400' : 'text-white/45'
-            }`}
-          />
-        </button>
-
-        <button
-          type="button"
           onClick={handleCycleEco}
           disabled={!hasTargets}
           className="w-10 h-10 rounded-md hover:bg-[#141414]/60 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer active:scale-95"
         >
           <Icon
             icon="solar:leaf-bold-duotone"
-            className={`w-[18px] h-[18px] ${refEco === 'eco' ? 'text-emerald-400' : 'text-white/45'}`}
+            className={`w-[18px] h-[18px] ${
+              refEco === 'ultra' ? 'text-amber-400' : refEco === 'eco' ? 'text-emerald-400' : 'text-white/45'
+            }`}
           />
         </button>
 

@@ -47,6 +47,7 @@ export interface MidgardApi {
       }
     >,
   ) => Promise<{ ok?: boolean; error?: string }>;
+  openRotomSniper: (slotId: string) => Promise<{ ok: boolean; reason?: string }>;
   pickExtensionFolder: () => Promise<{
     ok?: boolean;
     canceled?: boolean;
@@ -68,7 +69,20 @@ export interface MidgardApi {
     idOrUrl: string,
     preferredName?: string,
   ) => Promise<{ ok?: boolean; error?: string; name?: string; path?: string }>;
+  getExtensionsMeta: (
+    paths: string[],
+  ) => Promise<Record<string, { name?: string; icon?: string; version?: string }>>;
   openStreamHub: (slotId: string, selection?: StreamHubSelection) => Promise<void>;
+  setStreamHubView: (
+    slotId: string | null,
+    selection: StreamHubSelection | null,
+    rect: { x: number; y: number; width: number; height: number } | null,
+  ) => Promise<void>;
+  controlStreamHubView: (
+    slotId: string,
+    selection: StreamHubSelection,
+    action: 'back' | 'reload' | 'home',
+  ) => Promise<void>;
   addSlotStream: (
     slotId: string,
     platform: StreamPlatform,
@@ -132,12 +146,18 @@ const api: MidgardApi = {
   removeGroup: (id) => ipcRenderer.invoke('midgard:removeGroup', id),
   addSlot: (input) => ipcRenderer.invoke('midgard:addSlot', input),
   updateSlot: (id, patch) => ipcRenderer.invoke('midgard:updateSlot', id, patch),
+  openRotomSniper: (slotId) => ipcRenderer.invoke('midgard:openRotomSniper', slotId),
   pickExtensionFolder: () => ipcRenderer.invoke('midgard:pickExtensionFolder'),
   pickScriptFile: () => ipcRenderer.invoke('midgard:pickScriptFile'),
   searchExtensions: (query) => ipcRenderer.invoke('midgard:searchExtensions', query),
   installWebStoreExtension: (idOrUrl, preferredName) =>
     ipcRenderer.invoke('midgard:installWebStoreExtension', idOrUrl, preferredName),
+  getExtensionsMeta: (paths) => ipcRenderer.invoke('midgard:getExtensionsMeta', paths),
   openStreamHub: (slotId, selection) => ipcRenderer.invoke('midgard:openStreamHub', slotId, selection),
+  setStreamHubView: (slotId, selection, rect) =>
+    ipcRenderer.invoke('midgard:setStreamHubView', slotId, selection, rect),
+  controlStreamHubView: (slotId, selection, action) =>
+    ipcRenderer.invoke('midgard:controlStreamHubView', slotId, selection, action),
   addSlotStream: (slotId, platform, rawUrlOrChannel) =>
     ipcRenderer.invoke('midgard:addSlotStream', slotId, platform, rawUrlOrChannel),
   toggleSlotStream: (slotId, streamId, enabled) =>

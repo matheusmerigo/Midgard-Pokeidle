@@ -21,6 +21,7 @@ export function openConnectionsWindow(
   if (ctx.isQuitting()) return;
   const existing = ctx.getWindow();
   if (existing && !existing.isDestroyed()) {
+    ctx.getSlots()?.setConnectionsContext(existing.isVisible() && !existing.isMinimized(), slotId);
     if (existing.isMinimized()) existing.restore();
     existing.show();
     existing.focus();
@@ -50,8 +51,20 @@ export function openConnectionsWindow(
   ctx.setWindow(hub);
   lockUiNavigation(hub.webContents);
 
-  hub.on('show', () => ctx.broadcastState());
-  hub.on('restore', () => ctx.broadcastState());
+  ctx.getSlots()?.setConnectionsContext(false, slotId);
+  const syncVisibility = () => {
+    if (ctx.getWindow() !== hub || hub.isDestroyed()) return;
+    const visible = hub.isVisible() && !hub.isMinimized();
+    ctx.getSlots()?.setConnectionsContext(visible);
+    if (visible) ctx.broadcastState();
+  };
+  hub.on('show', syncVisibility);
+  hub.on('hide', syncVisibility);
+  hub.on('minimize', () => ctx.getSlots()?.setConnectionsContext(false));
+  hub.on('restore', () => {
+    syncVisibility();
+    if (hub.isMinimized()) setImmediate(syncVisibility);
+  });
   hub.on('maximize', () => {
     if (!hub.isDestroyed()) hub.webContents.send('midgard:streamHubMaximized', true);
   });
@@ -60,6 +73,7 @@ export function openConnectionsWindow(
   });
   hub.on('closed', () => {
     if (ctx.getWindow() === hub) {
+      ctx.getSlots()?.setConnectionsContext(false, null);
       ctx.getSlots()?.clearStreamHubView();
       ctx.setWindow(null);
     }

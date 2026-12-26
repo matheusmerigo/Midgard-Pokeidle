@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'" />
+    <title>Midgard</title>
+    <style>
+      body {
+        position: fixed;
+        inset: 0;
+        margin: 0;
+        border-radius: 6px;
+        border: 1px solid rgb(255 255 255 / 8%);
+        background: #0a0a0a;
+        overflow: hidden;
+        user-select: none;
+      }
+      img {
+        position: absolute;
+        inset: 0;
+        border-radius: 5px;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <img src="splash-25.png" alt="" />
+    <img id="s50" src="splash-50.png" alt="" hidden />
+    <img id="s75" src="splash-75.png" alt="" hidden />
+    <img id="s100" src="splash-100.png" alt="" hidden />
+  </body>
+</html>

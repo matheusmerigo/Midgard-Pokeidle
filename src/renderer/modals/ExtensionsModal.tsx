@@ -5,6 +5,7 @@ import type { ConfirmRequest } from './ConfirmModal';
 
 interface ExtensionsModalProps {
   slot: Slot;
+  initialQuery?: string;
   onSave: (patch: { extensions: SlotExtension[]; scripts: SlotScript[] }) => Promise<void>;
   onRequestConfirm: (req: ConfirmRequest) => void;
   onClose: () => void;
@@ -16,20 +17,49 @@ interface SearchItem {
   iconUrl?: string;
 }
 
+interface ExtensionMeta {
+  name?: string;
+  icon?: string;
+  version?: string;
+}
+
 function ResourceItemRow({
   item,
+  meta,
+  kind,
   onToggle,
   onRemove,
 }: {
   item: { id: string; name: string; path: string; enabled: boolean };
+  meta?: ExtensionMeta;
+  kind: 'extension' | 'script';
   onToggle: () => void;
   onRemove: () => void;
 }) {
+  const displayName = meta?.name || item.name;
+  const subtitle =
+    kind === 'extension'
+      ? `${meta?.version ? `v${meta.version} · ` : ''}${item.enabled ? 'Ativa' : 'Desativada'}`
+      : item.path;
   return (
-    <div className="flex items-center justify-between gap-2 rounded-md bg-[#141414] border border-white/[0.06] px-2.5 py-2">
-      <div className="min-w-0">
-        <p className="text-xs text-white/90 truncate">{item.name}</p>
-        <p className="text-[10px] text-white/35 truncate">{item.path}</p>
+    <div
+      title={item.path}
+      className="flex items-center justify-between gap-2.5 rounded-md bg-[#141414] border border-white/[0.06] px-2.5 py-2"
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        {kind === 'extension' && (
+          <div className="w-8 h-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0 overflow-hidden">
+            {meta?.icon ? (
+              <img src={meta.icon} alt={displayName} className="w-6 h-6 object-contain" />
+            ) : (
+              <Icon icon="solar:widget-4-bold-duotone" className="w-4 h-4 text-amber-400/75" />
+            )}
+          </div>
+        )}
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-white/90 truncate">{displayName}</p>
+          <p className="text-[10px] text-white/40 truncate">{subtitle}</p>
+        </div>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         <button type="button" onClick={onToggle} className="mg-btn-icon">
@@ -47,16 +77,61 @@ function ResourceItemRow({
   );
 }
 
-export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: ExtensionsModalProps) {
+export function ExtensionsModal({
+  slot,
+  initialQuery,
+  onSave,
+  onRequestConfirm,
+  onClose,
+}: ExtensionsModalProps) {
   const [extensions, setExtensions] = useState<SlotExtension[]>(() => slot.extensions ?? []);
   const [scripts, setScripts] = useState<SlotScript[]>(() => slot.scripts ?? []);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchItem[]>([]);
   const [searchedOnce, setSearchedOnce] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [extMeta, setExtMeta] = useState<Record<string, ExtensionMeta>>({});
+
+  useEffect(() => {
+    const paths = extensions.map((e) => e.path);
+    if (paths.length === 0) return;
+    let cancelled = false;
+    void window.midgard.getExtensionsMeta(paths).then((res) => {
+      if (!cancelled) setExtMeta((prev) => ({ ...prev, ...res }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [extensions]);
+
+  useEffect(() => {
+    const q = initialQuery?.trim();
+    if (!q) return;
+    let cancelled = false;
+    setError('');
+    setSearching(true);
+    setSearchedOnce(true);
+    void window.midgard
+      .searchExtensions(q)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.error) {
+          setError(res.error);
+          setSearchResults([]);
+        } else {
+          setSearchResults(res.results ?? []);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialQuery]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -185,7 +260,6 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
 
           <div className="text-center pb-1">
             <p className="text-xs font-medium text-white">{slot.name}</p>
-            <p className="text-[11px] text-white/45">Chrome Web Store, pastas locais e Userscripts (.js)</p>
           </div>
 
           <div className="rounded-md bg-[#0A0A0A] border border-white/[0.06] p-3 space-y-2.5">
@@ -292,6 +366,8 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                   <ResourceItemRow
                     key={ext.id}
                     item={ext}
+                    kind="extension"
+                    meta={extMeta[ext.path]}
                     onToggle={() =>
                       setExtensions((prev) =>
                         prev.map((item) => (item.id === ext.id ? { ...item, enabled: !item.enabled } : item)),
@@ -299,7 +375,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                     }
                     onRemove={() =>
                       onRequestConfirm({
-                        message: `Remover "${ext.name}"?`,
+                        message: `Remover "${extMeta[ext.path]?.name || ext.name}"?`,
                         icon: 'solar:trash-bin-trash-bold-duotone',
                         iconClassName: 'text-rose-400',
                         onConfirm: () => setExtensions((prev) => prev.filter((item) => item.id !== ext.id)),
@@ -333,6 +409,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm, onClose }: Ext
                   <ResourceItemRow
                     key={sc.id}
                     item={sc}
+                    kind="script"
                     onToggle={() =>
                       setScripts((prev) =>
                         prev.map((item) => (item.id === sc.id ? { ...item, enabled: !item.enabled } : item)),

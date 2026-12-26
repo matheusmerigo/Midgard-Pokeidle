@@ -35,8 +35,12 @@ const START_HIDDEN = process.argv.includes('--hidden');
 // Cap per-partition disk cache and V8 heap to keep multi-account RAM/disk bounded.
 app?.commandLine?.appendSwitch('disk-cache-size', '67108864');
 app?.commandLine?.appendSwitch('media-cache-size', '16777216');
-app?.commandLine?.appendSwitch('js-flags', '--max-old-space-size=384 --compact-code-space');
+app?.commandLine?.appendSwitch(
+  'js-flags',
+  '--max-old-space-size=384 --compact-code-space --concurrent-marking-max-worker-num=1 --no-parallel-scavenge',
+);
 app?.commandLine?.appendSwitch('v8-cache-options', 'code');
+app?.commandLine?.appendSwitch('disable-accelerated-video-decode');
 app?.commandLine?.appendSwitch('no-pings');
 // Keep background timers at ~1Hz instead of Chromium's 1/min intensive throttling after 5 min,
 // and disable unused Chromium background features to trim RAM/CPU.
@@ -67,6 +71,8 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let metricsTimer: ReturnType<typeof setInterval> | null = null;
 let cacheTrimTimer: ReturnType<typeof setInterval> | null = null;
 let cacheTrimIntervalMin = 0;
+let autoReloadTimer: ReturnType<typeof setInterval> | null = null;
+let autoReloadIntervalMin = 0;
 let manualCacheClean: Promise<{ clearedSlots: number; freedMB: number }> | null = null;
 let cacheCleanInFlight: Promise<{ clearedSlots: number; freedMB: number }> | null = null;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -153,7 +159,7 @@ function syncEcoIdleTimer(): void {
     return;
   }
   const active = findSlot(cur.activeSlotId);
-  if (active?.ecoMode !== 'eco' || !slots.isRunning(active.id)) return;
+  if (!active || active.ecoMode === 'normal' || !slots.isRunning(active.id)) return;
 
   const targetId = active.id;
   ecoIdleTimer = setTimeout(() => {
@@ -164,6 +170,7 @@ function syncEcoIdleTimer(): void {
       store.updateMemory((c) => {
         c.ui.activeSlotId = null;
       });
+      slots.syncUltraMode(targetId);
       pushState(true);
     }
   }, ECO_IDLE_DESELECT_MS);
@@ -197,6 +204,7 @@ function buildSnapshot(): AppSnapshot {
     settings: cfg.settings,
     runtime: slots ? slots.getSnapshot() : {},
     streamStatus: slots ? slots.getStreamStatus(cfg.slots) : {},
+    overview: slots ? slots.getOverviewMap() : {},
     logs: [...logs],
     totalCpu,
     totalMemoryMB,
@@ -304,14 +312,14 @@ function buildTrayMenuState() {
     logoPath: getAssetPath('logo.png'),
     muteAll:
       cfg.slots.length > 0 ? cfg.slots.every((s) => s.muted || cfg.settings.muteAll) : cfg.settings.muteAll,
-    allEco: cfg.slots.length > 0 && cfg.slots.every((s) => s.ecoMode === 'eco'),
+    allEco: cfg.slots.length > 0 && cfg.slots.every((s) => s.ecoMode !== 'normal'),
     totalCpu,
     totalMemoryMB,
     slots: cfg.slots.map((s) => ({
       id: s.id,
       name: s.name,
       running: slots ? slots.isRunning(s.id) : false,
-      eco: s.ecoMode === 'eco',
+      eco: s.ecoMode !== 'normal',
       cpuPercent: runtimeSnap[s.id]?.cpuPercent ?? 0,
       memoryMB: runtimeSnap[s.id]?.memoryMB ?? 0,
     })),
@@ -371,7 +379,10 @@ function pollMetrics(): void {
 
   for (const proc of metrics) {
     const cpu = Number(proc.cpu.percentCPUUsage.toFixed(1));
-    const memKB = proc.memory.privateBytes ?? proc.memory.workingSetSize;
+    const memKB =
+      proc.memory.privateBytes && proc.memory.privateBytes > 0
+        ? Math.min(proc.memory.workingSetSize, proc.memory.privateBytes)
+        : proc.memory.workingSetSize;
     const memMB = Math.round(memKB / 1024);
     appCpu += cpu;
     appMem += memMB;
@@ -381,18 +392,27 @@ function pollMetrics(): void {
   totalCpu = Number(appCpu.toFixed(1));
   totalMemoryMB = appMem;
 
+  const slotPids = slots.getPids();
+  const pidShareCount = new Map<number, number>();
+  for (const [, pid] of slotPids) {
+    pidShareCount.set(pid, (pidShareCount.get(pid) ?? 0) + 1);
+  }
+
   let reloadedThisTick = false;
   const recoveryLimit = guardLimit * 0.85;
   const slotMetrics: Record<string, SlotMetrics> = {};
-  for (const [slotId, pid] of slots.getPids()) {
+  for (const [slotId, pid] of slotPids) {
     const m = byPid.get(pid);
     if (!m) continue;
-    slots.updateMetrics(slotId, m.cpu, m.memMB);
-    slotMetrics[slotId] = { cpuPercent: m.cpu, memoryMB: m.memMB };
+    const shareCount = pidShareCount.get(pid) ?? 1;
+    const slotCpu = Number((m.cpu / shareCount).toFixed(1));
+    const slotMemMB = Math.round(m.memMB / shareCount);
+    slots.updateMetrics(slotId, slotCpu, slotMemMB);
+    slotMetrics[slotId] = { cpuPercent: slotCpu, memoryMB: slotMemMB };
     if (guardLimit > 0 && !slots.isLoading(slotId) && !slots.isWarming(slotId)) {
-      if (m.memMB <= guardLimit) {
+      if (slotMemMB <= guardLimit) {
         memoryGuardHits.delete(slotId);
-        if (m.memMB <= recoveryLimit) {
+        if (slotMemMB <= recoveryLimit) {
           memoryGuardPaused.delete(slotId);
         }
       } else if (!reloadedThisTick) {
@@ -420,7 +440,7 @@ function pollMetrics(): void {
             );
             lastMemoryGuardReload.set(slotId, now);
             memoryGuardHits.delete(slotId);
-            slots.enqueueReload(slotId, `Memory Guard (${m.memMB} MB > ${guardLimit} MB)`);
+            slots.enqueueReload(slotId, `Memory Guard (${slotMemMB} MB > ${guardLimit} MB)`);
           }
         }
       }
@@ -519,6 +539,29 @@ function syncCacheTrimTimer(): void {
   cacheTrimTimer = setInterval(() => {
     if (!quitting && slots && slots.getRunningCount() > 0) {
       void clearAllSessionsCache(false);
+    }
+  }, minutes * 60_000);
+}
+
+function syncAutoReloadTimer(): void {
+  const minutes = Math.min(
+    MAX_CACHE_CLEAN_MINUTES,
+    Math.max(0, Math.round(store.get().settings.autoReloadMinutes || 0)),
+  );
+  if (quitting || minutes <= 0) {
+    if (autoReloadTimer) {
+      clearInterval(autoReloadTimer);
+      autoReloadTimer = null;
+    }
+    autoReloadIntervalMin = 0;
+    return;
+  }
+  if (autoReloadTimer && autoReloadIntervalMin === minutes) return;
+  if (autoReloadTimer) clearInterval(autoReloadTimer);
+  autoReloadIntervalMin = minutes;
+  autoReloadTimer = setInterval(() => {
+    if (!quitting && slots && slots.getRunningCount() > 0) {
+      slots.reloadAllStaggered('Auto-reinício periódico', STAGGER_START_MS);
     }
   }, minutes * 60_000);
 }
@@ -625,6 +668,7 @@ app.whenReady().then(() => {
     pushState,
     syncEcoIdleTimer,
     syncCacheTrimTimer,
+    syncAutoReloadTimer,
     applyLoginItem,
     clearMemoryGuardState,
     clearAllMemoryGuardState,
@@ -666,6 +710,7 @@ app.whenReady().then(() => {
   createTray();
   metricsTimer = setInterval(pollMetrics, 3000);
   syncCacheTrimTimer();
+  syncAutoReloadTimer();
   powerMonitor.on('resume', () => {
     if (resumeTimer) clearTimeout(resumeTimer);
     resumeTimer = setTimeout(() => {
@@ -698,6 +743,10 @@ app.on('before-quit', () => {
   if (cacheTrimTimer) {
     clearInterval(cacheTrimTimer);
     cacheTrimTimer = null;
+  }
+  if (autoReloadTimer) {
+    clearInterval(autoReloadTimer);
+    autoReloadTimer = null;
   }
   if (streamHubWin && !streamHubWin.isDestroyed()) {
     streamHubWin.destroy();

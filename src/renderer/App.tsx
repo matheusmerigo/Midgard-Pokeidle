@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import type { AppSnapshot, NavPage, Slot } from '../shared/types';
+import type { AppSnapshot, NavPage, Slot, StreamHubSelection } from '../shared/types';
 import { Sidebar } from './components/Sidebar';
 import { WindowBar } from './components/WindowBar';
 import { ConfirmModal, type ConfirmRequest } from './modals/ConfirmModal';
@@ -8,6 +8,9 @@ import { WorkspacePage } from './pages/WorkspacePage';
 import { setMetrics, syncMetricsFromSnapshot } from './state/metricsStore';
 
 const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })));
+const ConnectionsPage = lazy(() =>
+  import('./pages/ConnectionsPage').then((m) => ({ default: m.ConnectionsPage })),
+);
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 const AccountModal = lazy(() => import('./modals/AccountModal').then((m) => ({ default: m.AccountModal })));
@@ -20,30 +23,44 @@ const GroupPickerModal = lazy(() =>
 const ExtensionsModal = lazy(() =>
   import('./modals/ExtensionsModal').then((m) => ({ default: m.ExtensionsModal })),
 );
-const CacheCleanModal = lazy(() =>
-  import('./modals/CacheCleanModal').then((m) => ({ default: m.CacheCleanModal })),
-);
+
+const ROTOM_SNIPER_ID = 'olccbpdjdkbfgondiiaicmlifhbcggmk';
 
 export function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [gridModalOpen, setGridModalOpen] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
-  const [cacheModalOpen, setCacheModalOpen] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [extensionsSlot, setExtensionsSlot] = useState<Slot | null>(null);
+  const [extensionsInitialQuery, setExtensionsInitialQuery] = useState<string | undefined>(undefined);
   const [ecoSnapshots, setEcoSnapshots] = useState<Record<string, string>>({});
   const [editingSlot, setEditingSlot] = useState<Slot | null>(null);
+  const [streamSlotId, setStreamSlotId] = useState<string>('');
+  const [streamSelection, setStreamSelection] = useState<StreamHubSelection | null>(null);
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
-    const applySnapshot = (snap: AppSnapshot) => {
-      syncMetricsFromSnapshot(snap);
+    let acceptInitial = true;
+    let acceptInitialMetrics = true;
+    const applySnapshot = (snap: AppSnapshot, includeMetrics = true) => {
+      if (includeMetrics) syncMetricsFromSnapshot(snap);
       setSnapshot(snap);
     };
-    void window.midgard.getSnapshot().then(applySnapshot);
-    const offState = window.midgard.onState(applySnapshot);
-    const offMetrics = window.midgard.onMetrics(setMetrics);
+    const offState = window.midgard.onState((next) => {
+      acceptInitial = false;
+      applySnapshot(next, true);
+    });
+    const offMetrics = window.midgard.onMetrics((next) => {
+      acceptInitialMetrics = false;
+      setMetrics(next);
+    });
+    void window.midgard
+      .getSnapshot()
+      .then((next) => {
+        if (acceptInitial) applySnapshot(next, acceptInitialMetrics);
+      })
+      .catch(() => {});
     const offSnaps = window.midgard.onSnapshots((changes) => {
       setEcoSnapshots((prev) => {
         const next = { ...prev, ...changes };
@@ -55,6 +72,7 @@ export function App() {
     });
     const offMax = window.midgard.onMaximized(setMaximized);
     return () => {
+      acceptInitial = false;
       offState();
       offMetrics();
       offSnaps();
@@ -114,6 +132,12 @@ export function App() {
     }
   };
 
+  const openStreamInTab = (slot: Slot) => {
+    setStreamSlotId(slot.id);
+    setStreamSelection(null);
+    navigate('streams');
+  };
+
   const groupSlots =
     snapshot.groups.length === 0
       ? snapshot.slots
@@ -137,19 +161,13 @@ export function App() {
           onAddAccount={openAddModal}
           onOpenGroupPicker={() => setGroupModalOpen(true)}
           onOpenGridPicker={() => setGridModalOpen(true)}
-          onOpenCacheClean={() => setCacheModalOpen(true)}
           onRequestConfirm={setConfirmRequest}
         />
 
         <main className="flex-1 min-w-0 overflow-hidden">
           <div key={snapshot.ui.activePage} className="h-full w-full mg-page-enter">
             {snapshot.ui.activePage === 'overview' && (
-              <OverviewPage
-                snapshot={snapshot}
-                onOpenAccount={openAccountInWorkspace}
-                onAddAccount={openAddModal}
-                onGoToAccounts={() => navigate('accounts')}
-              />
+              <OverviewPage snapshot={snapshot} onOpenAccount={openAccountInWorkspace} />
             )}
             {snapshot.ui.activePage === 'workspace' && (
               <WorkspacePage
@@ -159,13 +177,23 @@ export function App() {
                   modalOpen ||
                   gridModalOpen ||
                   groupModalOpen ||
-                  cacheModalOpen ||
                   Boolean(confirmRequest) ||
                   Boolean(extensionsSlot)
                 }
                 onAddAccount={openAddModal}
-                onOpenStream={(slot) => void window.midgard.openStreamHub(slot.id)}
-                onOpenExtensions={setExtensionsSlot}
+                onOpenStream={openStreamInTab}
+                onOpenExtensions={(slot) => {
+                  setExtensionsInitialQuery(undefined);
+                  setExtensionsSlot(slot);
+                }}
+                onOpenRebuy={(slot) => {
+                  void window.midgard.openRotomSniper(slot.id).then((res) => {
+                    if (!res.ok) {
+                      setExtensionsInitialQuery(ROTOM_SNIPER_ID);
+                      setExtensionsSlot(slot);
+                    }
+                  });
+                }}
                 onSetUi={updateUi}
                 onRequestConfirm={setConfirmRequest}
               />
@@ -175,11 +203,32 @@ export function App() {
                 <AccountsPage
                   snapshot={snapshot}
                   onEditAccount={openEditModal}
-                  onOpenStream={(slot) => void window.midgard.openStreamHub(slot.id)}
-                  onOpenExtensions={setExtensionsSlot}
+                  onOpenStream={openStreamInTab}
+                  onOpenExtensions={(slot) => {
+                    setExtensionsInitialQuery(undefined);
+                    setExtensionsSlot(slot);
+                  }}
+                  onOpenRebuy={(slot) => {
+                    void window.midgard.openRotomSniper(slot.id).then((res) => {
+                      if (!res.ok) {
+                        setExtensionsInitialQuery(ROTOM_SNIPER_ID);
+                        setExtensionsSlot(slot);
+                      }
+                    });
+                  }}
                   onOpenInWorkspace={openAccountInWorkspace}
                   onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
                   onRequestConfirm={setConfirmRequest}
+                />
+              )}
+              {snapshot.ui.activePage === 'streams' && (
+                <ConnectionsPage
+                  embedded
+                  externalSnapshot={snapshot}
+                  initialSlotId={streamSlotId || activeSlot?.id || snapshot.slots[0]?.id || ''}
+                  externalSelection={streamSelection}
+                  onSelectionChange={setStreamSelection}
+                  onSlotChange={setStreamSlotId}
                 />
               )}
               {snapshot.ui.activePage === 'settings' && <SettingsPage snapshot={snapshot} />}
@@ -226,19 +275,17 @@ export function App() {
         )}
         {extensionsSlot && (
           <ExtensionsModal
-            key={extensionsSlot.id}
+            key={`${extensionsSlot.id}:${extensionsInitialQuery ?? ''}`}
             slot={snapshot.slots.find((s) => s.id === extensionsSlot.id) ?? extensionsSlot}
+            initialQuery={extensionsInitialQuery}
             onSave={async (patch) => {
               await window.midgard.updateSlot(extensionsSlot.id, patch);
             }}
             onRequestConfirm={setConfirmRequest}
-            onClose={() => setExtensionsSlot(null)}
-          />
-        )}
-        {cacheModalOpen && (
-          <CacheCleanModal
-            minutes={snapshot.settings.autoCacheCleanMinutes ?? 120}
-            onClose={() => setCacheModalOpen(false)}
+            onClose={() => {
+              setExtensionsSlot(null);
+              setExtensionsInitialQuery(undefined);
+            }}
           />
         )}
       </Suspense>

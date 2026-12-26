@@ -20,13 +20,24 @@ export function extractWebStoreId(input: string): string | null {
   return match?.[1]?.toLowerCase() ?? null;
 }
 
+export function fixMojibake(raw: string): string {
+  if (!/Ã[\x80-\xbf]|Â[\x80-\xbf]/.test(raw)) return raw;
+  try {
+    const decoded = Buffer.from(raw, 'latin1').toString('utf8');
+    if (decoded && !decoded.includes('\ufffd')) return decoded;
+  } catch {
+    // Keep original if conversion fails.
+  }
+  return raw;
+}
+
 export function readManifestName(dir: string, fallback: string): string {
   const manifestPath = path.join(dir, 'manifest.json');
   try {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { name?: string };
     const rawName = String(manifest?.name ?? '').trim();
     if (!rawName) return fallback;
-    if (!rawName.startsWith('__MSG_')) return rawName.slice(0, 48);
+    if (!rawName.startsWith('__MSG_')) return fixMojibake(rawName).slice(0, 48);
 
     const msgKey = rawName.replace(/^__MSG_/, '').replace(/__$/, '');
     for (const locale of ['pt_BR', 'en', 'en_US']) {
@@ -35,7 +46,7 @@ export function readManifestName(dir: string, fallback: string): string {
       try {
         const messages = JSON.parse(fs.readFileSync(msgFile, 'utf8')) as Record<string, { message?: string }>;
         const resolved = messages?.[msgKey]?.message ?? messages?.[msgKey.toLowerCase()]?.message;
-        if (resolved?.trim()) return resolved.trim().slice(0, 48);
+        if (resolved?.trim()) return fixMojibake(resolved.trim()).slice(0, 48);
       } catch {
         // Ignore malformed locale file.
       }
@@ -43,6 +54,66 @@ export function readManifestName(dir: string, fallback: string): string {
     return fallback;
   } catch {
     return fallback;
+  }
+}
+
+export function readExtensionMeta(dir: string): { name?: string; icon?: string; version?: string } {
+  const manifestPath = path.join(dir, 'manifest.json');
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+      name?: string;
+      version?: string;
+      icons?: Record<string, string>;
+      action?: { default_icon?: Record<string, string> | string };
+      browser_action?: { default_icon?: Record<string, string> | string };
+    };
+    const name = readManifestName(dir, '');
+    const version = typeof manifest.version === 'string' ? manifest.version.trim().slice(0, 16) : undefined;
+    const iconMap =
+      manifest.icons ??
+      (typeof manifest.action?.default_icon === 'object' ? manifest.action.default_icon : undefined) ??
+      (typeof manifest.browser_action?.default_icon === 'object'
+        ? manifest.browser_action.default_icon
+        : undefined);
+    let relIcon: string | undefined;
+    if (iconMap && typeof iconMap === 'object') {
+      for (const size of ['48', '64', '32', '128', '16']) {
+        if (typeof iconMap[size] === 'string' && iconMap[size].trim()) {
+          relIcon = iconMap[size].trim();
+          break;
+        }
+      }
+      if (!relIcon) {
+        const first = Object.values(iconMap).find((v) => typeof v === 'string' && v.trim());
+        if (first) relIcon = first.trim();
+      }
+    } else if (typeof manifest.action?.default_icon === 'string') {
+      relIcon = manifest.action.default_icon.trim();
+    }
+
+    let icon: string | undefined;
+    if (relIcon) {
+      const rootResolved = path.resolve(dir);
+      const iconPath = path.resolve(rootResolved, relIcon.replace(/^\/+/, ''));
+      if (iconPath.startsWith(`${rootResolved}${path.sep}`) && fs.existsSync(iconPath)) {
+        const stat = fs.statSync(iconPath);
+        if (stat.isFile() && stat.size > 0 && stat.size <= 64 * 1024) {
+          const ext = path.extname(iconPath).toLowerCase();
+          const mime =
+            ext === '.webp'
+              ? 'image/webp'
+              : ext === '.jpg' || ext === '.jpeg'
+                ? 'image/jpeg'
+                : ext === '.svg'
+                  ? 'image/svg+xml'
+                  : 'image/png';
+          icon = `data:${mime};base64,${fs.readFileSync(iconPath).toString('base64')}`;
+        }
+      }
+    }
+    return { ...(name ? { name } : {}), ...(icon ? { icon } : {}), ...(version ? { version } : {}) };
+  } catch {
+    return {};
   }
 }
 
@@ -181,6 +252,23 @@ async function installExtension(
   return { id: extId, name, path: targetDir };
 }
 
+async function withSearchDeadline<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Tempo limite excedido na pesquisa de extensões.')),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function searchChromeWebStore(query: string): Promise<WebStoreSearchResult[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
@@ -209,19 +297,11 @@ export async function searchChromeWebStore(query: string): Promise<WebStoreSearc
     searchWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     searchWin.webContents.setAudioMuted(true);
     const searchUrl = `https://chromewebstore.google.com/search/${encodeURIComponent(trimmed)}`;
-    let loadTimeout: ReturnType<typeof setTimeout> | null = null;
-    try {
-      await Promise.race([
-        searchWin.loadURL(searchUrl),
-        new Promise<void>((resolve) => {
-          loadTimeout = setTimeout(resolve, 10_000);
-        }),
-      ]);
-    } finally {
-      if (loadTimeout) clearTimeout(loadTimeout);
-    }
+    const loadWork = searchWin.loadURL(searchUrl);
+    loadWork.catch(() => {});
+    await withSearchDeadline(loadWork, 10_000);
 
-    const results = (await searchWin.webContents.executeJavaScript(`
+    const scan = searchWin.webContents.executeJavaScript(`
       new Promise((resolve) => {
         const deadline = Date.now() + 6000;
         const scan = () => {
@@ -262,10 +342,15 @@ export async function searchChromeWebStore(query: string): Promise<WebStoreSearc
         };
         scan();
       });
-    `)) as WebStoreSearchResult[];
+    `);
+    scan.catch(() => {});
+    const results = await withSearchDeadline(scan, 7_000);
 
     return Array.isArray(results) ? results : [];
   } finally {
-    if (!searchWin.isDestroyed()) searchWin.destroy();
+    if (!searchWin.isDestroyed()) {
+      (searchWin.webContents as { stop?: () => void }).stop?.();
+      searchWin.destroy();
+    }
   }
 }

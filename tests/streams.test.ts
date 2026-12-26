@@ -260,10 +260,86 @@ function setup(t, ids = ['a']) {
     onChange() {},
   });
   manager.attachToHiddenHost = () => {};
-  manager.ensureAvatar = () => undefined;
   t.after(() => manager.closeAll());
   return { manager, cookies, slots };
 }
+
+test('Avatar requests follow visible account demand, share live probes and expire', async (t) => {
+  const { manager, slots } = setup(t, ['a', 'b']);
+  slots.get('b').streams[0].url = 'https://kick.com/other';
+  const calls = t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    json: async () => ({ livestream: {}, user: { profile_pic: 'https://cdn.example/avatar.jpg' } }),
+  }));
+  const status = () => manager.getStatusSnapshot([...slots.values()]);
+  status();
+  manager.setConnectionsContext(true, 'a');
+  slots.get('a').streams[0].enabled = false;
+  status();
+  await nextTurn();
+  assert.equal(calls.mock.callCount(), 0);
+  slots.get('a').streams[0].enabled = true;
+  status();
+  status();
+  assert.equal(await manager.isChannelLive('kick', 'https://kick.com/demo'), 'live');
+  await nextTurn();
+  assert.equal(calls.mock.callCount(), 1);
+  assert.equal(status().a.items[0].avatarUrl, 'https://cdn.example/avatar.jpg');
+  assert.equal(status().b.items[0].avatarUrl, undefined);
+  manager.setConnectionsContext(false);
+  t.mock.timers.tick(6 * 60 * 60_000);
+  status();
+  await nextTurn();
+  assert.equal(calls.mock.callCount(), 1);
+  manager.setConnectionsContext(true);
+  assert.equal(status().a.items[0].avatarUrl, 'https://cdn.example/avatar.jpg');
+  await nextTurn();
+  assert.equal(calls.mock.callCount(), 2);
+});
+
+test('A stalled auth lookup preserves known cookies and releases the next refresh', async (t) => {
+  const { manager, cookies } = setup(t);
+  cookies.get = async ({ url }) => (url.includes('google') ? [{ name: 'SID', value: 'yes' }] : []);
+  await manager.refreshAuth('a');
+  cookies.get = () => new Promise(() => {});
+  const pending = manager.refreshAuth('a');
+  t.mock.timers.tick(3000);
+  assert.equal((await pending).googleSessionDetected, true);
+  assert.equal(manager.authInflight.size, 0);
+  cookies.get = async ({ url }) => (url.includes('kick') ? [{ name: 'session_token', value: 'yes' }] : []);
+  manager.resolveKickUser = () => new Promise(() => {});
+  const lookup = manager.refreshAuth('a');
+  await nextTurn();
+  t.mock.timers.tick(6500);
+  assert.equal((await lookup).kick, true);
+  assert.equal(manager.authInflight.size, 0);
+  manager.resolveKickUser = async () => 'current';
+  assert.equal((await manager.refreshAuth('a')).kickUser, 'current');
+});
+
+test('Hub restore removes hidden CSS even if insertion finished after a rapid restore', async (t) => {
+  const { manager } = setup(t);
+  manager.syncAll();
+  await nextTurn();
+  const entry = manager.views.get('a:s');
+  const wc = entry.view.webContents;
+  manager.hubWin = { isVisible: () => true, isMinimized: () => false, isDestroyed: () => false };
+  manager.activeHubKey = 'a:s';
+  const removed = [];
+  wc.insertCSS = async () => 'hidden';
+  wc.removeInsertedCSS = async (key) => removed.push(key);
+  manager.setConnectionsContext(true, 'a');
+  manager.setConnectionsContext(false);
+  await nextTurn();
+  assert.equal(entry.hiddenCssKey, 'hidden');
+  manager.setConnectionsContext(true);
+  assert.equal(entry.hiddenCssKey, null);
+  manager.setConnectionsContext(false);
+  manager.setConnectionsContext(true);
+  await nextTurn();
+  assert.deepEqual(removed, ['hidden', 'hidden']);
+  assert.equal(entry.hiddenCssKey, null);
+});
 
 test('Stream starts are staggered across accounts and cancel when a slot closes', async (t) => {
   const { manager, slots } = setup(t, ['a', 'b', 'c']);

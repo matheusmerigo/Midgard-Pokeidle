@@ -54,16 +54,24 @@ function reportPlayback(video: HTMLVideoElement | null): void {
 }
 
 function tickStreamHelpers(): void {
+  const videos = document.querySelectorAll('video');
   let mainVideo: HTMLVideoElement | null = null;
-  let mainArea = -1;
-  for (const video of document.querySelectorAll('video')) {
-    if (video.videoWidth === 0 && video.readyState < 2 && !video.error) continue;
-    const rect = video.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) continue;
-    const area = rect.width * rect.height;
-    if (area >= mainArea) {
-      mainArea = area;
-      mainVideo = video;
+  if (videos.length === 1) {
+    const only = videos[0];
+    if (only && (only.videoWidth > 0 || only.readyState >= 2 || only.error)) {
+      mainVideo = only;
+    }
+  } else {
+    let mainArea = -1;
+    for (const video of videos) {
+      if (video.videoWidth === 0 && video.readyState < 2 && !video.error) continue;
+      const rect = video.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const area = rect.width * rect.height;
+      if (area >= mainArea) {
+        mainArea = area;
+        mainVideo = video;
+      }
     }
   }
   reportPlayback(mainVideo);

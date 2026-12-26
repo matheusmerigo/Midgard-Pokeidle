@@ -2,6 +2,7 @@ import { Icon } from '@iconify/react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import logoUrl from '../../../assets/logo.png';
 import {
+  type AppSnapshot,
   type HubSnapshot,
   type LoginPlatform,
   MAX_STREAMS_PER_SLOT,
@@ -9,6 +10,7 @@ import {
   type StreamItemStatus,
   type StreamPlatform,
 } from '../../shared/types';
+import { ConnectionAuthButtons } from '../components/ConnectionAuthButtons';
 import { GoogleIcon } from '../components/GoogleIcon';
 
 const statusLabels: Record<StreamItemStatus['state'], string> = {
@@ -38,13 +40,35 @@ const loginDetails: Record<LoginPlatform, { label: string; icon: string; color: 
 
 interface ConnectionsPageProps {
   initialSlotId: string;
+  embedded?: boolean;
+  externalSnapshot?: AppSnapshot | null;
+  externalSelection?: StreamHubSelection | null;
+  onSelectionChange?: (selection: StreamHubSelection | null) => void;
+  onSlotChange?: (slotId: string) => void;
 }
 
-export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
-  const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
+export function ConnectionsPage({
+  initialSlotId,
+  embedded = false,
+  externalSnapshot = null,
+  externalSelection,
+  onSelectionChange,
+  onSlotChange,
+}: ConnectionsPageProps) {
+  const hubBridge = embedded ? window.midgard : window.midgardHub;
+  const [hubSnapshot, setHubSnapshot] = useState<HubSnapshot | null>(null);
+  const snapshot = embedded ? externalSnapshot : hubSnapshot;
   const [slotId, setSlotId] = useState(initialSlotId);
   const [tab, setTab] = useState<StreamPlatform>('twitch');
-  const [selection, setSelection] = useState<StreamHubSelection | null>(null);
+  const [internalSelection, setInternalSelection] = useState<StreamHubSelection | null>(null);
+  const selection = embedded && externalSelection !== undefined ? externalSelection : internalSelection;
+  const setSelection = useCallback(
+    (next: StreamHubSelection | null) => {
+      setInternalSelection(next);
+      onSelectionChange?.(next);
+    },
+    [onSelectionChange],
+  );
   const [inputPlatform, setInputPlatform] = useState<StreamPlatform>('twitch');
   const [channelInput, setChannelInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -54,13 +78,22 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (initialSlotId) setSlotId(initialSlotId);
+  }, [initialSlotId]);
+
+  useEffect(() => {
+    if (slotId) onSlotChange?.(slotId);
+  }, [onSlotChange, slotId]);
+
+  useEffect(() => {
+    if (embedded) return;
     let needsInitial = true;
     const offState = window.midgardHub.onState((next) => {
       needsInitial = false;
-      setSnapshot(next);
+      setHubSnapshot(next);
     });
     void window.midgardHub.getSnapshot().then((next) => {
-      if (needsInitial) setSnapshot(next);
+      if (needsInitial) setHubSnapshot(next);
     });
     const offMax = window.midgardHub.onStreamHubMaximized(setMaximized);
     const offFocus = window.midgardHub.onStreamHubFocus((payload) => {
@@ -79,11 +112,11 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
       offMax();
       offFocus();
     };
-  }, []);
+  }, [embedded, setSelection]);
 
   useEffect(() => {
-    if (slotId) void window.midgardHub.refreshStreamAuth(slotId);
-  }, [slotId]);
+    if (slotId) void hubBridge.refreshStreamAuth(slotId);
+  }, [hubBridge, slotId]);
 
   const activeSlot = snapshot?.slots.find((s) => s.id === slotId) ?? null;
   const effectiveSlotId = activeSlot?.id ?? null;
@@ -92,7 +125,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
     if (!snapshot || effectiveSlotId) return;
     setSelection(null);
     if (fallbackId) setSlotId(fallbackId);
-  }, [snapshot, effectiveSlotId, fallbackId]);
+  }, [snapshot, effectiveSlotId, fallbackId, setSelection]);
   const streamStatus = effectiveSlotId ? snapshot?.streamStatus[effectiveSlotId] : undefined;
   const items = streamStatus?.items ?? [];
   const twitchItems = items.filter((i) => i.platform === 'twitch');
@@ -106,7 +139,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
     if (snapshot && selection?.kind === 'stream' && !activeStreamItem) {
       setSelection(null);
     }
-  }, [snapshot, selection, activeStreamItem]);
+  }, [snapshot, selection, activeStreamItem, setSelection]);
 
   const selectedPlatform = activeStreamItem?.platform;
   useEffect(() => {
@@ -125,21 +158,21 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
   const waitingForView = selection?.kind === 'stream' && !activeStreamItem?.hasView;
   const syncStageBounds = useCallback(() => {
     if (accountPickerOpen || waitingForView || !effectiveSlotId || !selection || !stageRef.current) {
-      void window.midgardHub.setStreamHubView(null, null, null);
+      void hubBridge.setStreamHubView(null, null, null);
       return;
     }
     const box = stageRef.current.getBoundingClientRect();
     if (box.width < 2 || box.height < 2) {
-      void window.midgardHub.setStreamHubView(null, null, null);
+      void hubBridge.setStreamHubView(null, null, null);
       return;
     }
-    void window.midgardHub.setStreamHubView(effectiveSlotId, selection, {
+    void hubBridge.setStreamHubView(effectiveSlotId, selection, {
       x: box.left,
       y: box.top,
       width: box.width,
       height: box.height,
     });
-  }, [accountPickerOpen, effectiveSlotId, selection, waitingForView]);
+  }, [accountPickerOpen, effectiveSlotId, hubBridge, selection, waitingForView]);
 
   useEffect(() => {
     syncStageBounds();
@@ -165,13 +198,15 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
 
   useEffect(() => {
     return () => {
-      void window.midgardHub.setStreamHubView(null, null, null);
+      void hubBridge.setStreamHubView(null, null, null);
     };
-  }, []);
+  }, [hubBridge]);
 
   if (!snapshot) {
     return (
-      <div className="h-screen w-screen bg-[#0A0A0A] flex items-center justify-center text-xs text-white/50">
+      <div
+        className={`${embedded ? 'h-full w-full' : 'h-screen w-screen bg-[#0A0A0A]'} flex items-center justify-center text-xs text-white/50`}
+      >
         Carregando Lives...
       </div>
     );
@@ -183,7 +218,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
     setErrorMsg('');
     setSubmitting(true);
     try {
-      const res = await window.midgardHub.addSlotStream(effectiveSlotId, inputPlatform, channelInput);
+      const res = await hubBridge.addSlotStream(effectiveSlotId, inputPlatform, channelInput);
       if (res.error) {
         setErrorMsg(res.error);
         return;
@@ -206,101 +241,62 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
 
   return (
     <div
-      className={`h-screen w-screen flex flex-col bg-dot-grid text-white overflow-hidden gap-2 ${
-        maximized ? 'p-1.5' : 'p-2'
-      }`}
+      className={
+        embedded
+          ? 'h-full w-full flex flex-col text-white overflow-hidden gap-2'
+          : `h-screen w-screen flex flex-col bg-dot-grid text-white overflow-hidden gap-2 ${
+              maximized ? 'p-1.5' : 'p-2'
+            }`
+      }
     >
-      {/* Top Bar */}
-      <div className="h-8 shrink-0 flex items-center justify-between gap-2 select-none app-drag">
-        <div className="flex items-center pl-[11px] shrink-0">
-          <img src={logoUrl} alt="Midgard" className="h-[18px] w-auto object-contain" />
+      {/* Top Bar (only in standalone window; embedded mode renders auth buttons in WindowBar) */}
+      {!embedded && (
+        <div className="h-8 shrink-0 flex items-center justify-between select-none app-drag gap-2">
+          <div className="flex items-center pl-[11px] shrink-0">
+            <img src={logoUrl} alt="Midgard" className="h-[18px] w-auto object-contain" />
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0 app-no-drag">
+            <ConnectionAuthButtons
+              disabled={!effectiveSlotId}
+              selection={selection}
+              googleLoggedIn={googleLoggedIn}
+              twitchLoggedIn={twitchLoggedIn}
+              kickLoggedIn={kickLoggedIn}
+              onSelect={(platform) => setSelection({ kind: 'login', platform })}
+            />
+
+            <div className="h-4 w-px bg-white/[0.08] mx-1" />
+
+            <button
+              type="button"
+              onClick={() => void window.midgardHub.streamHubMinimize()}
+              className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+            >
+              <Icon icon="solar:minus-bold-duotone" className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void window.midgardHub.streamHubMaximize()}
+              className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+            >
+              <Icon
+                icon={maximized ? 'solar:minimize-bold-duotone' : 'solar:full-screen-bold-duotone'}
+                className="w-4 h-4"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void window.midgardHub.streamHubClose()}
+              className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-rose-400 hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+            >
+              <Icon icon="solar:close-bold-duotone" className="w-4 h-4" />
+            </button>
+          </div>
         </div>
-
-        <div className="flex items-center gap-1.5 shrink-0 app-no-drag">
-          <button
-            type="button"
-            disabled={!effectiveSlotId}
-            onClick={() => setSelection({ kind: 'login', platform: 'google' })}
-            className={`h-8 px-2.5 rounded-md bg-[#1A1A1A] border hover:bg-[#242424] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
-              selection?.kind === 'login' && selection.platform === 'google'
-                ? 'border-white/25 bg-[#222222]'
-                : 'border-white/[0.08] hover:border-white/[0.16]'
-            }`}
-          >
-            <GoogleIcon colored={googleLoggedIn} className="w-3.5 h-3.5" />
-            <span className="text-white/85">Google</span>
-            <Icon
-              icon={googleLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
-              className={`w-3.5 h-3.5 ${googleLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
-            />
-          </button>
-
-          <button
-            type="button"
-            disabled={!effectiveSlotId}
-            onClick={() => setSelection({ kind: 'login', platform: 'twitch' })}
-            className={`h-8 px-2.5 rounded-md bg-[#1A1A1A] border hover:bg-[#242424] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
-              selection?.kind === 'login' && selection.platform === 'twitch'
-                ? 'border-purple-400/40 bg-[#222222]'
-                : 'border-white/[0.08] hover:border-white/[0.16]'
-            }`}
-          >
-            <Icon icon="ri:twitch-fill" className="w-3.5 h-3.5 text-purple-400" />
-            <span className="text-white/85">Twitch</span>
-            <Icon
-              icon={twitchLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
-              className={`w-3.5 h-3.5 ${twitchLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
-            />
-          </button>
-
-          <button
-            type="button"
-            disabled={!effectiveSlotId}
-            onClick={() => setSelection({ kind: 'login', platform: 'kick' })}
-            className={`h-8 px-2.5 rounded-md bg-[#1A1A1A] border hover:bg-[#242424] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
-              selection?.kind === 'login' && selection.platform === 'kick'
-                ? 'border-emerald-400/40 bg-[#222222]'
-                : 'border-white/[0.08] hover:border-white/[0.16]'
-            }`}
-          >
-            <Icon icon="ri:kick-fill" className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="text-white/85">Kick</span>
-            <Icon
-              icon={kickLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
-              className={`w-3.5 h-3.5 ${kickLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
-            />
-          </button>
-
-          <div className="h-4 w-px bg-white/[0.08] mx-1" />
-
-          <button
-            type="button"
-            onClick={() => void window.midgardHub.streamHubMinimize()}
-            className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
-          >
-            <Icon icon="solar:minus-bold-duotone" className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void window.midgardHub.streamHubMaximize()}
-            className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
-          >
-            <Icon
-              icon={maximized ? 'solar:minimize-bold-duotone' : 'solar:full-screen-bold-duotone'}
-              className="w-4 h-4"
-            />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void window.midgardHub.streamHubClose()}
-            className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-rose-400 hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
-          >
-            <Icon icon="solar:close-bold-duotone" className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 min-h-0 flex gap-2 overflow-hidden">
@@ -380,7 +376,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                       type="button"
                       onClick={() => {
                         if ((!item.enabled || item.state === 'crash-paused') && effectiveSlotId) {
-                          void window.midgardHub.toggleSlotStream(effectiveSlotId, item.id, true);
+                          void hubBridge.toggleSlotStream(effectiveSlotId, item.id, true);
                         }
                         setSelection({ kind: 'stream', streamId: item.id });
                       }}
@@ -391,6 +387,9 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                         {item.avatarUrl ? (
                           <img
                             src={item.avatarUrl}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
                             alt={item.channel || item.platform}
                             className="h-7 w-7 rounded-full object-cover bg-[#1A1A1A] border border-white/[0.08]"
                           />
@@ -417,7 +416,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                       <button
                         type="button"
                         onClick={() =>
-                          effectiveSlotId && void window.midgardHub.toggleSlotStream(effectiveSlotId, item.id)
+                          effectiveSlotId && void hubBridge.toggleSlotStream(effectiveSlotId, item.id)
                         }
                         className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                       >
@@ -430,7 +429,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                       <button
                         type="button"
                         onClick={() =>
-                          effectiveSlotId && void window.midgardHub.removeSlotStream(effectiveSlotId, item.id)
+                          effectiveSlotId && void hubBridge.removeSlotStream(effectiveSlotId, item.id)
                         }
                         className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/45 hover:text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                       >
@@ -460,27 +459,21 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() =>
-                      void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'back')
-                    }
+                    onClick={() => void hubBridge.controlStreamHubView(effectiveSlotId, selection, 'back')}
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:alt-arrow-left-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'reload')
-                    }
+                    onClick={() => void hubBridge.controlStreamHubView(effectiveSlotId, selection, 'reload')}
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:restart-bold-duotone" className="w-3.5 h-3.5 text-sky-400" />
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      void window.midgardHub.controlStreamHubView(effectiveSlotId, selection, 'home')
-                    }
+                    onClick={() => void hubBridge.controlStreamHubView(effectiveSlotId, selection, 'home')}
                     className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:home-2-bold-duotone" className="w-3.5 h-3.5" />
@@ -559,7 +552,9 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                         />
                       </div>
                       <div className="text-[11px] text-white/45 truncate">
-                        {googleLoggedIn ? 'Sessão conectada' : 'Entrar no Google'}
+                        {googleLoggedIn
+                          ? (streamStatus?.googleUser ?? 'Sessão conectada')
+                          : 'Entrar no Google'}
                       </div>
                     </div>
                   </button>
@@ -570,7 +565,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                     onClick={() => setSelection({ kind: 'login', platform: 'twitch' })}
                     className="rounded-md bg-[#0A0A0A] border border-white/[0.08] hover:border-purple-400/40 hover:bg-[#1A1A1A] p-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer"
                   >
-                    <div className="h-9 w-9 rounded-md bg-purple-500/15 border border-purple-400/25 flex items-center justify-center shrink-0">
+                    <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
                       <Icon icon="ri:twitch-fill" className="w-4 h-4 text-purple-400" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -597,7 +592,7 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                     onClick={() => setSelection({ kind: 'login', platform: 'kick' })}
                     className="rounded-md bg-[#0A0A0A] border border-white/[0.08] hover:border-emerald-400/40 hover:bg-[#1A1A1A] p-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer"
                   >
-                    <div className="h-9 w-9 rounded-md bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center shrink-0">
+                    <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
                       <Icon icon="ri:kick-fill" className="w-4 h-4 text-emerald-400" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -662,11 +657,12 @@ export function ConnectionsPage({ initialSlotId }: ConnectionsPageProps) {
                     />
                     <button
                       type="submit"
+                      aria-label="Adicionar"
+                      title="Adicionar"
                       disabled={submitting || !effectiveSlotId || items.length >= MAX_STREAMS_PER_SLOT}
-                      className="h-8 px-4 rounded-md bg-[#1A1A1A] border border-white/[0.12] hover:bg-[#242424] disabled:opacity-40 text-xs font-medium text-white flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      className="mg-btn-icon h-8 w-8 shrink-0"
                     >
-                      <Icon icon="solar:play-bold-duotone" className="w-3.5 h-3.5 text-emerald-400" />
-                      Abrir
+                      <Icon icon="solar:add-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
                     </button>
                   </div>
 

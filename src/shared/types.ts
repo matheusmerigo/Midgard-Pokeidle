@@ -1,8 +1,8 @@
 import type { GridPreset } from './grid';
 
-export type EcoMode = 'normal' | 'eco';
+export type EcoMode = 'normal' | 'eco' | 'ultra';
 
-export type NavPage = 'overview' | 'workspace' | 'accounts' | 'settings';
+export type NavPage = 'overview' | 'workspace' | 'accounts' | 'streams' | 'settings';
 
 export type ViewMode = 'focus' | 'grid';
 
@@ -78,6 +78,7 @@ export interface Settings {
   preventSleep: boolean;
   defaultEcoMode: EcoMode;
   memoryGuardMB: number;
+  autoReloadMinutes: number;
   autoCacheCleanMinutes: number;
   twitchChannels: string[];
   kickChannels: string[];
@@ -131,6 +132,7 @@ export interface SlotStreamStatus {
   kickLoggedIn: boolean;
   kickUser?: string;
   googleSessionDetected: boolean;
+  googleUser?: string;
   items: StreamItemStatus[];
 }
 
@@ -139,6 +141,17 @@ export type LoginPlatform = StreamPlatform | 'google';
 export type StreamHubSelection =
   { kind: 'stream'; streamId: string } | { kind: 'login'; platform: LoginPlatform };
 
+export interface SlotOverviewInfo {
+  pokemonName?: string;
+  pokemonLevel?: number;
+  pokemonSprite?: string;
+  trainerLevel?: number;
+  xpPercent?: number;
+  xpPerHour?: string;
+  goldPerHour?: string;
+  startedAt?: number;
+}
+
 export interface AppSnapshot {
   groups: Group[];
   slots: Slot[];
@@ -146,6 +159,7 @@ export interface AppSnapshot {
   settings: Settings;
   runtime: Record<string, SlotRuntime>;
   streamStatus: Record<string, SlotStreamStatus>;
+  overview?: Record<string, SlotOverviewInfo>;
   logs: ActivityLogItem[];
   totalCpu: number;
   totalMemoryMB: number;

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  type BrowserWindow,
+  BrowserWindow,
   type NativeImage,
   nativeImage,
   net,
@@ -16,6 +16,7 @@ import type {
   LayoutRect,
   Settings,
   Slot,
+  SlotOverviewInfo,
   SlotRuntime,
   SlotStreamStatus,
   StreamHubSelection,
@@ -71,15 +72,32 @@ function getWindowIcon(): NativeImage {
   }
   return cachedWindowIcon;
 }
+let cachedLogoDataUrl: string | null = null;
+function getLogoDataUrl(): string {
+  if (cachedLogoDataUrl !== null) return cachedLogoDataUrl;
+  try {
+    const buf = fs.readFileSync(path.resolve(__dirname, '../../assets/logo.png'));
+    cachedLogoDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+  } catch {
+    cachedLogoDataUrl = '';
+  }
+  return cachedLogoDataUrl;
+}
+function escapeHtml(raw: string): string {
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 // Warmup prevents anti-bot/login timers from failing right after initial load.
 const WARMUP_MS = 15_000;
+const GAME_READY_SETTLE_MS = 1_000;
 const RECONNECT_BACKOFF_MS = [15_000, 30_000, 60_000];
 const RECONNECT_CHECK_INTERVAL_MS = 60_000;
 const RECONNECT_COOLDOWN_MS = 60_000;
+const RECONNECT_MAX_ATTEMPTS = 10;
 const CRASH_BACKOFF_MS = [2_500, 10_000, 30_000] as const;
 const CRASH_WINDOW_MS = 120_000;
 const CRASH_MAX_IN_WINDOW = 5;
 const UNRESPONSIVE_RELOAD_MS = 15_000;
+const ECO_MODE_SNAPSHOT_COOLDOWN_MS = 5_000;
 
 const ALLOWED_PERMISSIONS = new Set([
   'fullscreen',
@@ -209,6 +227,8 @@ interface RuntimeEntry {
   layoutGeneration: number;
   warmTimer: ReturnType<typeof setTimeout> | null;
   previewTimer?: ReturnType<typeof setTimeout>;
+  ecoModeSnapTimer?: ReturnType<typeof setTimeout>;
+  ecoModeSnapPending?: boolean;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   crashReloadTimer: ReturnType<typeof setTimeout> | null;
   unresponsiveTimer: ReturnType<typeof setTimeout> | null;
@@ -218,9 +238,11 @@ interface RuntimeEntry {
   ecoCssKey: string | null;
   ecoCssApplied: boolean;
   ecoCssGen: number;
+  ecoAnimsPaused: boolean;
   ecoRafIntervalMs: number | null;
   snapW: number;
   snapH: number;
+  snapBitmap?: Buffer;
   zoomChangedAt: number;
   boundsChangedAt: number;
   cpuPercent: number;
@@ -229,6 +251,7 @@ interface RuntimeEntry {
 
 interface SlotsOptions {
   win: BrowserWindow;
+  userDataDir?: string;
   getSlot: (id: string) => Slot | null;
   getSettings: () => Settings;
   getViewMode: () => ViewMode;
@@ -263,6 +286,10 @@ export class Slots {
   private lastQueuedReloadAt = 0;
   private rects = new Map<string, LayoutRect>();
   private readonly snapshotChanges = new Map<string, string | null>();
+  private readonly sniperWindows = new Map<string, BrowserWindow>();
+  private readonly overviewData = new Map<string, SlotOverviewInfo>();
+  private readonly startedAtMap = new Map<string, number>();
+  private overviewActive = false;
   private readonly snapshots = new Map<string, string>();
   private readonly loadedExtensions = new Map<string, Map<string, string>>();
   private readonly extensionSyncLocks = new Map<string, Promise<void>>();
@@ -436,7 +463,7 @@ export class Slots {
     ses.webRequest.onBeforeRequest((details, callback) => {
       const lowerUrl = details.url.toLowerCase();
       const slot = this.getSlot(slotId);
-      if (slot && slot.ecoMode === 'eco') {
+      if (slot && slot.ecoMode !== 'normal') {
         if (ECO_TRACKER_DOMAINS.some((domain) => lowerUrl.includes(domain))) {
           return callback({ cancel: true });
         }
@@ -604,7 +631,7 @@ export class Slots {
       },
     });
     view.setBackgroundColor(VIEW_BACKGROUND);
-    view.setBorderRadius(5);
+    view.setBorderRadius(0);
     view.setVisible(false);
     view.setBounds({ x: 0, y: 0, width: 1024, height: 640 });
     this.win.contentView.addChildView(view);
@@ -629,6 +656,7 @@ export class Slots {
       ecoCssKey: null,
       ecoCssApplied: false,
       ecoCssGen: 0,
+      ecoAnimsPaused: false,
       ecoRafIntervalMs: null,
       snapW: 0,
       snapH: 0,
@@ -835,9 +863,15 @@ export class Slots {
       return;
     }
     this.setPhase(id, rt, 'stopping');
+    const sniperWin = this.sniperWindows.get(id);
+    if (sniperWin && !sniperWin.isDestroyed()) sniperWin.close();
+    this.sniperWindows.delete(id);
+    this.overviewData.delete(id);
+    this.startedAtMap.delete(id);
     const slot = this.getSlot(id);
     if (rt.warmTimer) clearTimeout(rt.warmTimer);
     if (rt.previewTimer) clearTimeout(rt.previewTimer);
+    if (rt.ecoModeSnapTimer) clearTimeout(rt.ecoModeSnapTimer);
     if (rt.reconnectTimer) clearTimeout(rt.reconnectTimer);
     if (rt.crashReloadTimer) {
       clearTimeout(rt.crashReloadTimer);
@@ -857,11 +891,16 @@ export class Slots {
       this.emitSnapshots();
     }
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(rt.view);
-    const wc = this.liveWc(rt);
-    if (wc) {
+    const wc = this.liveWc(rt) ?? rt.view.webContents;
+    if (wc && !wc.isDestroyed()) {
       wc.removeAllListeners();
       wc.stop();
-      wc.close();
+      (wc as { close?: (opts?: { waitForBeforeUnload?: boolean }) => void }).close?.({
+        waitForBeforeUnload: false,
+      });
+      if (!wc.isDestroyed()) {
+        (wc as { destroy?: () => void }).destroy?.();
+      }
     }
     this.streams.closeSlot(id);
     this.streams.ensureCheckTimer();
@@ -891,6 +930,10 @@ export class Slots {
     }
     this.reloadQueue.length = 0;
     for (const id of [...this.runtimes.keys()]) this.stop(id);
+    for (const sniperWin of this.sniperWindows.values()) {
+      if (!sniperWin.isDestroyed()) sniperWin.close();
+    }
+    this.sniperWindows.clear();
     this.streams.closeAll();
   }
 
@@ -924,10 +967,15 @@ export class Slots {
     this.streams.clearHubView();
   }
 
+  setConnectionsContext(visible: boolean, slotId?: string | null): void {
+    this.streams.setConnectionsContext(visible, slotId);
+  }
+
   // [Auto Reconnect]
 
   private scheduleReconnect(id: string, rt: RuntimeEntry, reason: string): void {
     if (rt.reconnectTimer || this.runtimes.get(id) !== rt) return;
+    if (rt.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) return;
     const delay =
       RECONNECT_BACKOFF_MS[Math.min(rt.reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)] ??
       RECONNECT_COOLDOWN_MS;
@@ -969,22 +1017,32 @@ export class Slots {
       if (now - rt.lastReconnectAt < RECONNECT_COOLDOWN_MS) continue;
       const wc = this.liveWc(rt);
       if (!wc) continue;
-      if (wc.getURL().startsWith('chrome-error://')) {
+      const url = wc.getURL();
+      if (url.includes('#desafio-humano')) continue;
+      if (url.startsWith('chrome-error://')) {
         rt.lastReconnectAt = now;
         this.enqueueReload(id, 'Reconexão automática (página em erro)');
         continue;
       }
       if (rt.warming) continue;
       try {
-        const disconnected = (await wc.executeJavaScript(
-          `(() => {
+        const disconnected = await withCaptureDeadline(
+          wc.executeJavaScript(
+            `(() => {
+            const challenge = document.querySelector('#desafio-humano');
+            if (challenge && !challenge.classList.contains('hidden')) return false;
             const modal = document.querySelector('[role="dialog"], .modal, .swal2-popup');
             const text = (modal ? modal.innerText : '') || '';
+            if (/outra sess[aã]o|sess[aã]o.*outro|conectad[oa] em outro|another (session|device|location)|logged in elsewhere/i.test(text)) {
+              return false;
+            }
             if (/desconectad[oa]|conex[aã]o perdida|connection lost|disconnected/i.test(text)) return true;
             return false;
           })()`,
-          true,
-        )) as boolean;
+            true,
+          ) as Promise<boolean>,
+          3000,
+        );
         if (disconnected && this.runtimes.get(id) === rt && !rt.loading) {
           rt.lastReconnectAt = Date.now();
           this.reload(id, 'Reconexão automática (queda detectada)');
@@ -1093,6 +1151,254 @@ export class Slots {
     }
   }
 
+  private findSlotIdByWebContents(sender: WebContents): string | null {
+    for (const [id, rt] of this.runtimes) {
+      if (rt.view.webContents === sender) return id;
+    }
+    return null;
+  }
+
+  rebuyReady(sender: WebContents): void {
+    const slotId = this.findSlotIdByWebContents(sender);
+    if (!slotId) return;
+    if (!this.startedAtMap.has(slotId)) this.startedAtMap.set(slotId, Date.now());
+    if (this.overviewActive) sender.send('midgard:overviewActive', true);
+    const slot = this.getSlot(slotId);
+    if (slot) sender.send('midgard:setGameEcoMode', slot.ecoMode);
+  }
+
+  async openRotomSniper(slotId: string): Promise<{ ok: boolean; reason?: string }> {
+    const slot = this.getSlot(slotId);
+    if (!slot) return { ok: false, reason: 'slot-not-found' };
+    const rotomExt = (slot.extensions ?? []).find(
+      (e) =>
+        e.enabled && (e.path.includes('olccbpdjdkbfgondiiaicmlifhbcggmk') || /rotom\s*sniper/i.test(e.name)),
+    );
+    if (!rotomExt) return { ok: false, reason: 'not-installed' };
+
+    const existingWin = this.sniperWindows.get(slotId);
+    if (existingWin && !existingWin.isDestroyed()) {
+      if (existingWin.isMinimized()) existingWin.restore();
+      existingWin.focus();
+      return { ok: true };
+    }
+
+    await this.syncExtensions(slotId);
+    const ses = session.fromPartition(partitionOf(slotId));
+    const extId =
+      this.loadedExtensions.get(slotId)?.get(rotomExt.path) ??
+      ses.extensions.getAllExtensions().find((item) => item.path === rotomExt.path)?.id;
+    if (!extId) return { ok: false, reason: 'load-failed' };
+
+    const sniperWin = new BrowserWindow({
+      width: 1160,
+      height: 760,
+      minWidth: 820,
+      minHeight: 520,
+      frame: false,
+      autoHideMenuBar: true,
+      backgroundColor: '#0A0A0A',
+      title: `${slot.name} · Rotom Sniper`,
+      icon: getWindowIcon(),
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    const sniperView = new WebContentsView({
+      webPreferences: {
+        partition: partitionOf(slotId),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    sniperView.setBackgroundColor(VIEW_BACKGROUND);
+    sniperWin.contentView.addChildView(sniperView);
+
+    const syncSniperBounds = () => {
+      if (sniperWin.isDestroyed()) return;
+      const [w = 1160, h = 760] = sniperWin.getContentSize();
+      sniperView.setBounds({
+        x: 8,
+        y: 48,
+        width: Math.max(100, w - 16),
+        height: Math.max(100, h - 56),
+      });
+    };
+    syncSniperBounds();
+    sniperWin.on('resize', syncSniperBounds);
+
+    this.sniperWindows.set(slotId, sniperWin);
+    sniperWin.on('closed', () => {
+      if (this.sniperWindows.get(slotId) === sniperWin) this.sniperWindows.delete(slotId);
+      const viewWc = sniperView.webContents;
+      if (!viewWc.isDestroyed()) {
+        (viewWc as { close?: (opts?: { waitForBeforeUnload?: boolean }) => void }).close?.({
+          waitForBeforeUnload: false,
+        });
+      }
+    });
+    sniperWin.webContents.on('console-message', (ev) => {
+      if (sniperWin.isDestroyed()) return;
+      if (ev.message === '__midgard:win:min') sniperWin.minimize();
+      else if (ev.message === '__midgard:win:max') {
+        if (sniperWin.isMaximized()) sniperWin.unmaximize();
+        else sniperWin.maximize();
+      } else if (ev.message === '__midgard:win:close') sniperWin.close();
+    });
+
+    const logoSrc = getLogoDataUrl();
+    const titleHtml = escapeHtml(`${slot.name} · Rotom Sniper`);
+    const barHtml = `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#0A0A0A;color:#fff;font-family:system-ui,-apple-system,sans-serif;overflow:hidden;user-select:none}.bar{height:48px;padding:8px 8px 8px 11px;display:flex;align-items:center;justify-content:space-between;-webkit-app-region:drag}.left{display:flex;align-items:center;gap:10px;min-width:0}.left img{height:18px;width:auto;object-fit:contain}.title{font-size:12px;font-weight:500;color:rgba(255,255,255,.72);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.actions{display:flex;align-items:center;gap:6px;-webkit-app-region:no-drag}button{width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:rgba(255,255,255,.6);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s,color .15s}button:hover{background:rgba(255,255,255,.06);color:#fff}button.close:hover{color:#fb7185}button:active{transform:scale(.95)}</style></head><body><div class="bar"><div class="left">${logoSrc ? `<img src="${logoSrc}" alt="Midgard">` : ''}<span class="title">${titleHtml}</span></div><div class="actions"><button type="button" onclick="console.log('__midgard:win:min')" aria-label="Minimizar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><button type="button" onclick="console.log('__midgard:win:max')" aria-label="Maximizar"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="2"/></svg></button><button type="button" class="close" onclick="console.log('__midgard:win:close')" aria-label="Fechar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div></div></body></html>`;
+    await sniperWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(barHtml)}`);
+    await sniperView.webContents.loadURL(`chrome-extension://${extId}/cockpit.html`);
+    return { ok: true };
+  }
+
+  private scheduleEcoModeSnapshot(id: string, rt: RuntimeEntry): void {
+    const slot = this.getSlot(id);
+    if (!slot || slot.ecoMode === 'normal') return;
+    rt.ecoModeSnapPending = true;
+    if (rt.ecoModeSnapTimer) clearTimeout(rt.ecoModeSnapTimer);
+    this.refresh();
+    rt.ecoModeSnapTimer = setTimeout(() => {
+      delete rt.ecoModeSnapTimer;
+      void (async () => {
+        const latestSlot = this.getSlot(id);
+        if (this.runtimes.get(id) !== rt || !latestSlot || latestSlot.ecoMode === 'normal') {
+          rt.ecoModeSnapPending = false;
+          return;
+        }
+        if (rt.visible && !rt.loading && isRuntimeGeometrySettled(rt)) {
+          await this.captureViewImage(id, rt, true, 'live');
+        }
+        if (this.runtimes.get(id) !== rt) return;
+        rt.ecoModeSnapPending = false;
+        if (this.hostVisible && this.rects.get(id)?.ecoPaused) {
+          this.refresh();
+        } else if (this.hostVisible && this.rects.size === 0) {
+          void this.refreshEcoSnapshots(new Set([id]));
+        }
+      })();
+    }, ECO_MODE_SNAPSHOT_COOLDOWN_MS);
+  }
+
+  syncUltraMode(id?: string): void {
+    const ids = id ? [id] : [...this.runtimes.keys()];
+    let cleared = false;
+    for (const one of ids) {
+      const rt = this.runtimes.get(one);
+      const slot = this.getSlot(one);
+      if (!rt || !slot) continue;
+      rt.snapW = 0;
+      rt.snapH = 0;
+      if (this.snapshots.delete(one)) {
+        this.snapshotChanges.set(one, null);
+        cleared = true;
+      }
+      if (slot.ecoMode === 'normal') {
+        rt.ecoModeSnapPending = false;
+        if (rt.ecoModeSnapTimer) {
+          clearTimeout(rt.ecoModeSnapTimer);
+          delete rt.ecoModeSnapTimer;
+        }
+      } else {
+        this.scheduleEcoModeSnapshot(one, rt);
+      }
+      const wc = this.liveWc(rt);
+      if (wc) wc.send('midgard:setGameEcoMode', slot.ecoMode);
+    }
+    if (cleared) this.emitSnapshots();
+  }
+
+  refreshEcoSnapshot(sender: WebContents): void {
+    const slotId = this.findSlotIdByWebContents(sender);
+    if (!slotId) return;
+    const rt = this.runtimes.get(slotId);
+    if (!rt) return;
+    this.scheduleEcoModeSnapshot(slotId, rt);
+  }
+
+  notifyGameReady(sender: WebContents): void {
+    const slotId = this.findSlotIdByWebContents(sender);
+    if (!slotId) return;
+    const rt = this.runtimes.get(slotId);
+    if (!rt?.warming || rt.loading) return;
+    this.startWarmupTimer(slotId, rt, GAME_READY_SETTLE_MS);
+  }
+
+  setOverviewActive(active: boolean): void {
+    if (this.overviewActive === active) return;
+    this.overviewActive = active;
+    for (const rt of this.runtimes.values()) {
+      const wc = this.liveWc(rt);
+      if (wc) wc.send('midgard:overviewActive', active);
+    }
+  }
+
+  getOverviewMap(): Record<string, SlotOverviewInfo> {
+    const out: Record<string, SlotOverviewInfo> = {};
+    for (const id of this.runtimes.keys()) {
+      const startedAt = this.startedAtMap.get(id);
+      const data = this.overviewData.get(id);
+      if (data || startedAt) {
+        out[id] = { ...(data ?? {}), ...(startedAt ? { startedAt } : {}) };
+      }
+    }
+    return out;
+  }
+
+  handleOverviewTelemetry(sender: WebContents, raw: unknown): void {
+    const slotId = this.findSlotIdByWebContents(sender);
+    if (!slotId || !raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const r = raw as Record<string, unknown>;
+    const rawSprite = typeof r.pokemonSprite === 'string' ? r.pokemonSprite : '';
+    const sprite =
+      rawSprite.startsWith('https://pokeidle.io/') && rawSprite.length <= 256
+        ? rawSprite
+        : (rawSprite.startsWith('data:image/png;base64,') ||
+              rawSprite.startsWith('data:image/webp;base64,')) &&
+            rawSprite.length <= 32_000
+          ? rawSprite
+          : undefined;
+    const next: SlotOverviewInfo = {
+      pokemonName: typeof r.pokemonName === 'string' ? r.pokemonName.trim().slice(0, 48) : undefined,
+      pokemonLevel:
+        typeof r.pokemonLevel === 'number' && Number.isFinite(r.pokemonLevel) && r.pokemonLevel > 0
+          ? Math.round(r.pokemonLevel)
+          : undefined,
+      pokemonSprite: sprite,
+      trainerLevel:
+        typeof r.trainerLevel === 'number' && Number.isFinite(r.trainerLevel)
+          ? Math.max(1, Math.round(r.trainerLevel))
+          : undefined,
+      xpPercent:
+        typeof r.xpPercent === 'number' && Number.isFinite(r.xpPercent)
+          ? Math.min(100, Math.max(0, Math.round(r.xpPercent)))
+          : undefined,
+      xpPerHour: typeof r.xpPerHour === 'string' ? r.xpPerHour.trim().slice(0, 28) : undefined,
+      goldPerHour: typeof r.goldPerHour === 'string' ? r.goldPerHour.trim().slice(0, 28) : undefined,
+      startedAt: this.startedAtMap.get(slotId) ?? Date.now(),
+    };
+    const prev = this.overviewData.get(slotId);
+    if (
+      prev &&
+      prev.pokemonName === next.pokemonName &&
+      prev.pokemonLevel === next.pokemonLevel &&
+      prev.pokemonSprite === next.pokemonSprite &&
+      prev.trainerLevel === next.trainerLevel &&
+      prev.xpPercent === next.xpPercent &&
+      prev.xpPerHour === next.xpPerHour &&
+      prev.goldPerHour === next.goldPerHour
+    ) {
+      return;
+    }
+    this.overviewData.set(slotId, next);
+    this.onChange();
+  }
+
   private getEffectiveZoom(slot: Slot): number {
     return this.getViewMode() === 'focus' ? slot.focusZoomFactor || 1 : slot.zoomFactor || 1;
   }
@@ -1158,6 +1464,14 @@ export class Slots {
       rt.ecoCssKey = null;
       if (key) void wc.removeInsertedCSS(key).catch(() => {});
     }
+
+    if (cssActive !== rt.ecoAnimsPaused && typeof wc.executeJavaScript === 'function') {
+      rt.ecoAnimsPaused = cssActive;
+      const script = cssActive
+        ? `document.getAnimations?.().forEach((a) => { if (a.playState === 'running') a.pause(); });`
+        : `document.getAnimations?.().forEach((a) => { if (a.playState === 'paused') a.play(); });`;
+      void wc.executeJavaScript(script, true).catch(() => {});
+    }
   }
 
   private startWarmupTimer(id: string, rt: RuntimeEntry, ms = WARMUP_MS): void {
@@ -1186,7 +1500,19 @@ export class Slots {
           : ECO_RAF_HIDDEN_INTERVAL_MS;
       rt.view.webContents.setBackgroundThrottling(shouldThrottle);
       this.syncEcoPageOptimizations(one, rt, rafIntervalMs, shouldThrottle && !rt.visible);
-      if (slot.ecoMode === 'eco') this.scheduleFirstPreview(one, rt);
+      if (slot.ecoMode !== 'normal') {
+        this.scheduleFirstPreview(one, rt);
+        if (
+          this.hostVisible &&
+          this.rects.size === 0 &&
+          !rt.loading &&
+          !rt.warming &&
+          !rt.ecoModeSnapPending &&
+          !this.snapshots.has(one)
+        ) {
+          void this.refreshEcoSnapshots(new Set([one]));
+        }
+      }
       this.applyMute(one);
     }
   }
@@ -1206,8 +1532,9 @@ export class Slots {
       !rt.visible ||
       rt.loading ||
       rt.previewTimer ||
+      rt.ecoModeSnapPending ||
       this.snapshots.has(id) ||
-      this.getSlot(id)?.ecoMode !== 'eco'
+      this.getSlot(id)?.ecoMode === 'normal'
     )
       return;
     rt.previewTimer = setTimeout(() => {
@@ -1220,7 +1547,7 @@ export class Slots {
         !rt.loading &&
         isRuntimeGeometrySettled(rt) &&
         !this.snapshots.has(id) &&
-        this.getSlot(id)?.ecoMode === 'eco'
+        this.getSlot(id)?.ecoMode !== 'normal'
       ) {
         void this.captureViewImage(id, rt, true, 'preview');
       }
@@ -1282,15 +1609,26 @@ export class Slots {
       if (Math.abs(dipW - bounds.width) > 4 || Math.abs(dipH - bounds.height) > 4) {
         return false;
       }
-      const dataUrl = `data:image/png;base64,${img.toPNG().toString('base64')}`;
       if (this.runtimes.get(id) === rt) {
+        const bitmap = typeof img.toBitmap === 'function' ? img.toBitmap() : undefined;
+        const sameFrame =
+          bitmap !== undefined &&
+          rt.snapW === bounds.width &&
+          rt.snapH === bounds.height &&
+          rt.snapBitmap !== undefined &&
+          this.snapshots.has(id) &&
+          Buffer.compare(rt.snapBitmap, bitmap) === 0;
         rt.snapW = bounds.width;
         rt.snapH = bounds.height;
-        if (this.snapshots.get(id) !== dataUrl) {
-          this.snapshots.set(id, dataUrl);
-          this.snapshotChanges.set(id, dataUrl);
+        if (!sameFrame) {
+          rt.snapBitmap = bitmap;
+          const dataUrl = `data:image/png;base64,${img.toPNG().toString('base64')}`;
+          if (this.snapshots.get(id) !== dataUrl) {
+            this.snapshots.set(id, dataUrl);
+            this.snapshotChanges.set(id, dataUrl);
+          }
+          if (emit) this.emitSnapshots();
         }
-        if (emit) this.emitSnapshots();
         const rect = this.rects.get(id);
         if (
           this.hostVisible &&
@@ -1311,7 +1649,10 @@ export class Slots {
 
   private syncEcoTimer(): void {
     const hasPausedEco =
-      this.hostVisible && [...this.rects.values()].some((r) => r.ecoPaused && this.runtimes.has(r.id));
+      this.hostVisible &&
+      (this.rects.size > 0
+        ? [...this.rects.values()].some((r) => r.ecoPaused && this.runtimes.has(r.id))
+        : [...this.runtimes.keys()].some((id) => this.getSlot(id)?.ecoMode !== 'normal'));
     if (!hasPausedEco) {
       if (this.ecoTimer) {
         clearInterval(this.ecoTimer);
@@ -1335,6 +1676,7 @@ export class Slots {
         rt &&
         !rt.loading &&
         !rt.warming &&
+        !rt.ecoModeSnapPending &&
         (!this.snapshots.has(id) || Math.abs(r.width - rt.snapW) > 8 || Math.abs(r.height - rt.snapH) > 8)
       ) {
         stale.add(id);
@@ -1379,6 +1721,26 @@ export class Slots {
     const generation = this.restoreGeneration;
     let updated = false;
     try {
+      if (this.rects.size === 0) {
+        const bgIds = [...this.runtimes.keys()].filter((id) => !onlyIds || onlyIds.has(id));
+        for (const id of bgIds) {
+          if (!this.hostVisible || generation !== this.restoreGeneration || this.rects.size > 0) break;
+          const rt = this.runtimes.get(id);
+          const slot = this.getSlot(id);
+          if (
+            !rt ||
+            !slot ||
+            slot.ecoMode === 'normal' ||
+            rt.loading ||
+            rt.warming ||
+            rt.ecoModeSnapPending
+          ) {
+            continue;
+          }
+          if (await this.captureViewImage(id, rt, false, 'hidden')) updated = true;
+        }
+        return;
+      }
       const entries = [...this.rects.entries()].filter(
         ([id, r]) => r.ecoPaused && (!onlyIds || onlyIds.has(id)),
       );
@@ -1387,7 +1749,7 @@ export class Slots {
         const rt = this.runtimes.get(id);
         const current = this.rects.get(id);
         const wc = this.liveWc(rt);
-        if (!rt || !current?.ecoPaused || rt.loading || rt.warming || !wc) continue;
+        if (!rt || !current?.ecoPaused || rt.loading || rt.warming || rt.ecoModeSnapPending || !wc) continue;
 
         const stillCurrent = () =>
           generation === this.restoreGeneration && this.runtimes.get(id) === rt && Boolean(this.liveWc(rt));
@@ -1504,7 +1866,7 @@ export class Slots {
       if (
         rt.visible &&
         Date.now() - rt.visibleSince >= VISIBLE_SETTLE_MS &&
-        this.getSlot(id)?.ecoMode === 'eco' &&
+        this.getSlot(id)?.ecoMode !== 'normal' &&
         isRuntimeGeometrySettled(rt)
       ) {
         void this.captureViewImage(id, rt, true, 'minimize');
@@ -1563,12 +1925,21 @@ export class Slots {
   }
 
   private pauseView(id: string, rt: RuntimeEntry): void {
-    const pending = isRuntimeViewSettled(rt) ? this.captureViewImage(id, rt, true, 'hidden') : null;
+    const pending =
+      !rt.ecoModeSnapPending && isRuntimeViewSettled(rt)
+        ? this.captureViewImage(id, rt, true, 'hidden')
+        : null;
     rt.view.setVisible(false);
     this.applyEco(id);
     if (pending) {
       void pending.then((ok) => {
-        if (!ok && this.runtimes.get(id) === rt && this.rects.get(id)?.ecoPaused && !this.snapshots.has(id)) {
+        if (
+          !ok &&
+          !rt.ecoModeSnapPending &&
+          this.runtimes.get(id) === rt &&
+          this.rects.get(id)?.ecoPaused &&
+          !this.snapshots.has(id)
+        ) {
           this.scheduleEcoRefresh();
         }
       });
@@ -1578,7 +1949,7 @@ export class Slots {
   refresh(restoring = false): void {
     for (const [id, rt] of this.runtimes) {
       const rect = this.hostVisible ? this.rects.get(id) : undefined;
-      const shouldPauseEco = Boolean(rect?.ecoPaused && !rt.warming);
+      const shouldPauseEco = Boolean(rect?.ecoPaused && !rt.warming && !rt.ecoModeSnapPending);
       if (rect) {
         this.syncViewBounds(rt, rect);
         this.applyZoom(id);
@@ -1588,7 +1959,7 @@ export class Slots {
           rt.visible = true;
           rt.visibleSince = Date.now();
           this.applyEco(id);
-          if (restoring && this.snapshots.has(id) && this.getSlot(id)?.ecoMode === 'eco') {
+          if (restoring && this.snapshots.has(id) && this.getSlot(id)?.ecoMode !== 'normal') {
             void this.revealAfterRestore(id, rt);
           } else {
             rt.view.setVisible(true);

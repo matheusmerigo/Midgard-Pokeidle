@@ -234,6 +234,65 @@ test('Store: partial settings backup preserves existing enabled scripts and exte
   }
 });
 
+test('Store: a full import disables automation scripts and extensions but a settings-only import keeps local choices', (t) => {
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new Store(dir);
+  assert.equal(store.get().settings.autoReloadMinutes, 180);
+  const incoming = store.validateBackup({
+    slots: [
+      {
+        id: 'a',
+        running: true,
+        extensions: [{ id: 'e1', name: 'Ext', path: 'C:/ext', enabled: true }],
+      },
+    ],
+  });
+  assert.equal(incoming.slots[0].extensions?.[0]?.enabled, false);
+  store.applyBackup(incoming);
+  store.updateMemory((cfg) => {
+    if (cfg.slots[0].extensions?.[0]) cfg.slots[0].extensions[0].enabled = true;
+  });
+  store.applyBackup(store.validateBackup({ settings: { autoReloadMinutes: 240 } }));
+  const reloaded = new Store(dir).get();
+  assert.equal(reloaded.slots[0].extensions?.[0]?.enabled, true);
+  assert.equal(reloaded.settings.autoReloadMinutes, 240);
+});
+
+test('Store: malformed JSON objects cannot replace a working backup on sync or async saves', async (t) => {
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'midgard-config.json');
+  const backup = JSON.stringify({ slots: [{ id: 'a', name: 'Account' }] });
+  fs.writeFileSync(`${file}.bak`, backup);
+  for (const malformed of [
+    {},
+    { slots: [null] },
+    { slots: [], groups: 'invalid' },
+    { slots: [], settings: [] },
+  ]) {
+    fs.writeFileSync(file, JSON.stringify(malformed));
+    const store = new Store(dir);
+    assert.equal(store.get().slots[0].id, 'a');
+    store.update((cfg) => {
+      cfg.settings.muteAll = true;
+    });
+    store.flushSync(true);
+    assert.equal(fs.readFileSync(`${file}.bak`, 'utf8'), backup);
+  }
+  fs.writeFileSync(file, '{}');
+  const store = new Store(dir);
+  store.update((cfg) => {
+    cfg.settings.muteAll = true;
+  });
+  const internal = store as unknown as { writeAsync(): void; writeQueue: Promise<void> };
+  internal.writeAsync();
+  await internal.writeQueue;
+  store.flushSync(true);
+  assert.equal(fs.readFileSync(`${file}.bak`, 'utf8'), backup);
+  assert.equal(new Store(dir).get().slots[0].id, 'a');
+});
+
 test('Store: legacy proxy slot is forced to running=false on load/import', () => {
   const dir = makeTempDir();
   try {
@@ -353,6 +412,44 @@ test('Store: falls back to .bak when primary config is corrupted and sets schema
       slots: [],
     });
     assert.equal(preserved.schemaVersion, 99);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store: rejects empty {} and empty-groups JSON without overwriting .bak', () => {
+  const dir = makeTempDir();
+  try {
+    const store1 = new Store(dir);
+    store1.update((cfg) => {
+      cfg.settings.memoryGuardMB = 512;
+    });
+    store1.flushSync(true);
+    store1.update((cfg) => {
+      cfg.settings.memoryGuardMB = 640;
+    });
+    store1.flushSync(true);
+
+    // Writing {} or {"slots": []} on disk must fall back to .bak instead of wiping config.
+    for (const invalidJson of ['{}', '{"slots":[]}']) {
+      fs.writeFileSync(path.join(dir, 'midgard-config.json'), invalidJson, 'utf8');
+      const recovered = new Store(dir);
+      assert.equal(recovered.get().settings.memoryGuardMB, 512);
+    }
+
+    const imported = store1.validateBackup({
+      groups: [{ id: 'g1', name: 'Grupo 1' }],
+      slots: [
+        {
+          id: 's1',
+          groupId: 'g1',
+          name: 'Conta 1',
+          url: 'https://pokeidle.io/app',
+          running: true,
+        },
+      ],
+    });
+    assert.equal(imported.slots[0]?.name, 'Conta 1');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

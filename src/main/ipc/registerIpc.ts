@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, type BrowserWindow, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
 import type { TrayAction } from '../../preload/tray';
 import { isGridPreset } from '../../shared/grid';
 import {
@@ -23,6 +23,7 @@ import {
 } from '../../shared/types';
 import {
   installChromeWebStoreExtension,
+  readExtensionMeta,
   readManifestName,
   searchChromeWebStore,
 } from '../extensions/extensions';
@@ -66,6 +67,7 @@ export interface IpcContext {
   pushState: (immediate?: boolean) => void;
   syncEcoIdleTimer: () => void;
   syncCacheTrimTimer: () => void;
+  syncAutoReloadTimer: () => void;
   applyLoginItem: () => void;
   clearMemoryGuardState: (id: string) => void;
   clearAllMemoryGuardState: () => void;
@@ -94,7 +96,7 @@ export function registerIpc(ctx: IpcContext): void {
     if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return;
     const store = ctx.getStore();
     const p = rawPatch as Record<string, unknown>;
-    const validPages: NavPage[] = ['overview', 'workspace', 'accounts', 'settings'];
+    const validPages: NavPage[] = ['overview', 'workspace', 'accounts', 'streams', 'settings'];
     const validModes: ViewMode[] = ['focus', 'grid'];
     const patch: Partial<{
       activePage: NavPage;
@@ -136,6 +138,9 @@ export function registerIpc(ctx: IpcContext): void {
     };
     if (persists) store.update(applyPatch);
     else store.updateMemory(applyPatch);
+    if (patch.activePage) {
+      ctx.getSlots()?.setOverviewActive(patch.activePage === 'overview');
+    }
     ctx.syncEcoIdleTimer();
     ctx.pushState(true);
   });
@@ -147,6 +152,33 @@ export function registerIpc(ctx: IpcContext): void {
   ipcMain.on('midgard:slotInteraction', (event) => {
     ctx.getSlots()?.notifyInteractionByWebContents(event.sender);
     ctx.syncEcoIdleTimer();
+  });
+
+  ipcMain.on('midgard:rebuyReady', (event) => {
+    if (event.senderFrame && event.senderFrame === event.sender.mainFrame)
+      ctx.getSlots()?.rebuyReady(event.sender);
+  });
+
+  ipcMain.on('midgard:overviewTelemetry', (event, data) => {
+    if (event.senderFrame && event.senderFrame === event.sender.mainFrame) {
+      ctx.getSlots()?.handleOverviewTelemetry(event.sender, data);
+    }
+  });
+
+  ipcMain.on('midgard:gameEcoSynced', (event) => {
+    if (event.senderFrame && event.senderFrame === event.sender.mainFrame) {
+      ctx.getSlots()?.refreshEcoSnapshot(event.sender);
+    }
+  });
+
+  ipcMain.on('midgard:gameReady', (event) => {
+    if (event.senderFrame && event.senderFrame === event.sender.mainFrame) {
+      ctx.getSlots()?.notifyGameReady(event.sender);
+    }
+  });
+
+  handleUiIpc('midgard:openRotomSniper', async (_e, slotId: string) => {
+    return (await ctx.getSlots()?.openRotomSniper(slotId)) ?? { ok: false, reason: 'not-ready' };
   });
 
   // [Groups & Slots]
@@ -280,6 +312,7 @@ export function registerIpc(ctx: IpcContext): void {
       });
       if (patch.ecoMode) {
         slots?.applyEco(id);
+        slots?.syncUltraMode(id);
         ctx.syncEcoIdleTimer();
       }
       if (
@@ -336,6 +369,16 @@ export function registerIpc(ctx: IpcContext): void {
       const msg = err instanceof Error ? err.message : 'Falha ao instalar extensão.';
       return { error: msg };
     }
+  });
+
+  handleUiIpc('midgard:getExtensionsMeta', (_e, paths: unknown) => {
+    if (!Array.isArray(paths)) return {};
+    const out: Record<string, { name?: string; icon?: string; version?: string }> = {};
+    for (const raw of paths.slice(0, 32)) {
+      if (typeof raw !== 'string' || !raw.trim()) continue;
+      out[raw] = readExtensionMeta(raw);
+    }
+    return out;
   });
 
   handleUiIpc('midgard:pickScriptFile', async () => {
@@ -507,10 +550,11 @@ export function registerIpc(ctx: IpcContext): void {
     ctx.getStore().update((c) => {
       const s = c.slots.find((one) => one.id === id);
       if (!s) return;
-      s.ecoMode = s.ecoMode === 'normal' ? 'eco' : 'normal';
+      s.ecoMode = s.ecoMode === 'normal' ? 'eco' : s.ecoMode === 'eco' ? 'ultra' : 'normal';
       ctx.addLog('eco', s.name, `Modo alterado para ${s.ecoMode.toUpperCase()}`);
     });
     ctx.getSlots()?.applyEco(id);
+    ctx.getSlots()?.syncUltraMode(id);
     ctx.syncEcoIdleTimer();
     ctx.pushState(true);
   });
@@ -612,11 +656,19 @@ export function registerIpc(ctx: IpcContext): void {
     ) => {
       const slot = slotId && ctx.findSlot(slotId);
       const bounds = rect && normalizeLayoutBounds(rect.x, rect.y, rect.width, rect.height);
+      const slots = ctx.getSlots();
       if (!slot || !selection || !validSelection(slot, selection) || !bounds) {
-        ctx.getSlots()?.clearStreamHubView();
+        slots?.clearStreamHubView();
+        slots?.setConnectionsContext(false, null);
         return;
       }
-      ctx.getSlots()?.setStreamHubView(ctx.getConnectionsWindow(), slot.id, selection, bounds);
+      const targetWin =
+        BrowserWindow.fromWebContents(_e.sender) ?? ctx.getConnectionsWindow() ?? ctx.getMainWindow();
+      const visible = Boolean(
+        targetWin && !targetWin.isDestroyed() && targetWin.isVisible() && !targetWin.isMinimized(),
+      );
+      slots?.setConnectionsContext(visible, slot.id);
+      slots?.setStreamHubView(targetWin, slot.id, selection, bounds);
     },
     'both',
   );
@@ -665,6 +717,10 @@ export function registerIpc(ctx: IpcContext): void {
     async (_e, id: string) => {
       const slots = ctx.getSlots();
       if (!slots || !ctx.findSlot(id)) return;
+      const senderWin = BrowserWindow.fromWebContents(_e.sender) ?? ctx.getConnectionsWindow();
+      if (senderWin && !senderWin.isDestroyed()) {
+        slots.setConnectionsContext(senderWin.isVisible() && !senderWin.isMinimized(), id);
+      }
       await slots.refreshStreamAuth(id);
       ctx.pushState(true);
     },
@@ -684,6 +740,7 @@ export function registerIpc(ctx: IpcContext): void {
     slots?.applyMute();
     slots?.syncReconnectTimer();
     ctx.syncCacheTrimTimer();
+    ctx.syncAutoReloadTimer();
     ctx.applyLoginItem();
     if (patch.twitchChannels !== undefined || patch.kickChannels !== undefined) {
       slots?.syncAllStreams();
@@ -752,6 +809,7 @@ export function registerIpc(ctx: IpcContext): void {
       }
       ctx.applyLoginItem();
       ctx.syncCacheTrimTimer();
+      ctx.syncAutoReloadTimer();
       slots.syncReconnectTimer();
       const runningIds = store
         .get()
@@ -813,11 +871,17 @@ export function registerIpc(ctx: IpcContext): void {
       return;
     }
     if (action === 'toggle-eco-all') {
-      const nextEco = store.get().slots.every((s) => s.ecoMode === 'eco') ? 'normal' : 'eco';
+      const allSlots = store.get().slots;
+      const nextEco: EcoMode = allSlots.every((s) => s.ecoMode === 'ultra')
+        ? 'normal'
+        : allSlots.every((s) => s.ecoMode === 'eco')
+          ? 'ultra'
+          : 'eco';
       store.update((c) => {
         for (const s of c.slots) s.ecoMode = nextEco;
       });
       slots.applyEco();
+      slots.syncUltraMode();
       ctx.syncEcoIdleTimer();
       ctx.pushState(true);
       return;

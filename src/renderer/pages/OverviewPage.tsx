@@ -7,24 +7,36 @@ function TotalMetricValue({ kind }: { kind: 'ram' | 'cpu' }) {
   return <>{kind === 'ram' ? metrics.totalMemoryMB : metrics.totalCpu.toFixed(1)}</>;
 }
 
-function SlotMetricSubtitle({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
+function SlotFooterMetrics({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
   const slotMetric = useSlotMetrics(slotId) ?? fallback;
-  return <>{`${slotMetric.memoryMB} MB · ${slotMetric.cpuPercent.toFixed(1)}% CPU`}</>;
+  return (
+    <>
+      <span className="inline-flex items-center gap-1">
+        <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <span>{slotMetric.cpuPercent.toFixed(1)}%</span>
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <Icon icon="solar:server-square-bold-duotone" className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+        <span>{slotMetric.memoryMB} MB</span>
+      </span>
+    </>
+  );
+}
+
+function formatSessionDuration(startedAt?: number): string {
+  if (!startedAt) return '—';
+  const mins = Math.max(0, Math.floor((Date.now() - startedAt) / 60_000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h}h ${String(m).padStart(2, '0')}min`;
 }
 
 interface OverviewPageProps {
   snapshot: AppSnapshot;
   onOpenAccount: (slotId: string) => void;
-  onAddAccount: () => void;
-  onGoToAccounts: () => void;
 }
 
-function formatTime(ts: number): string {
-  const d = new Date(ts);
-  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-}
-
-export function OverviewPage({ snapshot, onOpenAccount, onAddAccount, onGoToAccounts }: OverviewPageProps) {
+export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
   const totalSlots = snapshot.slots.length;
   const onlineSlots = snapshot.slots.filter((s) => Boolean(snapshot.runtime[s.id]));
   const offlineCount = totalSlots - onlineSlots.length;
@@ -68,7 +80,7 @@ export function OverviewPage({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
         </div>
 
         <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center">
-          <div className="w-full grid grid-cols-3 gap-4">
+          <div className="w-full grid grid-cols-2 gap-4">
             <div className="flex flex-col items-center text-center">
               <span className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5">
                 <Icon icon="solar:server-square-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
@@ -91,102 +103,109 @@ export function OverviewPage({ snapshot, onOpenAccount, onAddAccount, onGoToAcco
                 </span>
               </div>
             </div>
-            <div className="flex flex-col items-center text-center">
-              <span className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5">
-                <Icon icon="solar:globe-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-              </span>
-              <div className="text-xl font-semibold text-white">{onlineSlots.length}</div>
-            </div>
           </div>
         </div>
       </div>
 
-      {/* Main Grid: Accounts + Activity Log */}
-      <div className="h-[304px] max-h-[calc(100%-108px)] min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-2 items-stretch">
-        {/* Accounts list */}
-        <div className="min-h-0 rounded-md bg-[#141414] border border-white/[0.06] p-4 flex flex-col">
-          <div
-            className={`flex items-center justify-between h-8 mb-3 shrink-0 ${snapshot.slots.length > 4 ? 'pr-1' : ''}`}
-          >
-            <div className="flex items-center gap-2 text-sm font-medium text-white">
-              <Icon icon="solar:users-group-rounded-bold-duotone" className="w-4 h-4 text-white/70" />
-              Contas
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button type="button" onClick={onAddAccount} className="mg-btn-icon">
-                <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-              </button>
-              <button type="button" onClick={onGoToAccounts} className="mg-btn-icon">
-                <Icon icon="solar:tuning-2-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
-              </button>
-            </div>
+      {/* Accounts 4-column Grid */}
+      <div className="flex-1 min-h-0 rounded-md bg-[#141414] border border-white/[0.06] p-4 flex flex-col">
+        {snapshot.slots.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center text-xs text-white/40">
+            Nenhuma conta cadastrada ainda.
           </div>
-
-          {snapshot.slots.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-xs text-white/40">
-              Nenhuma conta cadastrada ainda.
-            </div>
-          ) : (
-            <div
-              className={`flex-1 min-h-0 space-y-1.5 overflow-y-auto ${snapshot.slots.length > 4 ? 'pr-1' : ''}`}
-            >
-              {snapshot.slots.map((slot) => {
-                const rt = snapshot.runtime[slot.id];
-                const running = Boolean(rt);
-                return (
-                  <button
-                    key={slot.id}
-                    type="button"
-                    onClick={() => onOpenAccount(slot.id)}
-                    className="w-full h-[52px] shrink-0 text-left rounded-md bg-[#0A0A0A]/70 hover:bg-[#0A0A0A] border border-white/[0.05] px-3 flex items-center justify-between transition-colors cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-white truncate">{slot.name}</div>
-                      <div className="text-[11px] text-white/40 truncate">
-                        {running && rt ? <SlotMetricSubtitle slotId={slot.id} fallback={rt} /> : slot.url}
-                      </div>
-                    </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 overflow-y-auto pr-0.5 content-start">
+            {snapshot.slots.map((slot) => {
+              const rt = snapshot.runtime[slot.id];
+              const running = Boolean(rt);
+              const info = snapshot.overview?.[slot.id];
+              const xpPct = info?.xpPercent ?? 0;
+              return (
+                <button
+                  key={slot.id}
+                  type="button"
+                  onClick={() => onOpenAccount(slot.id)}
+                  className="rounded-md bg-[#0A0A0A]/80 hover:bg-[#0A0A0A] border border-white/[0.06] hover:border-white/[0.14] p-3 flex flex-col gap-2.5 text-left transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
                     <span
                       className={`h-2 w-2 rounded-full shrink-0 ${
                         running ? 'bg-emerald-400' : 'bg-white/25'
                       }`}
                     />
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Activity Log */}
-        <div className="min-h-0 rounded-md bg-[#141414] border border-white/[0.06] p-4 flex flex-col">
-          <div className="h-8 flex items-center gap-2 text-sm font-medium text-white mb-3 shrink-0">
-            <Icon icon="solar:history-bold-duotone" className="w-4 h-4 text-white/70" />
-            Log de atividades
-          </div>
-          {snapshot.logs.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-xs text-white/40">
-              Sem eventos recentes.
-            </div>
-          ) : (
-            <div className="flex-1 min-h-0 divide-y divide-white/[0.04] overflow-y-auto pr-1">
-              {snapshot.logs.slice(0, 20).map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between text-xs py-2 first:pt-0 last:pb-0"
-                >
-                  <div className="min-w-0 pr-2">
-                    <span className="font-medium text-white">{item.slotName}</span>{' '}
-                    <span className="text-white/50">· {item.message}</span>
+                    <span className="text-xs font-semibold text-white truncate">{slot.name}</span>
                   </div>
-                  <span className="shrink-0 text-[11px] text-white/35 tabular-nums">
-                    {formatTime(item.timestamp)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+
+                  <div className="h-24 rounded-md bg-[#141414] border border-white/[0.05] flex items-center justify-center overflow-hidden">
+                    {running && info?.pokemonSprite ? (
+                      <img
+                        src={info.pokemonSprite}
+                        alt={info.pokemonName ?? ''}
+                        className="h-16 w-16 object-contain [image-rendering:pixelated]"
+                      />
+                    ) : (
+                      <Icon
+                        icon={running ? 'solar:layers-bold-duotone' : 'solar:power-bold-duotone'}
+                        className={`w-7 h-7 ${running ? 'text-white/20' : 'text-white/15'}`}
+                      />
+                    )}
+                  </div>
+
+                  <div className="text-[11px] font-medium text-white/80 truncate text-center">
+                    {running && info?.pokemonName
+                      ? info.pokemonLevel
+                        ? `${info.pokemonName} · Nv ${info.pokemonLevel}`
+                        : info.pokemonName
+                      : '—'}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-center">
+                    <div className="rounded bg-[#141414] border border-white/[0.04] px-2 py-1">
+                      <div className="text-[11px] font-semibold text-white tabular-nums truncate">
+                        {running && info?.xpPerHour ? info.xpPerHour : '—'}
+                      </div>
+                      <div className="text-[10px] text-white/40">XP/h</div>
+                    </div>
+                    <div className="rounded bg-[#141414] border border-white/[0.04] px-2 py-1">
+                      <div className="text-[11px] font-semibold text-white tabular-nums truncate">
+                        {running && info?.goldPerHour ? info.goldPerHour : '—'}
+                      </div>
+                      <div className="text-[10px] text-white/40">Ouro/h</div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-white/60 tabular-nums">
+                      <span>{info?.trainerLevel ? `Nv ${info.trainerLevel}` : 'Nv —'}</span>
+                      <span>{info?.xpPercent !== undefined ? `${xpPct}%` : '—'}</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-amber-400 transition-all"
+                        style={{ width: `${running ? xpPct : 0}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-white/55 tabular-nums pt-0.5">
+                    <span className="inline-flex items-center gap-1">
+                      <Icon
+                        icon="solar:clock-circle-bold-duotone"
+                        className="w-3.5 h-3.5 text-white/45 shrink-0"
+                      />
+                      <span>{running ? formatSessionDuration(info?.startedAt) : 'Inativa'}</span>
+                    </span>
+                    {running && rt && (
+                      <div className="flex items-center gap-2.5">
+                        <SlotFooterMetrics slotId={slot.id} fallback={rt} />
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

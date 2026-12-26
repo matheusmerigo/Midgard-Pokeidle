@@ -123,6 +123,7 @@ export function AccountModal({
                 options={[
                   { value: 'normal', label: 'Normal (Sem throttle)' },
                   { value: 'eco', label: 'Eco (Economia inteligente)' },
+                  { value: 'ultra', label: 'Ultra Eco (Jogo + Midgard)' },
                 ]}
                 onChange={setEcoMode}
               />

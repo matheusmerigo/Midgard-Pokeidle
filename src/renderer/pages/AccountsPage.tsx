@@ -30,6 +30,7 @@ interface AccountsPageProps {
   onEditAccount: (slot: Slot) => void;
   onOpenStream: (slot: Slot) => void;
   onOpenExtensions: (slot: Slot) => void;
+  onOpenRebuy: (slot: Slot) => void;
   onOpenInWorkspace: (slotId: string) => void;
   onSelectGroup: (groupId: string) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
@@ -40,6 +41,7 @@ export function AccountsPage({
   onEditAccount,
   onOpenStream,
   onOpenExtensions,
+  onOpenRebuy,
   onOpenInWorkspace,
   onSelectGroup,
   onRequestConfirm,
@@ -303,7 +305,11 @@ export function AccountsPage({
                         <Icon
                           icon="solar:leaf-bold-duotone"
                           className={`w-[18px] h-[18px] ${
-                            slot.ecoMode === 'eco' ? 'text-emerald-400' : 'text-white/45'
+                            slot.ecoMode === 'ultra'
+                              ? 'text-amber-400'
+                              : slot.ecoMode === 'eco'
+                                ? 'text-emerald-400'
+                                : 'text-white/45'
                           }`}
                         />
                       </button>
@@ -414,6 +420,31 @@ export function AccountsPage({
                   className={`w-[18px] h-[18px] ${
                     menuSlot.extensions?.some((e) => e.enabled) || menuSlot.scripts?.some((s) => s.enabled)
                       ? 'text-amber-400'
+                      : 'text-white/45'
+                  }`}
+                />
+              </button>
+
+              <button
+                type="button"
+                aria-label={`Rotom Sniper de ${menuSlot.name}`}
+                onClick={() => {
+                  const target = menuSlot;
+                  setMenuSlotId(null);
+                  onOpenRebuy(target);
+                }}
+                className="mg-btn-icon h-10 w-10"
+              >
+                <Icon
+                  icon="solar:cart-large-2-bold-duotone"
+                  className={`w-[18px] h-[18px] ${
+                    (menuSlot.extensions ?? []).some(
+                      (e) =>
+                        e.enabled &&
+                        (e.path.includes('olccbpdjdkbfgondiiaicmlifhbcggmk') ||
+                          /rotom\s*sniper/i.test(e.name)),
+                    )
+                      ? 'text-sky-400'
                       : 'text-white/45'
                   }`}
                 />

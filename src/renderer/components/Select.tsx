@@ -88,7 +88,7 @@ export function Select<T extends string = string>({
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center gap-2 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#242424] text-white font-medium'
                     : 'text-white/70 hover:text-white hover:bg-[#1C1C1C]'

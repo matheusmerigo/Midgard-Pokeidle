@@ -44,6 +44,10 @@ export function sanitizeSettingsPatch(current: Settings, raw: unknown): Settings
       typeof patch.memoryGuardMB === 'number' && Number.isFinite(patch.memoryGuardMB)
         ? Math.min(16_384, Math.max(0, Math.round(patch.memoryGuardMB)))
         : current.memoryGuardMB,
+    autoReloadMinutes:
+      typeof patch.autoReloadMinutes === 'number' && Number.isFinite(patch.autoReloadMinutes)
+        ? Math.min(MAX_CACHE_CLEAN_MINUTES, Math.max(0, Math.round(patch.autoReloadMinutes)))
+        : current.autoReloadMinutes,
     autoCacheCleanMinutes:
       typeof patch.autoCacheCleanMinutes === 'number' && Number.isFinite(patch.autoCacheCleanMinutes)
         ? Math.min(MAX_CACHE_CLEAN_MINUTES, Math.max(0, Math.round(patch.autoCacheCleanMinutes)))
@@ -164,8 +168,7 @@ export function cleanUrl(raw: unknown): string | null {
 }
 
 export function cleanEcoMode(raw: unknown, fallback: EcoMode = 'eco'): EcoMode {
-  if (raw === 'normal' || raw === 'eco') return raw;
-  if (raw === 'ultra') return 'eco';
+  if (raw === 'normal' || raw === 'eco' || raw === 'ultra') return raw;
   return fallback;
 }
 
@@ -191,7 +194,8 @@ function defaultConfig(): AppConfig {
       autoReconnect: true,
       preventSleep: true,
       defaultEcoMode: 'eco',
-      memoryGuardMB: 0,
+      memoryGuardMB: 384,
+      autoReloadMinutes: 180,
       autoCacheCleanMinutes: 0,
       twitchChannels: [],
       kickChannels: [],
@@ -200,6 +204,32 @@ function defaultConfig(): AppConfig {
 }
 
 // [Config Store]
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Only complete on-disk configurations can replace a known-good recovery file.
+function parseStoredConfig(content: string): Partial<AppConfig> | null {
+  const value: unknown = JSON.parse(content);
+  if (!isRecord(value) || !Array.isArray(value.slots) || !value.slots.every(isRecord)) return null;
+  if (
+    value.groups !== undefined &&
+    (!Array.isArray(value.groups) || !value.groups.length || !value.groups.every(isRecord))
+  )
+    return null;
+  if (value.settings !== undefined && !isRecord(value.settings)) return null;
+  if (value.ui !== undefined && !isRecord(value.ui)) return null;
+  if (
+    value.slots.length === 0 &&
+    !Array.isArray(value.groups) &&
+    !isRecord(value.settings) &&
+    !isRecord(value.ui)
+  ) {
+    return null;
+  }
+  return value as Partial<AppConfig>;
+}
+
 function validateFlags(record: Record<string, unknown>, keys: string[]): void {
   for (const key of keys) {
     if (key in record && typeof record[key] !== 'boolean') {
@@ -221,7 +251,7 @@ export class Store {
     this.data = this.load();
   }
 
-  private sanitizeConfig(raw: Partial<AppConfig>, disableImportedCode = false): AppConfig {
+  private sanitizeConfig(raw: Partial<AppConfig>, disableImportedAutomation = false): AppConfig {
     const base = defaultConfig();
     const seenGroupIds = new Set<string>();
     const groups =
@@ -249,10 +279,10 @@ export class Store {
             if (seenSlotIds.has(id)) id = newId();
             seenSlotIds.add(id);
             const extensions = cleanExtensions(s.extensions).map((e) =>
-              disableImportedCode ? { ...e, enabled: false } : e,
+              disableImportedAutomation ? { ...e, enabled: false } : e,
             );
             const scripts = cleanScripts(s.scripts).map((sc) =>
-              disableImportedCode ? { ...sc, enabled: false } : sc,
+              disableImportedAutomation ? { ...sc, enabled: false } : sc,
             );
             const rawProxy = (s as unknown as Record<string, unknown>).proxy;
             const hadLegacyProxy = typeof rawProxy === 'string' && rawProxy.trim().length > 0;
@@ -302,8 +332,7 @@ export class Store {
     try {
       if (!fs.existsSync(this.filePath)) return;
       const content = fs.readFileSync(this.filePath, 'utf8');
-      const parsed = JSON.parse(content) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      if (!parseStoredConfig(content)) return;
       fs.writeFileSync(tmp, content, 'utf8');
       this.renameWithRetrySync(tmp, `${this.filePath}.bak`);
     } catch {
@@ -319,8 +348,7 @@ export class Store {
     const tmp = `${this.filePath}.${process.pid}.${targetRev}.bak.tmp`;
     try {
       const content = await fs.promises.readFile(this.filePath, 'utf8');
-      const parsed = JSON.parse(content) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      if (!parseStoredConfig(content)) return;
       await fs.promises.writeFile(tmp, content, 'utf8');
       if (targetRev > this.savedRevision) {
         this.renameWithRetrySync(tmp, `${this.filePath}.bak`);
@@ -372,8 +400,8 @@ export class Store {
     for (const candidate of [this.filePath, `${this.filePath}.bak`]) {
       try {
         if (!fs.existsSync(candidate)) continue;
-        const raw = JSON.parse(fs.readFileSync(candidate, 'utf8')) as Partial<AppConfig>;
-        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+        const raw = parseStoredConfig(fs.readFileSync(candidate, 'utf8'));
+        if (!raw) continue;
         return this.sanitizeConfig(raw);
       } catch {
         // Try backup file if primary config is corrupted.
@@ -452,7 +480,6 @@ export class Store {
         'preventSleep',
       ]);
     }
-    const disableImportedCode = hasSlots;
     const currentBounds = this.data.ui.windowBounds;
     return this.sanitizeConfig(
       {
@@ -464,7 +491,7 @@ export class Store {
           windowBounds: currentBounds,
         },
       },
-      disableImportedCode,
+      hasSlots,
     );
   }
 

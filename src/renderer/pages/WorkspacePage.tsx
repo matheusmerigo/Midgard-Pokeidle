@@ -32,6 +32,7 @@ interface WorkspacePageProps {
   onAddAccount: () => void;
   onOpenStream: (slot: Slot) => void;
   onOpenExtensions: (slot: Slot) => void;
+  onOpenRebuy: (slot: Slot) => void;
   onSetUi: (patch: Partial<AppSnapshot['ui']>) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
@@ -43,6 +44,7 @@ export function WorkspacePage({
   onAddAccount,
   onOpenStream,
   onOpenExtensions,
+  onOpenRebuy,
   onSetUi,
   onRequestConfirm,
 }: WorkspacePageProps) {
@@ -203,7 +205,7 @@ export function WorkspacePage({
       prevActiveIdRef.current === slot.id &&
       prevActiveIdRef.current !== (activeSlot?.id ?? null);
     const keepLive = isActive || graceSlotId === slot.id || switchingFromPrev;
-    const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !keepLive && !rt?.warming;
+    const ecoPaused = !focusMode && running && slot.ecoMode !== 'normal' && !keepLive && !rt?.warming;
     const snapUrl = ecoSnapshots[slot.id];
     const currentZoom = focusMode ? slot.focusZoomFactor || 1 : slot.zoomFactor || 1;
     const zoomKey = focusMode ? 'focusZoomFactor' : 'zoomFactor';
@@ -282,7 +284,13 @@ export function WorkspacePage({
             >
               <Icon
                 icon="solar:leaf-bold-duotone"
-                className={`w-3.5 h-3.5 ${slot.ecoMode === 'eco' ? 'text-emerald-400' : 'text-white/45'}`}
+                className={`w-3.5 h-3.5 ${
+                  slot.ecoMode === 'ultra'
+                    ? 'text-amber-400'
+                    : slot.ecoMode === 'eco'
+                      ? 'text-emerald-400'
+                      : 'text-white/45'
+                }`}
               />
             </button>
             <button
@@ -298,6 +306,25 @@ export function WorkspacePage({
                     : 'solar:unlink-bold-duotone'
                 }
                 className={`w-3.5 h-3.5 ${getConnectionsIconClass(slot.streams, snapshot.streamStatus[slot.id])}`}
+              />
+            </button>
+            <button
+              type="button"
+              aria-label={`Rotom Sniper de ${slot.name}`}
+              onClick={() => onOpenRebuy(slot)}
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Icon
+                icon="solar:cart-large-2-bold-duotone"
+                className={`w-[13px] h-[13px] ${
+                  (slot.extensions ?? []).some(
+                    (e) =>
+                      e.enabled &&
+                      (e.path.includes('olccbpdjdkbfgondiiaicmlifhbcggmk') || /rotom\s*sniper/i.test(e.name)),
+                  )
+                    ? 'text-sky-400'
+                    : 'text-white/45'
+                }`}
               />
             </button>
             <button
@@ -367,18 +394,15 @@ export function WorkspacePage({
           data-slot-stage={slot.id}
           data-running={running}
           data-eco-paused={ecoPaused ? '1' : '0'}
-          className="relative min-h-0 flex-1 bg-[#0A0A0A] rounded-[5px] flex items-center justify-center overflow-hidden"
+          className="relative min-h-0 flex-1 bg-[#0A0A0A] rounded-b-[5px] flex items-center justify-center overflow-hidden"
         >
-          {running && slot.ecoMode === 'eco' && snapUrl && (
+          {running && slot.ecoMode !== 'normal' && snapUrl && (
             <img
               src={snapUrl}
               alt={slot.name}
               draggable={false}
               className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none"
             />
-          )}
-          {ecoPaused && !snapUrl && (
-            <Icon icon="solar:play-bold-duotone" className="w-8 h-8 text-emerald-400" />
           )}
           {!running &&
             (slot.running ? (
