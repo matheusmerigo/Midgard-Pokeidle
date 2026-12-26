@@ -272,6 +272,9 @@ export function createMainWindow(ctx: MainWindowContext): void {
   }
 
   void (async () => {
+    await splash?.waitReady();
+    if (ctx.isQuitting()) return;
+
     splash?.setStage(50);
     await loadMainUi();
     if (ctx.isQuitting()) return;
@@ -279,9 +282,13 @@ export function createMainWindow(ctx: MainWindowContext): void {
     splash?.setStage(75);
     ctx.startSlotsStaggered(runningIds);
     updateHostVisibility();
+    ctx.pushState(true);
+    await new Promise((r) => setTimeout(r, 350));
+    if (ctx.isQuitting()) return;
 
     splash?.setStage(100);
-    ctx.pushState(true);
+    await new Promise((r) => setTimeout(r, 250));
+    if (ctx.isQuitting()) return;
 
     if (!win.isDestroyed()) {
       if (savedBounds?.maximized) win.maximize();

@@ -198,7 +198,11 @@ export function WorkspacePage({
     const running = Boolean(rt);
     const isMuted = slot.muted || snapshot.settings.muteAll;
     const isActive = activeSlot?.id === slot.id;
-    const keepLive = isActive || graceSlotId === slot.id;
+    const switchingFromPrev =
+      !focusMode &&
+      prevActiveIdRef.current === slot.id &&
+      prevActiveIdRef.current !== (activeSlot?.id ?? null);
+    const keepLive = isActive || graceSlotId === slot.id || switchingFromPrev;
     const ecoPaused = !focusMode && running && slot.ecoMode === 'eco' && !keepLive && !rt?.warming;
     const snapUrl = ecoSnapshots[slot.id];
     const currentZoom = focusMode ? slot.focusZoomFactor || 1 : slot.zoomFactor || 1;

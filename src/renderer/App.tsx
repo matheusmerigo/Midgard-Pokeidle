@@ -63,11 +63,7 @@ export function App() {
   }, []);
 
   if (!snapshot) {
-    return (
-      <div className="h-screen w-screen bg-[#0A0A0A] flex items-center justify-center text-xs text-white/50">
-        Carregando Midgard...
-      </div>
-    );
+    return <div className="h-screen w-screen bg-[#0A0A0A]" />;
   }
 
   const updateUi = (patch: Partial<AppSnapshot['ui']>) => {

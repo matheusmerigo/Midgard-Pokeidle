@@ -5,6 +5,7 @@ export type SplashStage = 25 | 50 | 75 | 100;
 
 // [Splash Window]
 export interface SplashController {
+  waitReady: () => Promise<void>;
   setStage: (stage: SplashStage) => void;
   close: () => void;
 }
@@ -99,13 +100,18 @@ export function createSplashWindow(
 
   let ready = false;
   let pendingStage: SplashStage | null = null;
+  let resolveShown: (() => void) | null = null;
+  const shownPromise = new Promise<void>((resolve) => {
+    resolveShown = resolve;
+    setTimeout(resolve, 1500);
+  });
   const applyStage = (stage: SplashStage) => {
     if (splash.isDestroyed() || splash.webContents.isDestroyed()) return;
     const js = `
       (() => {
         for (const s of [25, 50, 75, 100]) {
           const el = document.getElementById('s' + s);
-          if (el) el.classList.toggle('active', s === ${stage});
+          if (el) el.classList.toggle('active', s <= ${stage});
         }
       })();
     `;
@@ -122,10 +128,16 @@ export function createSplashWindow(
   });
   splash.once('ready-to-show', () => {
     if (!splash.isDestroyed()) splash.show();
+    resolveShown?.();
+    resolveShown = null;
   });
-  void splash.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+  void splash.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {
+    resolveShown?.();
+    resolveShown = null;
+  });
 
   return {
+    waitReady: () => shownPromise,
     setStage: (stage: SplashStage) => {
       if (!ready) {
         pendingStage = stage;
