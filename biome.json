@@ -5,12 +5,21 @@
       "src/**",
       "scripts/**",
       "tests/**",
+      "vite.config.mts",
       "!src/renderer/icons.ts",
       "!dist/**",
       "!dist-electron/**",
       "!release/**",
       "!node_modules/**"
     ]
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
   },
   "formatter": {
     "enabled": true,
@@ -32,7 +41,13 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "a11y": "off",
+      "a11y": {
+        "noAutofocus": "off",
+        "noLabelWithoutControl": "off",
+        "noStaticElementInteractions": "off",
+        "noSvgWithoutTitle": "off",
+        "useSemanticElements": "off"
+      },
       "style": {
         "noNonNullAssertion": "off"
       },
