@@ -29,9 +29,10 @@
 | Command | Purpose |
 | --- | --- |
 | `npm start` | Build `main` & `renderer` and launch Electron |
+| `npm run start:debug` | Launch Electron with local DevTools Protocol debugging on port `9223` |
 | `npm run dev` | Generate icons, build `main` process, and start Vite dev server |
 | `npm test` | Run native `node:test` regression suite |
-| `npm run test:layout` | Build the renderer and check grid, focus, pagination and native view bounds at five display scales in a desktop session |
+| `npm run test:layout` | Build the renderer and check active workspace bounds across resize and five display scales |
 | `npm run typecheck` | Run TypeScript type-checking (`tsconfig.json` and `tsconfig.main.json`) |
 | `npm run lint` | Run Biome lint & format check (`src/`, `scripts/`, `tests/`, `vite.config.mts`) |
 | `npm run format` | Auto-format and organize imports with Biome |

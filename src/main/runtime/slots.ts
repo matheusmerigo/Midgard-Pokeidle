@@ -459,7 +459,6 @@ export class Slots {
         typeof account[key] === 'number' && Number.isFinite(account[key])
           ? Math.max(0, Math.min(100, account[key] as number))
           : undefined;
-
       accounts.push({
         index,
         loading: account.loading === true,

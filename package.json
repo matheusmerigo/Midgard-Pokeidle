@@ -13,6 +13,7 @@
     "build": "npm run build:main && npm run build:renderer",
     "build:bytecode": "node scripts/build-bytecode.mjs",
     "start": "npm run build && electron .",
+    "start:debug": "npm run build && electron . --remote-debugging-port=9223",
     "test": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/test-loader.mjs --test tests/*.test.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "lint": "biome check src scripts tests vite.config.mts",

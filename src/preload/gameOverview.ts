@@ -74,6 +74,7 @@ function readGameAccount(doc: Document | null, index: number): SlotGameAccountIn
   const sub = card?.querySelector<HTMLElement>('.ativo-sub');
   const powerMatch = sub?.textContent?.match(/poder\s+([0-9.,]+)/i);
   const pokemonPower = powerMatch?.[1]?.slice(0, 16);
+  const typeElements = [...(sub?.querySelectorAll<HTMLElement>('.tipo') ?? [])].slice(0, 4);
   const rangeText = (selector: string) =>
     card?.querySelector<HTMLElement>(selector)?.textContent?.trim().slice(0, 40) || undefined;
   const trainerLevel = digits(doc.getElementById('tr-level')?.textContent);
@@ -93,7 +94,7 @@ function readGameAccount(doc: Document | null, index: number): SlotGameAccountIn
     pokemonName,
     pokemonLevel: Number.isSafeInteger(pokemonLevel) && (pokemonLevel ?? 0) > 0 ? pokemonLevel : undefined,
     pokemonSprite,
-    pokemonTypes: [...(sub?.querySelectorAll<HTMLElement>('.tipo') ?? [])]
+    pokemonTypes: typeElements
       .map((element) => element.textContent?.trim().slice(0, 12))
       .filter((value): value is string => Boolean(value))
       .slice(0, 4),

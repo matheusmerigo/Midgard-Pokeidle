@@ -1,11 +1,29 @@
 import { Icon } from '@iconify/react';
 import bannerUrl from '../../../assets/banner.png';
+import pokeidleGoldIconUrl from '../../../assets/pokeidle-gold.png';
+import { formatCompactMetric } from '../../shared/formatCompact';
 import type { AppSnapshot, Slot, SlotGameAccountInfo, SlotRuntime } from '../../shared/types';
 import { useTotalMetrics } from '../state/metricsStore';
 
 function TotalMetricValue({ kind }: { kind: 'ram' | 'cpu' }) {
   const metrics = useTotalMetrics();
   return <>{kind === 'ram' ? metrics.totalMemoryMB : metrics.totalCpu.toFixed(1)}</>;
+}
+
+function PokeIdleXpIcon() {
+  return (
+    <span
+      aria-label="XP por hora"
+      role="img"
+      className="inline-flex h-3.5 min-w-5 items-center justify-center rounded-[3px] bg-[#429de0] px-1 text-[8px] font-extrabold leading-none text-white shadow-[inset_0_1px_0_#ffffff66]"
+    >
+      XP
+    </span>
+  );
+}
+
+function PokeIdleGoldIcon() {
+  return <img src={pokeidleGoldIconUrl} alt="Ouro por hora" className="h-3.5 w-3.5 object-contain" />;
 }
 
 interface OverviewPageProps {
@@ -22,19 +40,142 @@ interface OverviewAccountCardProps {
 }
 
 function compactPokemonXp(value?: string): string {
-  if (!value) return '—';
-  return value
-    .replace(/[\d][\d.,]*/g, (raw) => {
-      const parsed = Number(raw.replace(/\D/g, ''));
-      if (!Number.isFinite(parsed)) return raw;
-      return new Intl.NumberFormat('pt-BR', {
-        notation: 'compact',
-        compactDisplay: 'short',
-        maximumFractionDigits: 1,
-      }).format(parsed);
-    })
+  return formatCompactMetric(value)
     .replace(/\s*xp\s*$/i, '')
     .trim();
+}
+
+const POKEMON_TYPE_COLORS: Record<string, string> = {
+  NORMAL: '#9a9a72',
+  FIRE: '#e8622a',
+  WATER: '#4a86e8',
+  ELECTRIC: '#dcb414',
+  GRASS: '#5aa93e',
+  ICE: '#5cc6d0',
+  FIGHTING: '#a8321e',
+  POISON: '#8a3a92',
+  GROUND: '#c4a352',
+  FLYING: '#7f9ce0',
+  PSYCHIC: '#e04a7c',
+  BUG: '#93a81a',
+  ROCK: '#a48f30',
+  GHOST: '#5c4a90',
+  DRAGON: '#6a3ce0',
+  DARK: '#5a4436',
+  STEEL: '#8f8fa4',
+  FAIRY: '#dc84c4',
+};
+
+function pokemonTypeBadgeStyle(type: string) {
+  return { backgroundColor: POKEMON_TYPE_COLORS[type.trim().toUpperCase()] ?? '#6a6a6a' };
+}
+
+const POTENTIAL_BADGE_CLASSES: Record<number, string> = {
+  1: 'border-[#70666a]/50 bg-[#b9aeb3]/10 text-[#ded6da]',
+  2: 'border-[#2c7a36]/50 bg-[#6bc96b]/10 text-[#a9e8a2]',
+  3: 'border-[#0a5496]/50 bg-[#1fa5f5]/10 text-[#b6e6ff]',
+  4: 'border-[#5c13a8]/50 bg-[#be66ff]/10 text-[#ebcaff]',
+  5: 'border-[#9a6210]/50 bg-[#ffc02e]/10 text-[#fff0b4]',
+};
+
+const QUALITY_BANDS = [
+  { min: 0.8, max: 0.9, chance: 5 },
+  { min: 0.9, max: 1, chance: 5 },
+  { min: 1, max: 1.1, chance: 34.03846 },
+  { min: 1.1, max: 1.2, chance: 20 },
+  { min: 1.2, max: 1.3, chance: 10 },
+  { min: 1.3, max: 1.4, chance: 10 },
+  { min: 1.4, max: 1.5, chance: 10 },
+  { min: 1.5, max: 1.6, chance: 5 },
+  { min: 1.7, max: 1.8, chance: 0.67308 },
+  { min: 1.8, max: 1.8, chance: 0.28846 },
+];
+
+function qualityTier(value: number): number {
+  const quality = Math.max(0.8, Math.min(1.8, value));
+  let percentile = 0;
+
+  for (const band of QUALITY_BANDS) {
+    if (quality < band.min) break;
+    if (quality >= band.max) {
+      percentile += band.chance;
+      continue;
+    }
+    if (band.max > band.min) percentile += band.chance * ((quality - band.min) / (band.max - band.min));
+    break;
+  }
+
+  const normalizedPercentile = percentile / 100;
+  return (
+    1 +
+    Number(normalizedPercentile >= 0.44) +
+    Number(normalizedPercentile >= 0.74) +
+    Number(normalizedPercentile >= 0.94) +
+    Number(normalizedPercentile >= 0.99)
+  );
+}
+
+function parseQuality(detail: string): number | undefined {
+  const value = detail.match(/^Q\s*([\d.,]+)$/i)?.[1];
+  if (!value) return undefined;
+  const parsed = Number(value.replace(/\./g, '').replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseBadgeNumber(detail: string, prefix: 'IV' | 'N'): number | undefined {
+  const value = detail.match(new RegExp(`^${prefix}\\s*([\\d.,]+)$`, 'i'))?.[1];
+  if (!value) return undefined;
+  const parsed = Number(value.replace(/\./g, '').replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function tierFromCuts(value: number, cuts: number[]): number {
+  return 1 + cuts.filter((cut) => value >= cut).length;
+}
+
+function pokemonDetailBadgeClasses(detail: string): string {
+  const normalized = detail.trim().toUpperCase();
+  const potential = normalized.match(/^P([1-5])\b/);
+  if (potential)
+    return POTENTIAL_BADGE_CLASSES[Number(potential[1])] ?? 'border-white/10 bg-white/[0.04] text-white/60';
+  if (normalized.startsWith('PODER')) return 'border-amber-400/20 bg-amber-500/10 text-amber-300';
+  const iv = parseBadgeNumber(normalized, 'IV');
+  if (iv !== undefined) {
+    const percentile = Math.max(0, Math.min(1, (iv - 6) / (192 - 6)));
+    return (
+      POTENTIAL_BADGE_CLASSES[tierFromCuts(percentile, [0.5, 0.7, 0.85, 0.95])] ??
+      'border-white/10 bg-white/[0.04] text-white/60'
+    );
+  }
+  const quality = parseQuality(normalized);
+  if (quality !== undefined) {
+    return POTENTIAL_BADGE_CLASSES[qualityTier(quality)] ?? 'border-white/10 bg-white/[0.04] text-white/60';
+  }
+  const grade = parseBadgeNumber(normalized, 'N');
+  if (grade !== undefined) {
+    return (
+      POTENTIAL_BADGE_CLASSES[tierFromCuts(grade, [3.5, 5.5, 7, 8.5])] ??
+      'border-white/10 bg-white/[0.04] text-white/60'
+    );
+  }
+  return 'border-white/10 bg-white/[0.04] text-white/60';
+}
+
+function pokemonDetailNativeClasses(detail: string): string {
+  const normalized = detail.trim().toUpperCase();
+  const potential = normalized.match(/^P([1-5])\b/);
+  if (potential) return `cm-pot p${potential[1]}`;
+  if (normalized.startsWith('PODER')) return 'pk-selo pk-selo-poder';
+  const iv = parseBadgeNumber(normalized, 'IV');
+  if (iv !== undefined) {
+    const percentile = Math.max(0, Math.min(1, (iv - 6) / (192 - 6)));
+    return `pk-selo pk-selo-iv t${tierFromCuts(percentile, [0.5, 0.7, 0.85, 0.95])}`;
+  }
+  const quality = parseQuality(normalized);
+  if (quality !== undefined) return `pk-selo pk-selo-q t${qualityTier(quality)}`;
+  const grade = parseBadgeNumber(normalized, 'N');
+  if (grade !== undefined) return `pk-selo pk-selo-n t${tierFromCuts(grade, [3.5, 5.5, 7, 8.5])}`;
+  return 'pk-selo';
 }
 
 function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }: OverviewAccountCardProps) {
@@ -103,7 +244,8 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
               {account.pokemonTypes.map((type) => (
                 <span
                   key={type}
-                  className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-medium text-white/60"
+                  className={`tipo ${type.trim().toUpperCase()} inline-block rounded-[4px] px-[6px] py-px text-[9px] font-extrabold uppercase tracking-[0.6px] text-white [text-shadow:0_1px_1px_#0007]`}
+                  style={pokemonTypeBadgeStyle(type)}
                 >
                   {type}
                 </span>
@@ -115,7 +257,7 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
               {detailBadges.map((detail) => (
                 <span
                   key={detail}
-                  className="rounded border border-white/[0.07] px-1.5 py-0.5 text-[9px] text-white/50"
+                  className={`${pokemonDetailNativeClasses(detail)} rounded-[4px] border px-[6px] py-px text-[9px] font-bold leading-[1.2] tabular-nums ${pokemonDetailBadgeClasses(detail)}`}
                 >
                   {detail}
                 </span>
@@ -125,49 +267,65 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         </div>
       </div>
 
-      {accountReady && account?.pokemonName && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
-            <div className="flex justify-between gap-2 text-[10px] text-white/55">
-              <span>Vida</span>
-              <span className="truncate tabular-nums">{account.pokemonHpText ?? '—'}</span>
-            </div>
-            <progress
-              max={100}
-              value={account.pokemonHpPercent ?? 0}
-              aria-label="Vida do Pokémon"
-              className="mt-1 h-1 w-full overflow-hidden rounded-full accent-emerald-400"
-            />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
+          <div className="flex min-w-0 items-center justify-between gap-2 text-[10px] text-white/55">
+            <span className="shrink-0 whitespace-nowrap">Vida</span>
+            <span
+              title={accountReady ? (account?.pokemonHpText ?? '—') : '—'}
+              className="min-w-0 flex-1 truncate text-right tabular-nums"
+            >
+              {accountReady ? (account?.pokemonHpText ?? '—') : '—'}
+            </span>
           </div>
-          <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
-            <div className="flex justify-between gap-2 text-[10px] text-white/55">
-              <span>XP Pokémon</span>
-              <span title={account.pokemonXpText ?? '—'} className="truncate tabular-nums">
-                {compactPokemonXp(account.pokemonXpText)}
-              </span>
-            </div>
-            <progress
-              max={100}
-              value={account.pokemonXpPercent ?? 0}
-              aria-label="XP do Pokémon"
-              className="mt-1 h-1 w-full overflow-hidden rounded-full accent-sky-400"
-            />
-          </div>
+          <progress
+            max={100}
+            value={accountReady ? (account?.pokemonHpPercent ?? 0) : 0}
+            aria-label="Vida do Pokémon"
+            className="mt-1 h-1 w-full overflow-hidden rounded-full accent-emerald-400"
+          />
         </div>
-      )}
+        <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
+          <div className="flex min-w-0 items-center justify-between gap-2 text-[10px] text-white/55">
+            <span className="shrink-0 whitespace-nowrap">XP Pokémon</span>
+            <span
+              title={accountReady ? (account?.pokemonXpText ?? '—') : '—'}
+              className="min-w-0 flex-1 truncate text-right tabular-nums"
+            >
+              {compactPokemonXp(accountReady ? account?.pokemonXpText : undefined)}
+            </span>
+          </div>
+          <progress
+            max={100}
+            value={accountReady ? (account?.pokemonXpPercent ?? 0) : 0}
+            aria-label="XP do Pokémon"
+            className="mt-1 h-1 w-full overflow-hidden rounded-full accent-sky-400"
+          />
+        </div>
+      </div>
 
       <div className="grid grid-cols-2 gap-2 text-center">
-        <div className="rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
-          <div className="truncate text-xs font-semibold text-white tabular-nums">
-            {accountReady ? (account?.xpPerHour ?? '—') : '—'}
+        <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
+          <div
+            title={accountReady ? (account?.xpPerHour ?? '—') : '—'}
+            className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
+          >
+            {formatCompactMetric(accountReady ? account?.xpPerHour : undefined)}
           </div>
-          <div className="text-[10px] text-white/40">XP/h</div>
+          <div className="flex justify-center" title="XP por hora">
+            <PokeIdleXpIcon />
+          </div>
         </div>
-        <div className="rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
-          <div className="truncate text-xs font-semibold text-white tabular-nums">
-            {accountReady ? (account?.goldPerHour ?? '—') : '—'}
+        <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
+          <div
+            title={accountReady ? (account?.goldPerHour ?? '—') : '—'}
+            className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
+          >
+            {formatCompactMetric(accountReady ? account?.goldPerHour : undefined)}
           </div>
-          <div className="text-[10px] text-white/40">Ouro/h</div>
+          <div className="flex justify-center" title="Ouro por hora">
+            <PokeIdleGoldIcon />
+          </div>
         </div>
       </div>
 
