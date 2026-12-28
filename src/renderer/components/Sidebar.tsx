@@ -17,13 +17,7 @@ const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
 
 const ECO_ORDER: EcoMode[] = ['normal', 'eco'];
 
-export function Sidebar({
-  snapshot,
-  activePage,
-  activeSlot,
-  onNavigate,
-  onSelectSlot,
-}: SidebarProps) {
+export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onSelectSlot }: SidebarProps) {
   const isGroupScope = activePage !== 'workspace';
   const groupSlots = snapshot.slots;
 

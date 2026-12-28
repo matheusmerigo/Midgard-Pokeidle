@@ -90,7 +90,6 @@ export function cleanStreams(
           platform,
           url: normalizeStreamUrl(platform, item.url),
           enabled: item.enabled === true,
-          playerMode: item.playerMode === 'embed' ? 'embed' : 'page',
           ...(typeof item.connectionId === 'string' && item.connectionId.trim()
             ? { connectionId: item.connectionId.trim().slice(0, 128) }
             : {}),

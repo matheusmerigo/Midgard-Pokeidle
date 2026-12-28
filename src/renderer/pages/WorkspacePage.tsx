@@ -1,6 +1,5 @@
 import { Icon } from '@iconify/react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { resolveGridDimensions } from '../../shared/grid';
+import { useLayoutEffect, useRef } from 'react';
 import type { AppSnapshot, LayoutRect, Slot, SlotMetrics } from '../../shared/types';
 import type { ConfirmRequest } from '../modals/ConfirmModal';
 import { useSlotMetrics } from '../state/metricsStore';
@@ -32,7 +31,6 @@ interface WorkspacePageProps {
   onAddAccount: () => void;
   onEditSlot: (slot: Slot) => void;
   onOpenExtensions: (slot: Slot) => void;
-  onSetUi: (patch: Partial<AppSnapshot['ui']>) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
@@ -44,42 +42,16 @@ export function WorkspacePage({
   onAddAccount,
   onEditSlot,
   onOpenExtensions,
-  onSetUi,
   onRequestConfirm,
 }: WorkspacePageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const [pageAnchor, setPageAnchor] = useState<string | null>(null);
-  const [graceSlotId, setGraceSlotId] = useState<string | null>(null);
-  const prevActiveIdRef = useRef<string | null>(null);
-  const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const groupSlots = snapshot.slots;
-  const isGrid = false;
   const activeSlot: Slot | null =
-    groupSlots.find((s) => s.id === snapshot.ui.activeSlotId) ?? groupSlots[0] ?? null;
-  const gridPreset = snapshot.ui.gridPreset || 'auto';
-  const gridDims = resolveGridDimensions(gridPreset, groupSlots.length);
-  const pageIndex = Math.floor(
-    Math.max(
-      0,
-      groupSlots.findIndex((slot) => slot.id === (activeSlot?.id ?? pageAnchor)),
-    ) / gridDims.capacity,
-  );
-  const pageStart = pageIndex * gridDims.capacity;
-  const changePage = (index: number) => {
-    const target = groupSlots[index * gridDims.capacity];
-    if (!target) return;
-    setPageAnchor(target.id);
-    onSetUi({ activeSlotId: target.id });
-  };
+    groupSlots.find((slot) => slot.id === snapshot.ui.activeSlotId) ?? groupSlots[0] ?? null;
 
   const layoutKey = JSON.stringify([
-    isGrid,
     hostFocused,
-    gridPreset,
-    pageStart,
     activeSlot?.id,
-    graceSlotId,
     modalOpen,
     groupSlots.map(({ id, ecoMode }) => [id, ecoMode, snapshot.runtime[id]?.warming ?? null]),
   ]);
@@ -137,56 +109,6 @@ export function WorkspacePage({
     };
   }, [layoutKey, modalOpen]);
 
-  useEffect(() => {
-    const nextId = isGrid ? (activeSlot?.id ?? null) : null;
-    if (nextId) setPageAnchor(nextId);
-    const prevId = prevActiveIdRef.current;
-    prevActiveIdRef.current = nextId;
-
-    if (nextId && nextId === graceSlotId) {
-      if (graceTimerRef.current) {
-        clearTimeout(graceTimerRef.current);
-        graceTimerRef.current = null;
-      }
-      setGraceSlotId(null);
-    }
-
-    if (prevId && prevId !== nextId && isGrid) {
-      if (graceTimerRef.current) clearTimeout(graceTimerRef.current);
-      setGraceSlotId(prevId);
-      graceTimerRef.current = setTimeout(
-        () => {
-          graceTimerRef.current = null;
-          setGraceSlotId(null);
-        },
-        nextId ? 1_000 : 15_000,
-      );
-    } else if (!isGrid) {
-      if (graceTimerRef.current) {
-        clearTimeout(graceTimerRef.current);
-        graceTimerRef.current = null;
-      }
-      setGraceSlotId(null);
-    }
-  }, [isGrid, activeSlot?.id, graceSlotId]);
-
-  useEffect(() => {
-    return () => {
-      if (graceTimerRef.current) clearTimeout(graceTimerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isGrid || !snapshot.ui.activeSlotId || modalOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target;
-      if (!(target instanceof Element) || !target.isConnected || target.closest('[data-slot-card]')) return;
-      onSetUi({ activeSlotId: null });
-    };
-    document.addEventListener('mousedown', onPointerDown, true);
-    return () => document.removeEventListener('mousedown', onPointerDown, true);
-  }, [isGrid, snapshot.ui.activeSlotId, modalOpen, onSetUi]);
-
   useLayoutEffect(
     () => () => {
       void window.midgard.setLayout([]);
@@ -194,49 +116,37 @@ export function WorkspacePage({
     [],
   );
 
-  const renderSlotCard = (slot: Slot, focusMode: boolean) => {
+  const renderSlotCard = (slot: Slot) => {
     const rt = snapshot.runtime[slot.id];
     const running = Boolean(rt);
     const isActive = activeSlot?.id === slot.id;
-    const switchingFromPrev =
-      !focusMode &&
-      prevActiveIdRef.current === slot.id &&
-      prevActiveIdRef.current !== (activeSlot?.id ?? null);
-    const keepLive = isActive || graceSlotId === slot.id || switchingFromPrev;
-    const ecoPaused =
-      running && slot.ecoMode !== 'normal' && (!hostFocused || (!focusMode && !keepLive)) && !rt?.warming;
+    const ecoPaused = running && slot.ecoMode !== 'normal' && !hostFocused && !rt?.warming;
     const snapUrl = ecoSnapshots[slot.id];
-    const currentZoom = focusMode ? slot.focusZoomFactor || 1 : slot.zoomFactor || 1;
-    const zoomKey = focusMode ? 'focusZoomFactor' : 'zoomFactor';
+    const currentZoom = slot.focusZoomFactor || 1;
+    const zoomKey = 'focusZoomFactor';
 
     return (
       <div
         key={slot.id}
         data-slot-card={slot.id}
-        onMouseDown={(e) => {
-          e.nativeEvent.stopPropagation();
-          if (!focusMode && !isActive && !(e.target as Element).closest('button')) {
-            onSetUi({ activeSlotId: slot.id });
-          }
-        }}
-        className={`mg-slot-card min-h-0 min-w-0 rounded-md bg-[#141414] border border-white/[0.06] flex flex-col overflow-hidden ${
-          focusMode ? 'h-full w-full' : ''
-        }`}
+        className="mg-slot-card h-full w-full min-h-0 min-w-0 rounded-md bg-[#141414] border border-white/[0.06] flex flex-col overflow-hidden"
       >
         <div
-          onClick={(event) => {
-            if (!running || (event.target as Element).closest('button')) return;
-            void window.midgard.focusSlot(slot.id);
-          }}
-          className={`mg-slot-header shrink-0 h-8 pl-2 pr-[5px] flex items-center justify-between gap-2 text-[11px] transition-all duration-150 cursor-pointer ${
+          className={`mg-slot-header shrink-0 h-8 pl-2 pr-[5px] flex items-center justify-between gap-2 text-[11px] transition-all duration-150 ${
             rt?.focused
               ? 'bg-white/[0.035] shadow-[inset_0_-1px_0_rgba(255,255,255,0.14),inset_0_0_14px_rgba(255,255,255,0.045)]'
-              : !focusMode && isActive
+              : isActive
                 ? 'bg-white/[0.03]'
                 : ''
           }`}
         >
-          <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            aria-label={`Focar ${slot.name}`}
+            disabled={!running}
+            onClick={() => void window.midgard.focusSlot(slot.id)}
+            className="flex min-w-0 flex-1 items-center gap-1 text-left disabled:cursor-default"
+          >
             <span
               className={`h-1.5 w-1.5 rounded-full shrink-0 ${running ? 'bg-emerald-400' : 'bg-white/25'} ${rt?.focused ? 'shadow-[0_0_5px_rgba(255,255,255,0.28)]' : ''}`}
             />
@@ -246,13 +156,13 @@ export function WorkspacePage({
             >
               <span
                 className={`w-full truncate font-medium transition-colors duration-150 ${
-                  focusMode || isActive ? 'text-white' : 'text-white/65'
+                  isActive ? 'text-white' : 'text-white/65'
                 }`}
               >
                 {slot.name}
               </span>
             </span>
-          </div>
+          </button>
 
           <div className="mg-slot-controls flex items-center gap-1 shrink-0">
             {rt && <SlotMetricsPill slotId={slot.id} fallback={rt} />}
@@ -349,30 +259,25 @@ export function WorkspacePage({
               />
             </button>
           )}
-          {!running &&
-            (slot.running ? (
-              <Icon icon="solar:play-bold-duotone" className="w-8 h-8 text-emerald-400" />
-            ) : focusMode ? (
-              <div className="text-center">
-                <p className="text-sm text-white/60 mb-3">A conta "{slot.name}" está parada.</p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onRequestConfirm({
-                      message: `Iniciar "${slot.name}"?`,
-                      icon: 'solar:play-bold-duotone',
-                      iconClassName: 'text-emerald-400',
-                      onConfirm: () => void window.midgard.toggleSlotRunning(slot.id, true),
-                    })
-                  }
-                  className="px-4 py-2 rounded-md bg-white text-[#0A0A0A] text-xs font-semibold cursor-pointer"
-                >
-                  Iniciar conta
-                </button>
-              </div>
-            ) : (
-              <Icon icon="solar:power-bold-duotone" className="w-8 h-8 text-rose-400" />
-            ))}
+          {!running && (
+            <div className="text-center">
+              <p className="text-sm text-white/60 mb-3">A janela "{slot.name}" está parada.</p>
+              <button
+                type="button"
+                onClick={() =>
+                  onRequestConfirm({
+                    message: `Iniciar "${slot.name}"?`,
+                    icon: 'solar:play-bold-duotone',
+                    iconClassName: 'text-emerald-400',
+                    onConfirm: () => void window.midgard.toggleSlotRunning(slot.id, true),
+                  })
+                }
+                className="px-4 py-2 rounded-md bg-white text-[#0A0A0A] text-xs font-semibold cursor-pointer"
+              >
+                Iniciar janela
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -385,75 +290,16 @@ export function WorkspacePage({
     >
       {groupSlots.length === 0 ? (
         <div className="h-full rounded-md border border-dashed border-white/[0.1] flex flex-col items-center justify-center text-center gap-3 p-6">
-          <p className="text-sm text-white/60">Nenhuma conta neste grupo.</p>
+          <p className="text-sm text-white/60">Nenhuma janela configurada.</p>
           <button type="button" onClick={onAddAccount} className="mg-btn-icon">
             <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           </button>
         </div>
-      ) : isGrid ? (
-        <div
-          key="grid"
-          className="min-h-0 flex-1 grid gap-2"
-          style={{
-            gridTemplateColumns: `repeat(${gridDims.cols}, minmax(0, 1fr))`,
-            gridTemplateRows: `repeat(${gridDims.rows}, minmax(0, 1fr))`,
-          }}
-        >
-          {Array.from({ length: gridDims.cols * gridDims.rows }).map((_, idx) => {
-            const slot = groupSlots[pageStart + idx];
-            if (!slot) {
-              return (
-                <div
-                  key={`empty-${idx}`}
-                  className="rounded-md bg-[#0A0A0A]/60 border border-dashed border-white/[0.08] flex flex-col items-center justify-center gap-2 text-white/30"
-                >
-                  <button
-                    type="button"
-                    onClick={onAddAccount}
-                    className="mg-btn-icon opacity-65 hover:opacity-100"
-                  >
-                    <Icon
-                      icon="solar:user-plus-bold-duotone"
-                      className="w-[18px] h-[18px] text-emerald-400"
-                    />
-                  </button>
-                </div>
-              );
-            }
-            return renderSlotCard(slot, false);
-          })}
-        </div>
       ) : activeSlot ? (
-        <div key={`focus-${activeSlot.id}`} className="h-full w-full">
-          {renderSlotCard(activeSlot, true)}
+        <div key={`workspace-${activeSlot.id}`} className="h-full w-full">
+          {renderSlotCard(activeSlot)}
         </div>
       ) : null}
-      {isGrid && gridDims.pages > 1 && (
-        <nav
-          aria-label="Páginas da grade"
-          className="mt-1 flex gap-3 items-center justify-center text-xs text-white/80"
-        >
-          <button
-            type="button"
-            className="cursor-pointer rounded px-2 py-1 hover:bg-white/10 disabled:opacity-30"
-            disabled={pageIndex === 0}
-            onClick={() => changePage(pageIndex - 1)}
-          >
-            Anterior
-          </button>
-          <span>
-            {pageIndex + 1} / {gridDims.pages}
-          </span>
-          <button
-            type="button"
-            className="cursor-pointer rounded px-2 py-1 hover:bg-white/10 disabled:opacity-30"
-            disabled={pageIndex + 1 >= gridDims.pages}
-            onClick={() => changePage(pageIndex + 1)}
-          >
-            Próxima
-          </button>
-        </nav>
-      )}
     </div>
   );
 }

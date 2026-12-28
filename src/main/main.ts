@@ -114,6 +114,7 @@ async function cleanupSlotResources(id: string): Promise<void> {
   clearMemoryGuardState(id);
   slots.stop(id);
   slots.clearSlotStreamAuth(id);
+  slots.disposeSlotSession(id);
   await slots.unloadSlotExtensions(id);
   await session
     .fromPartition(partitionOf(id))
@@ -198,6 +199,7 @@ function buildSnapshot(): AppSnapshot {
     ui: cfg.ui,
     settings: cfg.settings,
     connections: cfg.connections ?? [],
+    connectionAuth: slots ? slots.getConnectionAuthSnapshot(cfg.connections ?? []) : {},
     runtime: slots ? slots.getSnapshot() : {},
     streamStatus: slots ? slots.getStreamStatus(cfg.slots) : {},
     overview: slots ? slots.getOverviewMap() : {},
@@ -213,6 +215,7 @@ function buildHubSnapshot(streamStatus?: HubSnapshot['streamStatus']): HubSnapsh
     slots: cfg.slots.map((s) => ({ id: s.id, name: s.name })),
     streamStatus: streamStatus ?? (slots ? slots.getStreamStatus(cfg.slots) : {}),
     connections: cfg.connections ?? [],
+    connectionAuth: slots ? slots.getConnectionAuthSnapshot(cfg.connections ?? []) : {},
   };
 }
 

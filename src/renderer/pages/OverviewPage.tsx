@@ -37,13 +37,7 @@ function compactPokemonXp(value?: string): string {
     .trim();
 }
 
-function OverviewAccountCard({
-  slot,
-  runtime,
-  account,
-  isMulti,
-  onOpenAccount,
-}: OverviewAccountCardProps) {
+function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }: OverviewAccountCardProps) {
   const running = Boolean(runtime);
   const accountReady = Boolean(account && !account.loading);
   const title = (
@@ -55,7 +49,7 @@ function OverviewAccountCard({
   const detailBadges = accountReady
     ? [
         account?.pokemonPotential,
-        account?.pokemonPower ? 'Poder ' + account.pokemonPower : undefined,
+        account?.pokemonPower ? `Poder ${account.pokemonPower}` : undefined,
         account?.pokemonIv,
         account?.pokemonQuality,
         account?.pokemonGrade,
@@ -69,7 +63,13 @@ function OverviewAccountCard({
       className="h-full min-h-0 overflow-hidden rounded-md bg-[#0A0A0A]/80 hover:bg-[#0A0A0A] border border-white/[0.06] hover:border-white/[0.14] p-3 flex flex-col gap-3 text-left transition-colors cursor-pointer"
     >
       <div className="flex items-center gap-2 min-w-0">
-        <span className={running ? 'h-2 w-2 rounded-full shrink-0 bg-emerald-400' : 'h-2 w-2 rounded-full shrink-0 bg-white/25'} />
+        <span
+          className={
+            running
+              ? 'h-2 w-2 rounded-full shrink-0 bg-emerald-400'
+              : 'h-2 w-2 rounded-full shrink-0 bg-white/25'
+          }
+        />
         <span className="text-xs font-semibold text-white truncate">{title}</span>
       </div>
 
@@ -82,10 +82,7 @@ function OverviewAccountCard({
               className="h-16 w-16 object-contain [image-rendering:pixelated]"
             />
           ) : (
-            <Icon
-              icon="solar:gallery-bold-duotone"
-              className="h-9 w-9 text-white/25"
-            />
+            <Icon icon="solar:gallery-bold-duotone" className="h-9 w-9 text-white/25" />
           )}
         </div>
         <div className="min-w-0 flex-1 self-center">
@@ -145,10 +142,7 @@ function OverviewAccountCard({
           <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
             <div className="flex justify-between gap-2 text-[10px] text-white/55">
               <span>XP Pokémon</span>
-              <span
-                title={account.pokemonXpText ?? '—'}
-                className="truncate tabular-nums"
-              >
+              <span title={account.pokemonXpText ?? '—'} className="truncate tabular-nums">
                 {compactPokemonXp(account.pokemonXpText)}
               </span>
             </div>
@@ -179,8 +173,12 @@ function OverviewAccountCard({
 
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[11px] text-white/60 tabular-nums">
-          <span>{accountReady && account?.trainerLevel ? <>Treinador Nv {account.trainerLevel}</> : 'Nv —'}</span>
-          <span>{accountReady && account?.xpPercent !== undefined ? <>{account.xpPercent.toFixed(1)}% XP</> : '—'}</span>
+          <span>
+            {accountReady && account?.trainerLevel ? <>Treinador Nv {account.trainerLevel}</> : 'Nv —'}
+          </span>
+          <span>
+            {accountReady && account?.xpPercent !== undefined ? <>{account.xpPercent.toFixed(1)}% XP</> : '—'}
+          </span>
         </div>
         <progress
           max={100}
@@ -189,7 +187,6 @@ function OverviewAccountCard({
           className="h-1.5 w-full overflow-hidden rounded-full accent-amber-400"
         />
       </div>
-
     </button>
   );
 }
@@ -204,7 +201,13 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
     return total + (overview ? (overview.isMulti ? 4 : 1) : 0);
   }, 0);
   const undetectedGameAccounts = Math.max(expectedGameAccounts - detectedGameAccounts, 0);
-  const accountCards = snapshot.slots.flatMap<{ key: string; slot: Slot; runtime: SlotRuntime | undefined; account?: SlotGameAccountInfo; isMulti: boolean }>((slot) => {
+  const accountCards = snapshot.slots.flatMap<{
+    key: string;
+    slot: Slot;
+    runtime: SlotRuntime | undefined;
+    account?: SlotGameAccountInfo;
+    isMulti: boolean;
+  }>((slot) => {
     const runtime = snapshot.runtime[slot.id];
     const overview = snapshot.overview[slot.id];
     const accounts = overview?.accounts ?? [];
@@ -214,7 +217,7 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
       return Array.from({ length: 4 }, (_, position) => {
         const index = position + 1;
         return {
-          key: slot.id + ':' + index,
+          key: `${slot.id}:${index}`,
           slot,
           runtime,
           account: accountsByIndex.get(index) ?? { index, loading: true },
@@ -225,7 +228,7 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
 
     if (accounts.length > 0) {
       return accounts.map((account) => ({
-        key: slot.id + ':' + account.index,
+        key: `${slot.id}:${account.index}`,
         slot,
         runtime,
         account,
@@ -233,12 +236,14 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
       }));
     }
 
-    return [{
-      key: slot.id,
-      slot,
-      runtime,
-      isMulti: false,
-    }];
+    return [
+      {
+        key: slot.id,
+        slot,
+        runtime,
+        isMulti: false,
+      },
+    ];
   });
 
   return (
@@ -252,13 +257,22 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
           <div className="w-full grid grid-cols-2 gap-4">
             <div className="flex flex-col items-center text-center" title="Contas do PokeIdle detectadas">
               <span className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5">
-                <Icon icon="solar:users-group-rounded-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+                <Icon
+                  icon="solar:users-group-rounded-bold-duotone"
+                  className="w-[18px] h-[18px] text-emerald-400"
+                />
               </span>
               <div className="text-xl font-semibold text-white">{detectedGameAccounts}</div>
             </div>
-            <div className="flex flex-col items-center text-center" title="Painéis do Multi ainda não detectados">
+            <div
+              className="flex flex-col items-center text-center"
+              title="Painéis do Multi ainda não detectados"
+            >
               <span className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5">
-                <Icon icon="solar:users-group-rounded-bold-duotone" className="w-[18px] h-[18px] text-white/40" />
+                <Icon
+                  icon="solar:users-group-rounded-bold-duotone"
+                  className="w-[18px] h-[18px] text-white/40"
+                />
               </span>
               <div className="text-xl font-semibold text-white">{undetectedGameAccounts}</div>
             </div>
@@ -273,7 +287,9 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
                 <TotalMetricValue kind="ram" />
-                <span className="absolute left-full bottom-0.5 ml-1 text-xs text-white/45 font-normal whitespace-nowrap">MB</span>
+                <span className="absolute left-full bottom-0.5 ml-1 text-xs text-white/45 font-normal whitespace-nowrap">
+                  MB
+                </span>
               </div>
             </div>
             <div className="flex flex-col items-center text-center">
@@ -282,7 +298,9 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
                 <TotalMetricValue kind="cpu" />
-                <span className="absolute left-full bottom-0.5 ml-0.5 text-xs text-white/45 font-normal whitespace-nowrap">%</span>
+                <span className="absolute left-full bottom-0.5 ml-0.5 text-xs text-white/45 font-normal whitespace-nowrap">
+                  %
+                </span>
               </div>
             </div>
           </div>

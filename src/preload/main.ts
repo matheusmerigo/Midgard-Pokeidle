@@ -96,7 +96,7 @@ export interface MidgardApi {
   updateSlotStream: (
     slotId: string,
     streamId: string,
-    patch: { playerMode?: 'page' | 'embed'; connectionId?: string | null },
+    patch: { connectionId?: string | null },
   ) => Promise<boolean>;
   addStreamConnection: (platform: StreamPlatform) => Promise<StreamConnection | null>;
   renameStreamConnection: (connectionId: string, name: string) => Promise<boolean>;

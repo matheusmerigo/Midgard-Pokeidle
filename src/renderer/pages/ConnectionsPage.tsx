@@ -40,51 +40,6 @@ const loginDetails: Record<LoginPlatform, { label: string; icon: string; color: 
   twitch: { label: 'Twitch', icon: 'ri:twitch-fill', color: 'text-purple-400' },
 };
 
-function _PlayerModePicker({
-  item,
-  update,
-}: {
-  item: StreamItemStatus;
-  update: (mode: 'page' | 'embed') => Promise<boolean>;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const mode = item.playerMode ?? 'page';
-  const changeMode = async (value: string) => {
-    if (saving || (value !== 'page' && value !== 'embed') || value === mode) return;
-    setSaving(true);
-    setFailed(false);
-    try {
-      setFailed(!(await update(value)));
-    } catch {
-      setFailed(true);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <div className="hidden">
-      <select
-        aria-label={`Modo de reprodução de ${item.channel || item.platform}`}
-        className="h-6 w-full rounded border border-white/[0.08] bg-[#1A1A1A] px-1.5 text-[11px] text-white/80 cursor-pointer hover:border-white/20 focus-visible:ring-1 focus-visible:ring-sky-400 disabled:opacity-60"
-        value={mode}
-        disabled={saving}
-        onChange={(event) => void changeMode(event.target.value)}
-      >
-        <option value="page">Página completa</option>
-        <option value="embed">Player incorporado</option>
-      </select>
-      {failed && (
-        <p role="alert" className="text-[11px] text-rose-400">
-          Não foi possível trocar o modo.
-        </p>
-      )}
-    </div>
-  );
-}
-
-void _PlayerModePicker;
-
 interface ConnectionsPageProps {
   initialSlotId: string;
   embedded?: boolean;
@@ -326,6 +281,8 @@ export function ConnectionsPage({
       if (res.streamId) {
         setSelection({ kind: 'stream', streamId: res.streamId });
       }
+    } catch {
+      setErrorMsg('Não foi possível adicionar a live. Tente novamente.');
     } finally {
       setSubmitting(false);
     }
@@ -357,12 +314,15 @@ export function ConnectionsPage({
     if (connection) setSelection({ kind: 'login', platform, connectionId: connection.id });
   };
 
+  const loginUsername =
+    selection?.kind === 'login' && selection.connectionId
+      ? snapshot?.connectionAuth[selection.connectionId]?.username
+      : undefined;
+
   useEffect(() => {
-    if (selection?.kind !== 'login' || !selection.connectionId) return;
-    const username = selection.platform === 'twitch' ? twitchUser : kickUser;
-    if (!username) return;
-    void hubBridge.renameStreamConnection(selection.connectionId, `@${username.replace(/^@/, '')}`);
-  }, [hubBridge, kickUser, selection, twitchUser]);
+    if (selection?.kind !== 'login' || !selection.connectionId || !loginUsername) return;
+    void hubBridge.renameStreamConnection(selection.connectionId, `@${loginUsername.replace(/^@/, '')}`);
+  }, [hubBridge, loginUsername, selection]);
 
   return (
     <div
@@ -480,7 +440,8 @@ export function ConnectionsPage({
           {visibleConnections.length > 0 && (
             <div className="space-y-1.5">
               {visibleConnections.map((connection) => {
-                const username = connection.platform === 'twitch' ? twitchUser : kickUser;
+                const connectionAuth = snapshot?.connectionAuth[connection.id];
+                const username = connectionAuth?.username;
                 const label = connection.name || (username ? `@${username.replace(/^@/, '')}` : 'Conta');
                 const connectionLive = items.some(
                   (item) =>

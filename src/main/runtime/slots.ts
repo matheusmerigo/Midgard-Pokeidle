@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -12,22 +13,20 @@ import {
 } from 'electron';
 import type {
   ActivityLogItem,
+  ConnectionAuthStatus,
   LayoutRect,
   Settings,
   Slot,
   SlotOverviewInfo,
   SlotRuntime,
   SlotStreamStatus,
+  StreamConnection,
   StreamHubSelection,
   StreamPlatform,
   ViewMode,
 } from '../../shared/types';
 import { allowedPopup, allowedStorageOrigin, streamOrigin } from './origins';
-import {
-  isRuntimeGeometrySettled,
-  isRuntimeViewSettled,
-  normalizeLayoutBounds,
-} from './slotGeometry';
+import { isRuntimeGeometrySettled, isRuntimeViewSettled, normalizeLayoutBounds } from './slotGeometry';
 import { type HubRect, StreamManager } from './streams';
 
 // [Types & Constants]
@@ -239,7 +238,7 @@ interface RuntimeEntry {
   ecoRafIntervalMs: number | null;
   snapW: number;
   snapH: number;
-  snapBitmap?: Buffer;
+  snapHash?: string;
   zoomChangedAt: number;
   boundsChangedAt: number;
   cpuPercent: number;
@@ -341,12 +340,34 @@ export class Slots {
     return this.streams.getStatusSnapshot(allSlots);
   }
 
+  getConnectionAuthSnapshot(connections: StreamConnection[]): Record<string, ConnectionAuthStatus> {
+    return this.streams.getConnectionAuthSnapshot(connections);
+  }
+
+  refreshConnectionsAuth(connections: StreamConnection[]): void {
+    this.streams.refreshConnectionsAuth(connections);
+  }
+
   refreshStreamAuth(id: string): Promise<void> {
     return this.streams.refreshAuth(id).then(() => {});
   }
 
   clearSlotStreamAuth(id: string): void {
     this.streams.clearAuthCache(id);
+  }
+
+  disposeSlotSession(id: string): void {
+    if (this.runtimes.has(id)) return;
+    const partition = partitionOf(id);
+    const ses = session.fromPartition(partition);
+    ses.webRequest.onBeforeRequest(null);
+    ses.setPermissionRequestHandler(null);
+    ses.setPermissionCheckHandler(null);
+    this.preparedPartitions.delete(partition);
+  }
+
+  removeStreamConnection(connectionId: string): void {
+    this.streams.removeConnection(connectionId);
   }
 
   resetStreamCrashState(slotId: string, streamId?: string): void {
@@ -429,11 +450,11 @@ export class Slots {
 
       const rawSprite = typeof account.pokemonSprite === 'string' ? account.pokemonSprite : '';
       const pokemonSprite =
-        rawSprite.startsWith('data:image/png;base64,') && rawSprite.length <= 16_000
-          ? rawSprite
-          : undefined;
+        rawSprite.startsWith('data:image/png;base64,') && rawSprite.length <= 16_000 ? rawSprite : undefined;
       const text = (key: string, maxLength = 40) =>
-        typeof account[key] === 'string' ? (account[key] as string).trim().slice(0, maxLength) || undefined : undefined;
+        typeof account[key] === 'string'
+          ? (account[key] as string).trim().slice(0, maxLength) || undefined
+          : undefined;
       const percent = (key: string) =>
         typeof account[key] === 'number' && Number.isFinite(account[key])
           ? Math.max(0, Math.min(100, account[key] as number))
@@ -983,7 +1004,9 @@ export class Slots {
     if (wc && !wc.isDestroyed()) {
       wc.removeAllListeners();
       wc.stop();
-      (wc as { close?: (opts?: { waitForBeforeUnload?: boolean }) => void }).close?.({ waitForBeforeUnload: false });
+      (wc as { close?: (opts?: { waitForBeforeUnload?: boolean }) => void }).close?.({
+        waitForBeforeUnload: false,
+      });
       if (!wc.isDestroyed()) (wc as { destroy?: () => void }).destroy?.();
     }
     this.streams.closeSlot(id);
@@ -1241,7 +1264,6 @@ export class Slots {
     }
   }
 
-
   focusSlot(id: string): void {
     const rt = this.runtimes.get(id);
     const wc = this.liveWc(rt);
@@ -1271,12 +1293,7 @@ export class Slots {
     const rect = this.hostVisible ? this.rects.get(id) : undefined;
     const wc = this.liveWc(rt);
     return Boolean(
-      slot &&
-      wc &&
-      rect &&
-      slot.ecoMode !== 'normal' &&
-      !rt.warming &&
-      (rect.ecoPaused || !wc.isFocused()),
+      slot && wc && rect && slot.ecoMode !== 'normal' && !rt.warming && (rect.ecoPaused || !wc.isFocused()),
     );
   }
 
@@ -1430,11 +1447,8 @@ export class Slots {
       const wc = this.liveWc(rt);
       if (!rt || !slot || !wc) continue;
       const ecoEnabled = slot.ecoMode !== 'normal';
-      const rafIntervalMs = !ecoEnabled || rt.warming
-        ? 0
-        : rt.visible
-          ? ECO_RAF_VISIBLE_INTERVAL_MS
-          : ECO_RAF_HIDDEN_INTERVAL_MS;
+      const rafIntervalMs =
+        !ecoEnabled || rt.warming ? 0 : rt.visible ? ECO_RAF_VISIBLE_INTERVAL_MS : ECO_RAF_HIDDEN_INTERVAL_MS;
       this.syncEcoPageOptimizations(one, rt, rafIntervalMs, ecoEnabled && !rt.visible && !rt.warming);
       this.applyMute(one);
     }
@@ -1470,7 +1484,13 @@ export class Slots {
     const layout = rt.layoutGeneration;
     const wc = this.liveWc(rt);
     const slot = this.getSlot(id);
-    if (!wc || !slot || slot.ecoMode === 'normal' || rt.loading || (!this.hostVisible && mode !== 'minimize')) {
+    if (
+      !wc ||
+      !slot ||
+      slot.ecoMode === 'normal' ||
+      rt.loading ||
+      (!this.hostVisible && mode !== 'minimize')
+    ) {
       return false;
     }
     const expectedZoom = this.getEffectiveZoom(slot);
@@ -1485,28 +1505,32 @@ export class Slots {
       if (bounds.width < 2 || bounds.height < 2) return false;
       let nativeCapture = this.captureInFlight.get(id);
       if (!nativeCapture) {
-        nativeCapture = mode === 'minimize'
-          ? wc.capturePage(undefined, { stayHidden: true })
-          : wc.capturePage();
+        nativeCapture =
+          mode === 'minimize' ? wc.capturePage(undefined, { stayHidden: true }) : wc.capturePage();
         this.captureInFlight.set(id, nativeCapture);
         void nativeCapture.then(
-          () => { if (this.captureInFlight.get(id) === nativeCapture) this.captureInFlight.delete(id); },
-          () => { if (this.captureInFlight.get(id) === nativeCapture) this.captureInFlight.delete(id); },
+          () => {
+            if (this.captureInFlight.get(id) === nativeCapture) this.captureInFlight.delete(id);
+          },
+          () => {
+            if (this.captureInFlight.get(id) === nativeCapture) this.captureInFlight.delete(id);
+          },
         );
       }
       const img = await withCaptureDeadline(nativeCapture, 2_000);
       if (
         !img ||
         this.runtimes.get(id) !== rt ||
-        (mode !== 'minimize' && rt.ecoGeneration !== ecoGeneration) ||
+        rt.ecoGeneration !== ecoGeneration ||
         layout !== rt.layoutGeneration ||
-        (generation !== this.restoreGeneration && mode !== 'minimize') ||
+        generation !== this.restoreGeneration ||
         (!this.hostVisible && mode !== 'minimize') ||
         this.getSlot(id)?.ecoMode === 'normal' ||
         rt.loading ||
         wc.isDestroyed() ||
         !hasGameFrame(img)
-      ) return false;
+      )
+        return false;
 
       const currentBounds = rt.view.getBounds();
       if (
@@ -1514,25 +1538,28 @@ export class Slots {
         bounds.height !== currentBounds.height ||
         !isRuntimeGeometrySettled(rt) ||
         Math.abs(wc.getZoomFactor() - expectedZoom) > 0.001
-      ) return false;
+      )
+        return false;
 
       const scale = screen.getDisplayMatching(this.win.getBounds()).scaleFactor || 1;
       const imgSize = img.getSize();
-      const dipW = Math.abs(imgSize.width - bounds.width) <= 4 ? imgSize.width : Math.round(imgSize.width / scale);
-      const dipH = Math.abs(imgSize.height - bounds.height) <= 4 ? imgSize.height : Math.round(imgSize.height / scale);
+      const dipW =
+        Math.abs(imgSize.width - bounds.width) <= 4 ? imgSize.width : Math.round(imgSize.width / scale);
+      const dipH =
+        Math.abs(imgSize.height - bounds.height) <= 4 ? imgSize.height : Math.round(imgSize.height / scale);
       if (Math.abs(dipW - bounds.width) > 4 || Math.abs(dipH - bounds.height) > 4) return false;
 
       const bitmap = img.toBitmap();
+      const hash = createHash('sha256').update(bitmap).digest('hex');
       const sameFrame =
         rt.snapW === bounds.width &&
         rt.snapH === bounds.height &&
-        rt.snapBitmap !== undefined &&
-        this.snapshots.has(id) &&
-        Buffer.compare(rt.snapBitmap, bitmap) === 0;
+        rt.snapHash === hash &&
+        this.snapshots.has(id);
       rt.snapW = bounds.width;
       rt.snapH = bounds.height;
       if (!sameFrame) {
-        rt.snapBitmap = bitmap;
+        rt.snapHash = hash;
         const dataUrl = `data:image/png;base64,${img.toPNG().toString('base64')}`;
         if (this.snapshots.get(id) !== dataUrl) {
           this.snapshots.set(id, dataUrl);
@@ -1580,6 +1607,7 @@ export class Slots {
   prepareHostHide(): void {
     if (!this.hostVisible || this.preparingHide) return;
     this.preparingHide = true;
+    const hideGeneration = this.restoreGeneration;
     for (const [id, rt] of this.runtimes) {
       if (
         rt.visible &&
@@ -1590,6 +1618,7 @@ export class Slots {
         void (async () => {
           for (let attempt = 0; attempt <= ECO_CAPTURE_MAX_RETRIES; attempt++) {
             const captured = await this.captureViewImage(id, rt, true, 'minimize');
+            if (hideGeneration !== this.restoreGeneration) return;
             if (captured && this.runtimes.get(id) === rt && this.getSlot(id)?.ecoMode !== 'normal') {
               rt.ecoState = 'snapshot';
               rt.ecoRetryCount = 0;

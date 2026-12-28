@@ -203,6 +203,7 @@ export function createMainWindow(ctx: MainWindowContext): void {
     },
   });
   ctx.setSlots(slots);
+  slots.refreshConnectionsAuth(store.get().connections ?? []);
   slots.setOverviewActive(store.get().ui.activePage === 'overview');
   const updateHostVisibility = () => {
     if (win.isDestroyed()) return;

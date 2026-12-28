@@ -586,6 +586,10 @@ export function registerIpc(ctx: IpcContext): void {
       if (typeof connectionId !== 'string') return false;
       const cfg = ctx.getStore().get();
       if (!(cfg.connections ?? []).some((item) => item.id === connectionId)) return false;
+      const affectedSlots = cfg.slots.filter((slot) =>
+        slot.streams?.some((stream) => stream.connectionId === connectionId),
+      );
+      ctx.getSlots()?.removeStreamConnection(connectionId);
       ctx.getStore().update((next) => {
         next.connections = (next.connections ?? []).filter((item) => item.id !== connectionId);
         for (const slot of next.slots) {
@@ -594,6 +598,7 @@ export function registerIpc(ctx: IpcContext): void {
           }
         }
       });
+      for (const slot of affectedSlots) ctx.getSlots()?.syncStream(slot.id);
       void session
         .fromPartition(`persist:midgard-stream-${connectionId.replace(/[^a-zA-Z0-9_-]/g, '_')}`)
         .clearStorageData()
@@ -693,33 +698,24 @@ export function registerIpc(ctx: IpcContext): void {
         typeof patch !== 'object' ||
         Array.isArray(patch) ||
         Object.keys(patch).length !== 1 ||
-        (!Object.hasOwn(patch, 'playerMode') && !Object.hasOwn(patch, 'connectionId'))
+        !Object.hasOwn(patch, 'connectionId')
       )
         return false;
-      const { playerMode, connectionId } = patch as { playerMode?: unknown; connectionId?: unknown };
-      if (playerMode !== undefined && playerMode !== 'page' && playerMode !== 'embed') return false;
-      if (connectionId !== undefined && connectionId !== null && typeof connectionId !== 'string')
-        return false;
+      const { connectionId } = patch as { connectionId?: unknown };
+      if (connectionId !== null && typeof connectionId !== 'string') return false;
       const stream = ctx.findSlot(slotId)?.streams?.find((item) => item.id === streamId);
       if (!stream) return false;
       if (typeof connectionId === 'string') {
         const connection = (ctx.getStore().get().connections ?? []).find((item) => item.id === connectionId);
         if (!connection || connection.platform !== stream.platform) return false;
       }
-      if (
-        (playerMode === undefined || (stream.playerMode ?? 'page') === playerMode) &&
-        (connectionId === undefined || (stream.connectionId ?? null) === connectionId)
-      )
-        return true;
+      if ((stream.connectionId ?? null) === connectionId) return true;
       ctx.getStore().update((config) => {
         const slot = config.slots.find((item) => item.id === slotId);
         const target = slot?.streams?.find((item) => item.id === streamId);
         if (!target) return;
-        if (playerMode !== undefined) target.playerMode = playerMode;
-        if (connectionId !== undefined) {
-          if (connectionId === null) delete target.connectionId;
-          else target.connectionId = connectionId;
-        }
+        if (connectionId === null) delete target.connectionId;
+        else target.connectionId = connectionId;
       });
       const slots = ctx.getSlots();
       slots?.resetStreamCrashState(slotId, streamId);

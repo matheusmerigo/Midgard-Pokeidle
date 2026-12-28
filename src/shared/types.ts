@@ -36,6 +36,11 @@ export interface StreamConnection {
   enabled: boolean;
 }
 
+export interface ConnectionAuthStatus {
+  loggedIn: boolean;
+  username?: string;
+}
+
 export const MAX_STREAMS_PER_SLOT = 6;
 export const MAX_CACHE_CLEAN_MINUTES = 10_080;
 
@@ -44,7 +49,6 @@ export interface SlotStream {
   platform: StreamPlatform;
   url: string;
   enabled: boolean;
-  playerMode?: 'page' | 'embed';
   connectionId?: string;
 }
 
@@ -159,7 +163,6 @@ export interface StreamItemStatus {
   channel?: string;
   avatarUrl?: string;
   enabled: boolean;
-  playerMode?: 'page' | 'embed';
   state: StreamState;
   videoHeight?: number;
   hasView?: boolean;
@@ -189,6 +192,7 @@ export interface AppSnapshot {
   ui: UiState;
   settings: Settings;
   connections: StreamConnection[];
+  connectionAuth: Record<string, ConnectionAuthStatus>;
   runtime: Record<string, SlotRuntime>;
   streamStatus: Record<string, SlotStreamStatus>;
   overview: Record<string, SlotOverviewInfo>;
@@ -226,6 +230,7 @@ export interface HubSnapshot {
   slots: HubSlotInfo[];
   streamStatus: Record<string, SlotStreamStatus>;
   connections: StreamConnection[];
+  connectionAuth: Record<string, ConnectionAuthStatus>;
 }
 
 export interface UpdateStatus {

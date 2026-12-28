@@ -174,7 +174,6 @@ export function App() {
                   setExtensionsInitialQuery(undefined);
                   setExtensionsSlot(slot);
                 }}
-                onSetUi={updateUi}
                 onRequestConfirm={setConfirmRequest}
               />
             )}

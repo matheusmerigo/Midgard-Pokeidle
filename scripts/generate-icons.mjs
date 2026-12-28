@@ -72,5 +72,5 @@ for (const [prefix, names] of Object.entries(used)) {
   lines.push(`addCollection(${JSON.stringify(subset)});`);
 }
 
-fs.writeFileSync(outFile, `${lines.join('\n')}\n`, 'utf8');
+fs.writeFileSync(outFile, `${lines.join('\r\n')}\r\n`, 'utf8');
 console.log(`Generated src/renderer/icons.ts (${used.solar.size} solar, ${used.ri.size} ri)`);

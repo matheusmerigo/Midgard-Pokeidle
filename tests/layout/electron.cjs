@@ -4,7 +4,6 @@ const { setTimeout: wait } = require('node:timers/promises');
 const { app, BrowserWindow, WebContentsView, ipcMain } = require('electron');
 const { Slots } = require('../../src/main/runtime/slots.ts');
 const { observeWorkspaceBounds } = require('../../src/main/windows/workspaceLayout.ts');
-const { GRID_PRESETS } = require('../../src/shared/grid.ts');
 
 function measure() {
   return [...document.querySelectorAll('[data-slot-stage]')].map((el) => {
@@ -37,12 +36,12 @@ async function check() {
     focusZoomFactor: 1.2,
   }));
   const state = {
-    slots: accounts.slice(0, 4),
+    slots: accounts,
     groups: [],
     runtime: Object.fromEntries(
       accounts.map((a) => [a.id, { warming: false, cpuPercent: 1, memoryMB: 100 }]),
     ),
-    ui: { activePage: 'workspace', viewMode: 'grid', gridPreset: '2x2', activeSlotId: 's0' },
+    ui: { activePage: 'workspace', viewMode: 'focus', gridPreset: '2x2', activeSlotId: 's0' },
     settings: {},
     streamStatus: {},
     totalCpu: 1,
@@ -128,43 +127,28 @@ async function check() {
     }
     throw error;
   }
-  await verify(4);
+  await verify(1);
   win.setBounds({ x: 0, y: 0, width: 960, height: 600 });
   await wait(250);
-  await verify(4);
+  await verify(1);
   if (process.platform === 'win32') {
     win.maximize();
     await wait(350);
     assert.ok(win.isMaximized());
-    await verify(4);
+    await verify(1);
     win.unmaximize();
     await wait(350);
     assert.ok(!win.isMaximized());
-    await verify(4);
+    await verify(1);
   }
-  for (const preset of GRID_PRESETS) {
-    state.slots = preset.value === 'auto' ? accounts : accounts.slice(0, 4);
-    change({ gridPreset: preset.value, viewMode: 'grid' });
+  for (const id of ['s4', 's8', 's2']) {
+    change({ activeSlotId: id, viewMode: 'focus' });
     await wait(80);
-    await verify(state.slots.length);
-    change({ viewMode: 'focus', activeSlotId: 's2' });
-    await verify(1, 's2');
-    change({ viewMode: 'grid', activeSlotId: 's0' });
-    await verify(state.slots.length);
-  }
-  state.slots = accounts;
-  change({ gridPreset: '1x4' });
-  await verify(4);
-  for (const [count, first] of [
-    [4, 's4'],
-    [2, 's8'],
-  ]) {
-    await run("document.querySelector('main nav button:last-child').click()");
-    await verify(count, first);
+    await verify(1, id);
   }
   win.setBounds({ x: 0, y: 0, width: 1281, height: 721 });
   await wait(300);
-  await verify(2, 's8');
+  await verify(1, 's2');
   for (const view of views.values()) {
     win.contentView.removeChildView(view);
     view.webContents.close();

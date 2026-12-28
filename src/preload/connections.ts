@@ -40,7 +40,7 @@ const hubApi = {
   updateSlotStream: (
     slotId: string,
     streamId: string,
-    patch: { playerMode?: 'page' | 'embed'; connectionId?: string | null },
+    patch: { connectionId?: string | null },
   ): Promise<boolean> => ipcRenderer.invoke('midgard:updateSlotStream', slotId, streamId, patch),
   addStreamConnection: (platform: StreamPlatform): Promise<StreamConnection | null> =>
     ipcRenderer.invoke('midgard:addStreamConnection', platform),

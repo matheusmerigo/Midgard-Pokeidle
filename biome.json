@@ -7,9 +7,9 @@
       "tests/**",
       "vite.config.mts",
       "!src/renderer/icons.ts",
-      "!dist/**",
-      "!dist-electron/**",
-      "!release/**",
+      "!dist",
+      "!dist-electron",
+      "!release",
       "!node_modules/**"
     ]
   },
@@ -25,6 +25,7 @@
     "enabled": true,
     "indentStyle": "space",
     "indentWidth": 2,
+    "lineEnding": "crlf",
     "lineWidth": 110
   },
   "javascript": {
