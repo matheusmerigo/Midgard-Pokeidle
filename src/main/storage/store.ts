@@ -11,6 +11,7 @@ import {
   type SlotExtension,
   type SlotScript,
   type SlotStream,
+  type StreamConnection,
   type StreamPlatform,
 } from '../../shared/types';
 import { streamOrigin } from '../runtime/origins';
@@ -89,6 +90,10 @@ export function cleanStreams(
           platform,
           url: normalizeStreamUrl(platform, item.url),
           enabled: item.enabled === true,
+          playerMode: item.playerMode === 'embed' ? 'embed' : 'page',
+          ...(typeof item.connectionId === 'string' && item.connectionId.trim()
+            ? { connectionId: item.connectionId.trim().slice(0, 128) }
+            : {}),
         };
       });
   }
@@ -111,6 +116,28 @@ export function cleanStreams(
     });
   }
   return migrated;
+}
+
+function cleanConnections(raw: unknown): StreamConnection[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  return raw
+    .filter((item): item is Partial<StreamConnection> => Boolean(item && typeof item === 'object'))
+    .slice(0, 128)
+    .map((item) => {
+      let id =
+        String(item.id || newId())
+          .trim()
+          .slice(0, 128) || newId();
+      while (seen.has(id)) id = newId();
+      seen.add(id);
+      return {
+        id,
+        platform: item.platform === 'kick' ? 'kick' : 'twitch',
+        name: cleanName(item.name, item.platform === 'kick' ? 'Kick' : 'Twitch'),
+        enabled: item.enabled !== false,
+      };
+    });
 }
 
 export function cleanExtensions(raw: unknown): SlotExtension[] {
@@ -168,7 +195,7 @@ export function cleanUrl(raw: unknown): string | null {
 }
 
 export function cleanEcoMode(raw: unknown, fallback: EcoMode = 'eco'): EcoMode {
-  if (raw === 'normal' || raw === 'eco' || raw === 'ultra') return raw;
+  if (raw === 'normal' || raw === 'eco') return raw;
   return fallback;
 }
 
@@ -194,12 +221,13 @@ function defaultConfig(): AppConfig {
       autoReconnect: true,
       preventSleep: true,
       defaultEcoMode: 'eco',
-      memoryGuardMB: 384,
+      memoryGuardMB: 1260,
       autoReloadMinutes: 180,
       autoCacheCleanMinutes: 0,
       twitchChannels: [],
       kickChannels: [],
     },
+    connections: [],
   };
 }
 
@@ -290,7 +318,7 @@ export class Store {
               id,
               groupId: groupIds.has(s.groupId) ? s.groupId : (groups[0]?.id ?? ''),
               name: cleanName(s.name, 'Conta'),
-              url: cleanUrl(s.url) || 'https://pokeidle.io',
+              url: cleanUrl(s.url) || 'https://pokeidle.io/multi',
               running: hadLegacyProxy ? false : s.running === true,
               muted: s.muted === true,
               ecoMode: cleanEcoMode(s.ecoMode, 'eco'),
@@ -309,11 +337,19 @@ export class Store {
           })
       : [];
     const settings = sanitizeSettingsPatch(base.settings, raw.settings);
+    const connections = cleanConnections(raw.connections);
     const ui = {
       ...base.ui,
       ...(raw.ui || {}),
+      activePage:
+        raw.ui?.activePage === 'overview' ||
+        raw.ui?.activePage === 'workspace' ||
+        raw.ui?.activePage === 'streams' ||
+        raw.ui?.activePage === 'settings'
+          ? raw.ui.activePage
+          : 'overview',
       gridPreset: isGridPreset(raw.ui?.gridPreset) ? raw.ui.gridPreset : base.ui.gridPreset,
-      viewMode: raw.ui?.viewMode === 'grid' ? ('grid' as const) : base.ui.viewMode,
+      viewMode: 'focus' as const,
       activeGroupId:
         raw.ui?.activeGroupId && groupIds.has(raw.ui.activeGroupId)
           ? raw.ui.activeGroupId
@@ -324,7 +360,13 @@ export class Store {
       typeof raw.schemaVersion === 'number' && Number.isFinite(raw.schemaVersion)
         ? Math.max(CURRENT_SCHEMA_VERSION, Math.floor(raw.schemaVersion))
         : CURRENT_SCHEMA_VERSION;
-    return { schemaVersion, groups, slots, ui, settings };
+    const connectionIds = new Set(connections.map((connection) => connection.id));
+    for (const slot of slots) {
+      for (const stream of slot.streams ?? []) {
+        if (stream.connectionId && !connectionIds.has(stream.connectionId)) delete stream.connectionId;
+      }
+    }
+    return { schemaVersion, groups, slots, ui, settings, connections };
   }
 
   private backupExistingSync(): void {
@@ -418,7 +460,8 @@ export class Store {
     const hasGroups = 'groups' in obj && obj.groups !== undefined;
     const hasSlots = 'slots' in obj && obj.slots !== undefined;
     const hasSettings = 'settings' in obj && obj.settings !== undefined;
-    if (!hasGroups && !hasSlots && !hasSettings) {
+    const hasConnections = 'connections' in obj && obj.connections !== undefined;
+    if (!hasGroups && !hasSlots && !hasSettings && !hasConnections) {
       throw new Error('Formato de backup não reconhecido.');
     }
     if (hasGroups) {
@@ -480,12 +523,28 @@ export class Store {
         'preventSleep',
       ]);
     }
+    if (hasConnections) {
+      if (!Array.isArray(obj.connections)) throw new Error('SeÃ§Ã£o "connections" invÃ¡lida no backup.');
+      for (const connection of obj.connections) {
+        if (!connection || typeof connection !== 'object' || Array.isArray(connection)) {
+          throw new Error('ConexÃ£o malformada no backup.');
+        }
+        const record = connection as Record<string, unknown>;
+        if (record.platform !== 'twitch' && record.platform !== 'kick') {
+          throw new Error('Plataforma de conexÃ£o invÃ¡lida no backup.');
+        }
+        if (record.name !== undefined && typeof record.name !== 'string') {
+          throw new Error('Nome de conexÃ£o invÃ¡lido no backup.');
+        }
+      }
+    }
     const currentBounds = this.data.ui.windowBounds;
     return this.sanitizeConfig(
       {
         groups: hasGroups ? (obj.groups as AppConfig['groups']) : this.data.groups,
         slots: hasSlots ? (obj.slots as AppConfig['slots']) : this.data.slots,
         settings: sanitizeSettingsPatch(this.data.settings, obj.settings),
+        connections: hasConnections ? (obj.connections as AppConfig['connections']) : this.data.connections,
         ui: {
           ...this.data.ui,
           windowBounds: currentBounds,

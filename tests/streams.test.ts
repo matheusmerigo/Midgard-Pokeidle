@@ -95,13 +95,13 @@ function ecoHost(t, paused = false) {
   return { slots, view, capture };
 }
 
-test('Leaving the grid immediately hides native views even with a stalled Eco capture', async (t) => {
+test('Eco keeps the live view until a snapshot exists, then hides it when leaving the grid', async (t) => {
   const { slots, view, capture } = ecoHost(t);
   const late = Promise.withResolvers();
   capture.mock.mockImplementation(() => late.promise);
   slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: true }]);
   assert.equal(capture.mock.callCount(), 1);
-  assert.equal(view.shown, false);
+  assert.equal(view.shown, true);
   slots.setLayout([]);
   assert.equal(view.shown, false);
   slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: false }]);
@@ -339,6 +339,103 @@ test('Hub restore removes hidden CSS even if insertion finished after a rapid re
   await nextTurn();
   assert.deepEqual(removed, ['hidden', 'hidden']);
   assert.equal(entry.hiddenCssKey, null);
+});
+
+test('Duplicate channel URLs and automatic selection share one player per account and platform', async (t) => {
+  const { manager, slots } = setup(t, ['a', 'b']);
+  const account = slots.get('a');
+  account.streams.unshift({ id: 'auto', platform: 'kick', url: '', enabled: true });
+  account.streams.push(
+    { id: 'dup', platform: 'kick', url: 'https://www.kick.com/DeMo/?ref=home', enabled: true },
+    { id: 'twitch', platform: 'twitch', url: 'https://www.twitch.tv/demo', enabled: true },
+  );
+  manager.isChannelLive = async () => 'live';
+  manager.syncAll();
+  manager.syncAll();
+  await nextTurn();
+  t.mock.timers.tick(5000);
+  t.mock.timers.tick(5000);
+  await nextTurn();
+  assert.deepEqual([...manager.views.keys()].sort(), ['a:s', 'a:twitch', 'b:s']);
+  assert.equal(
+    manager.getStatusSnapshot([account]).a.items.every((item) => item.hasView),
+    true,
+  );
+  assert.equal(manager.playerKey('a', 'auto'), 'a:s');
+  assert.equal(manager.playerKey('a', 'dup'), 'a:s');
+  const wc = manager.views.get('a:s').view.webContents;
+  wc.reload = t.mock.fn();
+  manager.controlHubView('a', { kind: 'stream', streamId: 'dup' }, 'reload');
+  assert.equal(wc.reload.mock.callCount(), 1);
+  manager.closeSlot('a');
+  assert.equal(manager.sharedPlayers.size, 0);
+  assert.deepEqual([...manager.views.keys()], ['b:s']);
+});
+
+test('A duplicate takes over when its owner is disabled', async (t) => {
+  const { manager, slots } = setup(t);
+  const account = slots.get('a');
+  account.streams.push({ id: 'dup', platform: 'kick', url: 'https://kick.com/DEMO', enabled: true });
+  manager.syncAll();
+  await nextTurn();
+  assert.deepEqual([...manager.views.keys()], ['a:s']);
+  account.streams[0].enabled = false;
+  manager.syncAll();
+  await nextTurn();
+  t.mock.timers.tick(5000);
+  assert.deepEqual([...manager.views.keys()], ['a:dup']);
+  assert.equal(manager.sharedPlayers.size, 0);
+});
+
+test('Kick player changes reuse the same view, partition and canonical channel for aliases', async (t) => {
+  const { manager, slots } = setup(t);
+  const account = slots.get('a');
+  const direct = account.streams[0];
+  direct.url = 'https://www.kick.com/Demo/?ref=user';
+  account.streams.push({ id: 'auto', enabled: true, platform: 'kick', url: '', playerMode: 'embed' });
+  manager.isChannelLive = async () => 'live';
+  manager.syncAll();
+  await nextTurn();
+  const { view } = manager.views.get('a:s');
+  assert.equal(view.webContents.loadedUrl, direct.url);
+  assert.equal(view.options.webPreferences.partition, 'a');
+  const load = t.mock.method(view.webContents, 'loadURL');
+  direct.playerMode = 'embed';
+  manager.syncAll();
+  await nextTurn();
+  manager.syncAll();
+  await nextTurn();
+  assert.equal(load.mock.callCount(), 1);
+  assert.equal(view.webContents.loadedUrl, 'https://player.kick.com/demo?autoplay=true&muted=true');
+  assert.equal(manager.views.size, 1);
+  const status = manager.getStatusSnapshot([account]).a.items;
+  for (const item of status) {
+    assert.equal(item.playerMode, 'embed');
+    assert.equal(item.activeUrl, direct.url);
+    assert.equal(item.channel, 'Demo');
+    assert.equal(item.hasView, true);
+  }
+  direct.playerMode = 'page';
+  manager.syncAll();
+  await nextTurn();
+  assert.equal(manager.views.get('a:s').view, view);
+  assert.equal(view.webContents.loadedUrl, direct.url);
+  assert.equal(load.mock.callCount(), 2);
+  assert.equal(manager.getStatusSnapshot([account]).a.items[1].playerMode, 'page');
+});
+
+test('An automatic Kick channel uses its resolved slug without rewriting the saved URL', async (t) => {
+  const { manager, slots } = setup(t);
+  const stream = slots.get('a').streams[0];
+  stream.url = '';
+  stream.playerMode = 'embed';
+  manager.isChannelLive = async () => 'live';
+  manager.syncAll();
+  await nextTurn();
+  const entry = manager.views.get('a:s');
+  assert.equal(stream.url, '');
+  assert.equal(entry.targetUrl, 'https://kick.com/demo');
+  assert.equal(entry.view.webContents.loadedUrl, 'https://player.kick.com/demo?autoplay=true&muted=true');
 });
 
 test('Stream starts are staggered across accounts and cancel when a slot closes', async (t) => {

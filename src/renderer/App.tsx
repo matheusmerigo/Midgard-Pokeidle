@@ -7,30 +7,19 @@ import { OverviewPage } from './pages/OverviewPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { setMetrics, syncMetricsFromSnapshot } from './state/metricsStore';
 
-const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })));
 const ConnectionsPage = lazy(() =>
   import('./pages/ConnectionsPage').then((m) => ({ default: m.ConnectionsPage })),
 );
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 const AccountModal = lazy(() => import('./modals/AccountModal').then((m) => ({ default: m.AccountModal })));
-const GridLayoutModal = lazy(() =>
-  import('./modals/GridLayoutModal').then((m) => ({ default: m.GridLayoutModal })),
-);
-const GroupPickerModal = lazy(() =>
-  import('./modals/GroupPickerModal').then((m) => ({ default: m.GroupPickerModal })),
-);
 const ExtensionsModal = lazy(() =>
   import('./modals/ExtensionsModal').then((m) => ({ default: m.ExtensionsModal })),
 );
 
-const ROTOM_SNIPER_ID = 'olccbpdjdkbfgondiiaicmlifhbcggmk';
-
 export function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [gridModalOpen, setGridModalOpen] = useState(false);
-  const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [extensionsSlot, setExtensionsSlot] = useState<Slot | null>(null);
   const [extensionsInitialQuery, setExtensionsInitialQuery] = useState<string | undefined>(undefined);
@@ -39,6 +28,7 @@ export function App() {
   const [streamSlotId, setStreamSlotId] = useState<string>('');
   const [streamSelection, setStreamSelection] = useState<StreamHubSelection | null>(null);
   const [maximized, setMaximized] = useState(false);
+  const [hostFocused, setHostFocused] = useState(true);
 
   useEffect(() => {
     let acceptInitial = true;
@@ -71,12 +61,24 @@ export function App() {
       });
     });
     const offMax = window.midgard.onMaximized(setMaximized);
+    let hostFocusEventSeen = false;
+    const offHostFocus = window.midgard.onHostFocus((focused) => {
+      hostFocusEventSeen = true;
+      setHostFocused(focused);
+    });
+    void window.midgard
+      .getHostFocus()
+      .then((focused) => {
+        if (!hostFocusEventSeen) setHostFocused(focused);
+      })
+      .catch(() => {});
     return () => {
       acceptInitial = false;
       offState();
       offMetrics();
       offSnaps();
       offMax();
+      offHostFocus();
     };
   }, []);
 
@@ -132,16 +134,7 @@ export function App() {
     }
   };
 
-  const openStreamInTab = (slot: Slot) => {
-    setStreamSlotId(slot.id);
-    setStreamSelection(null);
-    navigate('streams');
-  };
-
-  const groupSlots =
-    snapshot.groups.length === 0
-      ? snapshot.slots
-      : snapshot.slots.filter((s) => s.groupId === snapshot.ui.activeGroupId);
+  const groupSlots = snapshot.slots;
   const activeSlot = groupSlots.find((s) => s.id === snapshot.ui.activeSlotId) ?? groupSlots[0] ?? null;
 
   return (
@@ -150,7 +143,7 @@ export function App() {
         maximized ? 'p-1.5' : 'p-2'
       }`}
     >
-      <WindowBar snapshot={snapshot} maximized={maximized} />
+      <WindowBar maximized={maximized} />
 
       <div className="flex-1 flex min-h-0 overflow-hidden gap-2">
         <Sidebar
@@ -158,10 +151,10 @@ export function App() {
           activePage={snapshot.ui.activePage}
           activeSlot={activeSlot}
           onNavigate={navigate}
-          onAddAccount={openAddModal}
-          onOpenGroupPicker={() => setGroupModalOpen(true)}
-          onOpenGridPicker={() => setGridModalOpen(true)}
-          onRequestConfirm={setConfirmRequest}
+          onSelectSlot={(slot) => {
+            updateUi({ activePage: 'workspace', activeSlotId: slot.id, viewMode: 'focus' });
+            if (!snapshot.runtime[slot.id]) void window.midgard.toggleSlotRunning(slot.id, true);
+          }}
         />
 
         <main className="flex-1 min-w-0 overflow-hidden">
@@ -173,54 +166,19 @@ export function App() {
               <WorkspacePage
                 snapshot={snapshot}
                 ecoSnapshots={ecoSnapshots}
-                modalOpen={
-                  modalOpen ||
-                  gridModalOpen ||
-                  groupModalOpen ||
-                  Boolean(confirmRequest) ||
-                  Boolean(extensionsSlot)
-                }
+                hostFocused={hostFocused}
+                modalOpen={modalOpen || Boolean(confirmRequest) || Boolean(extensionsSlot)}
                 onAddAccount={openAddModal}
-                onOpenStream={openStreamInTab}
+                onEditSlot={openEditModal}
                 onOpenExtensions={(slot) => {
                   setExtensionsInitialQuery(undefined);
                   setExtensionsSlot(slot);
-                }}
-                onOpenRebuy={(slot) => {
-                  void window.midgard.openRotomSniper(slot.id).then((res) => {
-                    if (!res.ok) {
-                      setExtensionsInitialQuery(ROTOM_SNIPER_ID);
-                      setExtensionsSlot(slot);
-                    }
-                  });
                 }}
                 onSetUi={updateUi}
                 onRequestConfirm={setConfirmRequest}
               />
             )}
             <Suspense fallback={null}>
-              {snapshot.ui.activePage === 'accounts' && (
-                <AccountsPage
-                  snapshot={snapshot}
-                  onEditAccount={openEditModal}
-                  onOpenStream={openStreamInTab}
-                  onOpenExtensions={(slot) => {
-                    setExtensionsInitialQuery(undefined);
-                    setExtensionsSlot(slot);
-                  }}
-                  onOpenRebuy={(slot) => {
-                    void window.midgard.openRotomSniper(slot.id).then((res) => {
-                      if (!res.ok) {
-                        setExtensionsInitialQuery(ROTOM_SNIPER_ID);
-                        setExtensionsSlot(slot);
-                      }
-                    });
-                  }}
-                  onOpenInWorkspace={openAccountInWorkspace}
-                  onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
-                  onRequestConfirm={setConfirmRequest}
-                />
-              )}
               {snapshot.ui.activePage === 'streams' && (
                 <ConnectionsPage
                   embedded
@@ -241,7 +199,7 @@ export function App() {
         {modalOpen && (
           <AccountModal
             key={editingSlot?.id ?? 'new'}
-            groups={snapshot.groups}
+            groups={[]}
             defaultGroupId={snapshot.ui.activeGroupId}
             defaultEcoMode={snapshot.settings.defaultEcoMode}
             editingSlot={editingSlot}
@@ -252,25 +210,6 @@ export function App() {
               }
               return window.midgard.addSlot(data);
             }}
-          />
-        )}
-        {gridModalOpen && (
-          <GridLayoutModal
-            viewMode={snapshot.ui.viewMode}
-            value={snapshot.ui.gridPreset || 'auto'}
-            onSelectGrid={(preset) =>
-              updateUi({ activePage: 'workspace', viewMode: 'grid', gridPreset: preset })
-            }
-            onClose={() => setGridModalOpen(false)}
-          />
-        )}
-        {groupModalOpen && (
-          <GroupPickerModal
-            groups={snapshot.groups}
-            slots={snapshot.slots}
-            activeGroupId={snapshot.ui.activeGroupId}
-            onSelectGroup={(groupId) => updateUi({ activeGroupId: groupId })}
-            onClose={() => setGroupModalOpen(false)}
           />
         )}
         {extensionsSlot && (

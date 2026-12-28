@@ -1,3 +1,4 @@
+import type http from 'node:http';
 import path from 'node:path';
 import {
   BaseWindow,
@@ -22,6 +23,7 @@ import { normalizeStreamUrl } from '../storage/store';
 import { allowedPopup, platformForHost, streamOrigin } from './origins';
 
 const VIEW_BACKGROUND = '#0A0A0A';
+const GLOBAL_GOOGLE_PARTITION = 'persist:midgard-google';
 
 const STREAM_BLOCKED_DOMAINS = [
   'irc-ws.chat.twitch.tv',
@@ -70,6 +72,7 @@ interface StreamViewEntry {
   platform: StreamPlatform;
   view: WebContentsView;
   targetUrl: string;
+  navigationUrl: string;
   loading: boolean;
   failed: boolean;
   failedAt: number;
@@ -83,6 +86,7 @@ interface LoginViewEntry {
   key: string;
   slotId: string;
   platform: LoginPlatform;
+  connectionId?: string;
   view: WebContentsView;
 }
 
@@ -101,13 +105,26 @@ interface AuthInfo {
   kickToken?: string;
   googleSessionDetected: boolean;
   googleUser?: string;
+  googleName?: string;
+  googleAvatarUrl?: string;
 }
+
+const GOOGLE_AUTH_COOKIE_NAMES = new Set([
+  'SID',
+  'SSID',
+  'HSID',
+  'LSID',
+  'APISID',
+  'SAPISID',
+  '__Secure-1PSID',
+  '__Secure-3PSID',
+]);
 
 function maskGoogleEmail(email: string): string {
   const clean = email.trim();
   const at = clean.indexOf('@');
   if (at <= 0) return `${clean.slice(0, 4)}****`;
-  return `${clean.slice(0, Math.min(4, at))}****${clean.slice(at)}`;
+  return `${clean.slice(0, 4)}****${clean.slice(at)}`;
 }
 
 type ChannelLiveState = 'live' | 'offline' | 'unknown';
@@ -137,10 +154,109 @@ async function withAuthDeadline<T>(promise: Promise<T>, ms: number): Promise<T |
 
 type KickChannel = { status: ChannelLiveState; avatar: string | null };
 
+// Only canonical channel pages can share a player. Never merge login, video or clip routes.
+function channelKey(platform: StreamPlatform, url: string): string | null {
+  if (!url || streamOrigin(url) !== platform) return null;
+  const parsed = new URL(url);
+  const host = platform === 'kick' ? 'kick.com' : 'twitch.tv';
+  if (parsed.hostname !== host && parsed.hostname !== `www.${host}`) return null;
+  const channel = /^\/([\w-]+)\/?$/.exec(parsed.pathname)?.[1]?.toLowerCase();
+  if (!channel || ['login', 'signup', 'directory', 'videos', 'clips'].includes(channel)) return null;
+  return channel;
+}
+
+function _buildTwitchEmbedHtml(channel: string): string {
+  const safeChannel = JSON.stringify(channel);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body, #player { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0A0A0A; }
+</style>
+<script src="https://player.twitch.tv/js/embed/v1.js"></script>
+</head>
+<body>
+<div id="player"></div>
+<script>
+  (function () {
+    const channel = ${safeChannel};
+    let lastHeight = 160;
+    function post(state, height) {
+      window.postMessage({ type: 'midgard:twitch-playback', state, height: Number.isInteger(height) ? height : 0 }, window.location.origin);
+    }
+    if (!window.Twitch || !window.Twitch.Player) {
+      post('buffering', 0);
+      return;
+    }
+    const player = new window.Twitch.Player('player', {
+      channel,
+      width: '100%',
+      height: '100%',
+      autoplay: true,
+      muted: true,
+      parent: ['localhost'],
+    });
+    function pickLowestQuality() {
+      try {
+        const list = player.getQualities();
+        if (!Array.isArray(list) || !list.length) return;
+        const explicit = list.filter((q) => q && q.group && q.group !== 'auto' && q.group !== 'chunked');
+        const target = explicit.find((q) => /^160p/.test(q.group)) || explicit[explicit.length - 1];
+        if (target && target.group) {
+          player.setQuality(target.group);
+          const match = /^(\\d+)p/.exec(target.group);
+          if (match) lastHeight = Number(match[1]) || 160;
+        }
+      } catch {}
+    }
+    function syncPlaying() {
+      try {
+        player.setMuted(true);
+        pickLowestQuality();
+        const q = player.getQuality();
+        const match = typeof q === 'string' ? /^(\\d+)p/.exec(q) : null;
+        if (match) lastHeight = Number(match[1]) || lastHeight;
+      } catch {}
+      post('watching', lastHeight);
+    }
+    player.addEventListener(window.Twitch.Player.READY, () => {
+      try { player.setMuted(true); } catch {}
+      pickLowestQuality();
+    });
+    player.addEventListener(window.Twitch.Player.PLAYING, syncPlaying);
+    player.addEventListener(window.Twitch.Player.PAUSE, () => {
+      post('paused', lastHeight);
+      try { player.play(); } catch {}
+    });
+    player.addEventListener(window.Twitch.Player.PLAYBACK_BLOCKED, () => {
+      post('buffering', 0);
+      try { player.setMuted(true); player.play(); } catch {}
+    });
+    player.addEventListener(window.Twitch.Player.OFFLINE, () => post('paused', 0));
+    player.addEventListener(window.Twitch.Player.ENDED, () => post('paused', 0));
+    setInterval(() => {
+      try {
+        if (!player.isPaused() && !player.getEnded()) syncPlaying();
+      } catch {}
+    }, 15000);
+  })();
+</script>
+</body>
+</html>`;
+}
+
+void _buildTwitchEmbedHtml;
+
+function playerUrl(targetUrl: string): string {
+  return targetUrl;
+}
+
 // [Stream Manager]
 export class StreamManager {
   private readonly opts: StreamManagerOptions;
   private readonly views = new Map<string, StreamViewEntry>();
+  private readonly sharedPlayers = new Map<string, string>();
   private readonly viewByWcId = new Map<number, StreamViewEntry>();
   private readonly loginViews = new Map<string, LoginViewEntry>();
   private readonly startQueue = new Map<string, () => void>();
@@ -150,7 +266,10 @@ export class StreamManager {
   private readonly crashTimestamps = new Map<string, number[]>();
   private readonly crashPaused = new Set<string>();
   private readonly authCache = new Map<string, AuthInfo>();
-  private readonly googleUserCache = new Map<string, string>();
+  private readonly googleProfileCache = new Map<
+    string,
+    { email?: string; name?: string; avatarUrl?: string }
+  >();
   private readonly authInflight = new Map<string, Promise<AuthInfo>>();
   private readonly authGen = new Map<string, symbol>();
   private readonly cookieWatchers = new Map<string, () => void>();
@@ -168,6 +287,8 @@ export class StreamManager {
   private readonly avatarCache = new Map<string, { url: string | null; at: number }>();
   private readonly avatarInflight = new Map<string, Promise<void>>();
   private readonly kickChannelInflight = new Map<string, Promise<KickChannel>>();
+  private twitchEmbedServer: http.Server | null = null;
+  private twitchEmbedOrigin: string | null = null;
   private connectionsVisible = false;
   private connectionsSlotId: string | null = null;
   private checkTimer: ReturnType<typeof setInterval> | null = null;
@@ -180,6 +301,22 @@ export class StreamManager {
 
   constructor(opts: StreamManagerOptions) {
     this.opts = opts;
+  }
+
+  private connectionPartition(
+    slotId: string,
+    platform?: StreamPlatform | LoginPlatform,
+    connectionId?: string,
+  ): string {
+    if (platform === 'google') return GLOBAL_GOOGLE_PARTITION;
+    const id =
+      connectionId ??
+      (platform
+        ? this.opts.getSlot(slotId)?.streams?.find((stream) => stream.platform === platform)?.connectionId
+        : undefined);
+    return id
+      ? `persist:midgard-stream-${id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+      : this.opts.partitionOf(slotId);
   }
 
   private getOrCreateHiddenHost(): BaseWindow {
@@ -312,12 +449,13 @@ export class StreamManager {
             cookie.name === 'login' ||
             cookie.name === 'name')) ||
         (isKick && (cookie.name === 'session_token' || cookie.name.startsWith('remember_web'))) ||
-        (isGoogle && (cookie.name === 'SID' || cookie.name === '__Secure-1PSID'));
+        (isGoogle && GOOGLE_AUTH_COOKIE_NAMES.has(cookie.name));
       if (!isAuthCookie) return;
 
       // A debounced refresh must never join a lookup started before this cookie change.
-      this.authGen.set(slotId, Symbol());
-      this.authInflight.delete(slotId);
+      const authKey = `${slotId}:${partition}`;
+      this.authGen.set(authKey, Symbol());
+      this.authInflight.delete(authKey);
       const prev = this.authCache.get(slotId);
       if (prev) {
         this.authCache.set(slotId, {
@@ -332,7 +470,11 @@ export class StreamManager {
         slotId,
         setTimeout(() => {
           this.cookieRefreshTimers.delete(slotId);
-          void this.refreshAuth(slotId);
+          void this.refreshAuth(
+            slotId,
+            undefined,
+            partition === GLOBAL_GOOGLE_PARTITION ? 'google' : undefined,
+          );
         }, 400),
       );
     };
@@ -340,26 +482,34 @@ export class StreamManager {
     this.cookieWatchers.set(slotId, () => cookies.removeListener('changed', onChange));
   }
 
-  async refreshAuth(slotId: string): Promise<AuthInfo> {
-    const existing = this.authInflight.get(slotId);
+  async refreshAuth(
+    slotId: string,
+    connectionId?: string,
+    platform?: StreamPlatform | 'google',
+  ): Promise<AuthInfo> {
+    const partition = this.connectionPartition(slotId, platform, connectionId);
+    const authKey = `${slotId}:${partition}`;
+    const existing = this.authInflight.get(authKey);
     if (existing) return existing;
 
-    const partition = this.opts.partitionOf(slotId);
     this.ensureCookieWatcher(slotId, partition);
+    if (partition !== GLOBAL_GOOGLE_PARTITION) this.ensureCookieWatcher(slotId, GLOBAL_GOOGLE_PARTITION);
     const gen = Symbol();
-    this.authGen.set(slotId, gen);
+    this.authGen.set(authKey, gen);
 
     const job = (async () => {
       const ses = session.fromPartition(partition);
+      const authSes = platform === 'google' ? session.fromPartition(this.opts.partitionOf(slotId)) : ses;
+      const googleSes = session.fromPartition(GLOBAL_GOOGLE_PARTITION);
       const cookies = await withAuthDeadline(
         Promise.all([
-          ses.cookies.get({ url: 'https://www.twitch.tv' }),
-          ses.cookies.get({ url: 'https://kick.com' }),
-          ses.cookies.get({ url: 'https://accounts.google.com' }),
+          authSes.cookies.get({ url: 'https://www.twitch.tv' }),
+          authSes.cookies.get({ url: 'https://kick.com' }),
+          googleSes.cookies.get({ url: 'https://accounts.google.com' }),
         ]).catch(() => undefined),
         3000,
       );
-      if (!cookies || this.authGen.get(slotId) !== gen) {
+      if (!cookies || this.authGen.get(authKey) !== gen) {
         return this.authCache.get(slotId) ?? { twitch: false, kick: false, googleSessionDetected: false };
       }
       const [twitchCookies, kickCookies, googleCookies] = cookies;
@@ -375,14 +525,16 @@ export class StreamManager {
       const kickUser = kick
         ? canReuseKickUser
           ? prev?.kickUser
-          : await withAuthDeadline(this.resolveKickUser(slotId, ses, kickCookies), 6500)
+          : await withAuthDeadline(this.resolveKickUser(slotId, authSes, kickCookies), 6500)
         : undefined;
 
       const googleSessionDetected = googleCookies.some(
-        (c) => (c.name === 'SID' || c.name === '__Secure-1PSID') && Boolean(c.value),
+        (c) => GOOGLE_AUTH_COOKIE_NAMES.has(c.name) && Boolean(c.value),
       );
-      if (!googleSessionDetected) this.googleUserCache.delete(slotId);
-      const googleUser = googleSessionDetected ? this.googleUserCache.get(slotId) : undefined;
+      if (!googleSessionDetected) this.googleProfileCache.delete(GLOBAL_GOOGLE_PARTITION);
+      const googleProfile = googleSessionDetected
+        ? this.googleProfileCache.get(GLOBAL_GOOGLE_PARTITION)
+        : undefined;
       const next: AuthInfo = {
         twitch,
         twitchUser,
@@ -390,9 +542,11 @@ export class StreamManager {
         kickUser,
         kickToken,
         googleSessionDetected,
-        googleUser,
+        googleUser: googleProfile?.email,
+        googleName: googleProfile?.name,
+        googleAvatarUrl: googleProfile?.avatarUrl,
       };
-      if (this.authGen.get(slotId) !== gen) {
+      if (this.authGen.get(authKey) !== gen) {
         return this.authCache.get(slotId) ?? next;
       }
       this.authCache.set(slotId, next);
@@ -403,17 +557,19 @@ export class StreamManager {
         prev.kick !== next.kick ||
         prev.kickUser !== next.kickUser ||
         prev.googleSessionDetected !== next.googleSessionDetected ||
-        prev.googleUser !== next.googleUser
+        prev.googleUser !== next.googleUser ||
+        prev.googleName !== next.googleName ||
+        prev.googleAvatarUrl !== next.googleAvatarUrl
       ) {
         this.opts.onChange();
       }
       return next;
     })().finally(() => {
-      if (this.authInflight.get(slotId) === job) {
-        this.authInflight.delete(slotId);
+      if (this.authInflight.get(authKey) === job) {
+        this.authInflight.delete(authKey);
       }
     });
-    this.authInflight.set(slotId, job);
+    this.authInflight.set(authKey, job);
     return job;
   }
 
@@ -446,7 +602,32 @@ export class StreamManager {
     }
   }
 
+  private isTwitchEmbedUrl(raw: string): boolean {
+    if (!this.twitchEmbedOrigin) return false;
+    try {
+      const parsed = new URL(raw);
+      return parsed.origin === this.twitchEmbedOrigin && parsed.pathname === '/twitch-embed';
+    } catch {
+      return false;
+    }
+  }
+
+  private closeTwitchEmbedServer(): void {
+    this.twitchEmbedOrigin = null;
+    if (this.twitchEmbedServer) {
+      try {
+        this.twitchEmbedServer.close();
+      } catch {
+        // Ignore close errors during shutdown.
+      }
+      this.twitchEmbedServer = null;
+    }
+  }
+
   private destroyHiddenHostIfIdle(): void {
+    if (this.views.size === 0 && this.pendingStartTimers.size === 0 && this.startQueue.size === 0) {
+      this.closeTwitchEmbedServer();
+    }
     if (this.views.size === 0 && this.hiddenHost && !this.hiddenHost.isDestroyed()) {
       this.hiddenHost.destroy();
       this.hiddenHost = null;
@@ -540,7 +721,7 @@ export class StreamManager {
     const out: Record<string, SlotStreamStatus> = {};
 
     const buildItem = (slot: Slot, stream: SlotStream): StreamItemStatus => {
-      const key = `${slot.id}:${stream.id}`;
+      const key = this.playerKey(slot.id, stream.id);
       const entry = this.views.get(key);
       const alive = Boolean(entry && !entry.view.webContents.isDestroyed());
       const activeUrl = entry?.targetUrl || stream.url || undefined;
@@ -553,67 +734,37 @@ export class StreamManager {
           ? this.ensureAvatar(stream.platform, channel)
           : undefined;
 
-      if (!stream.enabled) {
-        return {
-          id: stream.id,
-          platform: stream.platform,
-          url: stream.url,
-          activeUrl,
-          channel,
-          avatarUrl,
-          enabled: false,
-          state: 'off',
-        };
-      }
-      if (!this.opts.isSlotRunning(slot.id)) {
-        return {
-          id: stream.id,
-          platform: stream.platform,
-          url: stream.url,
-          activeUrl,
-          channel,
-          avatarUrl,
-          enabled: true,
-          state: 'waiting-account',
-        };
-      }
-      if (alive && entry) {
-        return {
-          id: stream.id,
-          platform: stream.platform,
-          url: stream.url,
-          activeUrl,
-          channel,
-          avatarUrl,
-          enabled: true,
-          hasView: true,
-          videoHeight: entry.videoHeight,
-          state: entry.failed ? 'no-channel' : entry.loading ? 'loading' : (entry.playback ?? 'buffering'),
-        };
-      }
-      if (this.crashPaused.has(key)) {
-        return {
-          id: stream.id,
-          platform: stream.platform,
-          url: stream.url,
-          activeUrl,
-          channel,
-          avatarUrl,
-          enabled: true,
-          state: 'crash-paused',
-        };
-      }
-      const channels = stream.platform === 'twitch' ? settings.twitchChannels : settings.kickChannels;
-      const cached = this.liveChannelCache.get(stream.platform);
-      const hasGlobal = channels.length > 0 && cached?.status !== 'offline';
-      return {
+      const owner =
+        entry && entry.streamId !== stream.id
+          ? slot.streams?.find((item) => item.id === entry.streamId)
+          : stream;
+      const common = {
         id: stream.id,
         platform: stream.platform,
         url: stream.url,
         activeUrl,
         channel,
         avatarUrl,
-        enabled: true,
+        enabled: stream.enabled,
+        playerMode: owner?.playerMode ?? 'page',
+        connectionId: owner?.connectionId,
+      };
+      if (!stream.enabled) return { ...common, state: 'off' };
+      if (!this.opts.isSlotRunning(slot.id)) return { ...common, state: 'waiting-account' };
+      if (alive && entry) {
+        return {
+          ...common,
+          hasView: true,
+          videoHeight: entry.videoHeight,
+          state: entry.failed ? 'no-channel' : entry.loading ? 'loading' : (entry.playback ?? 'buffering'),
+        };
+      }
+      if (this.crashPaused.has(key)) return { ...common, state: 'crash-paused' };
+      const channels = stream.platform === 'twitch' ? settings.twitchChannels : settings.kickChannels;
+      const cached = this.liveChannelCache.get(stream.platform);
+      const hasGlobal = channels.length > 0 && cached?.status !== 'offline';
+      return {
+        ...common,
         state: stream.url || hasGlobal ? 'loading' : 'no-channel',
       };
     };
@@ -627,6 +778,8 @@ export class StreamManager {
         kickUser: auth?.kickUser,
         googleSessionDetected: auth?.googleSessionDetected ?? false,
         googleUser: auth?.googleUser,
+        googleName: auth?.googleName,
+        googleAvatarUrl: auth?.googleAvatarUrl,
         items: (slot.streams ?? []).map((s) => buildItem(slot, s)),
       };
     }
@@ -844,7 +997,7 @@ export class StreamManager {
 
   private createStreamView(slotId: string, stream: SlotStream, url: string): StreamViewEntry {
     const key = `${slotId}:${stream.id}`;
-    const partition = this.opts.partitionOf(slotId);
+    const partition = this.connectionPartition(slotId, stream.platform, stream.connectionId);
     this.opts.preparePartition(slotId, partition);
 
     const view = new WebContentsView({
@@ -875,6 +1028,7 @@ export class StreamManager {
       platform: stream.platform,
       view,
       targetUrl: url,
+      navigationUrl: playerUrl(url),
       loading: true,
       failed: false,
       failedAt: 0,
@@ -889,14 +1043,11 @@ export class StreamManager {
     });
 
     wc.on('ipc-message', (event, channel, state: unknown, height: unknown) => {
-      if (
-        channel !== 'midgard:playback' ||
-        this.views.get(key) !== entry ||
-        entry.failed ||
-        !event.senderFrame ||
-        event.senderFrame !== wc.mainFrame ||
-        streamOrigin(event.senderFrame.url) !== entry.platform
-      )
+      const validOrigin =
+        event.senderFrame === wc.mainFrame &&
+        (streamOrigin(event.senderFrame.url) === entry.platform ||
+          (entry.platform === 'twitch' && this.isTwitchEmbedUrl(event.senderFrame.url)));
+      if (channel !== 'midgard:playback' || this.views.get(key) !== entry || entry.failed || !validOrigin)
         return;
       if (state !== 'watching' && state !== 'paused' && state !== 'buffering') return;
       if (typeof height !== 'number' || !Number.isInteger(height) || height < 0 || height > 16384) return;
@@ -926,7 +1077,7 @@ export class StreamManager {
       }
     });
     wc.on('did-navigate', () => {
-      void this.refreshAuth(slotId);
+      void this.refreshAuth(slotId, stream.connectionId, stream.platform);
     });
     wc.on('dom-ready', () => {
       this.syncStreamHiddenCss(entry);
@@ -936,7 +1087,7 @@ export class StreamManager {
       entry.failed = false;
       this.syncStreamHiddenCss(entry);
       markLoaded();
-      void this.refreshAuth(slotId);
+      void this.refreshAuth(slotId, stream.connectionId, stream.platform);
     });
     wc.on('did-stop-loading', () => {
       if (!entry.failed) markLoaded();
@@ -995,7 +1146,7 @@ export class StreamManager {
     this.attachToHiddenHost(entry);
     this.opts.onChange();
 
-    void wc.loadURL(url).catch(() => {});
+    void wc.loadURL(entry.navigationUrl).catch(() => {});
     return entry;
   }
 
@@ -1035,6 +1186,7 @@ export class StreamManager {
   }
 
   close(key: string): void {
+    this.sharedPlayers.delete(key);
     this.clearPendingStart(key);
     this.syncSeq.delete(key);
     const entry = this.views.get(key);
@@ -1058,6 +1210,9 @@ export class StreamManager {
   }
 
   closeSlot(slotId: string): void {
+    for (const key of this.sharedPlayers.keys()) {
+      if (key.startsWith(`${slotId}:`)) this.sharedPlayers.delete(key);
+    }
     for (const key of [...this.pendingStartTimers.keys(), ...this.startQueue.keys()]) {
       if (key.startsWith(`${slotId}:`)) this.clearPendingStart(key);
     }
@@ -1090,6 +1245,7 @@ export class StreamManager {
     this.liveChannelCache.clear();
     this.viewByWcId.clear();
     this.syncSeq.clear();
+    this.sharedPlayers.clear();
     this.crashTimestamps.clear();
     this.crashPaused.clear();
     for (const id of this.cookieWatchers.keys()) this.clearAuthCache(id);
@@ -1099,6 +1255,12 @@ export class StreamManager {
       this.hiddenHost.destroy();
       this.hiddenHost = null;
     }
+    this.closeTwitchEmbedServer();
+  }
+
+  private playerKey(slotId: string, streamId: string): string {
+    const key = `${slotId}:${streamId}`;
+    return this.sharedPlayers.get(key) ?? key;
   }
 
   private async syncOneStream(slotId: string, stream: SlotStream): Promise<void> {
@@ -1113,7 +1275,7 @@ export class StreamManager {
 
     const requestedUrl = stream.url;
     const requestedPlatform = stream.platform;
-    const existingBefore = this.views.get(key);
+    const existingBefore = this.views.get(this.playerKey(slotId, stream.id));
     const url = await this.resolveStreamUrl(stream, existingBefore?.targetUrl);
     if (this.syncSeq.get(key) !== seq) return;
     if (this.opts.hostWin.isDestroyed() || !url || !this.opts.isSlotRunning(slotId)) {
@@ -1128,15 +1290,41 @@ export class StreamManager {
       return;
     }
 
+    if (latestStream.platform !== requestedPlatform || latestStream.url !== requestedUrl) {
+      return this.syncOneStream(slotId, latestStream);
+    }
+    const channel = channelKey(stream.platform, url);
+    if (channel) {
+      const candidates =
+        latestSlot.streams?.filter((item) => item.enabled && item.platform === stream.platform) ?? [];
+      // Prefer direct channels regardless of the order in which global lookups resolve.
+      const owner =
+        candidates.find((item) => channelKey(item.platform, item.url) === channel) ??
+        candidates.find((item) => !item.url);
+      if (owner && owner.id !== stream.id) {
+        const ownerKey = `${slotId}:${owner.id}`;
+        if (this.sharedPlayers.get(key) !== ownerKey) {
+          this.close(key);
+          this.sharedPlayers.set(key, ownerKey);
+          this.opts.onChange();
+        }
+        return;
+      }
+    }
+    if (this.sharedPlayers.delete(key)) this.opts.onChange();
     const existing = this.views.get(key);
     if (existing && !existing.view.webContents.isDestroyed()) {
       const shouldRetryFailed = existing.failed && Date.now() - existing.failedAt >= STREAM_FAILED_RETRY_MS;
-      if (existing.targetUrl !== url || shouldRetryFailed) {
+      const navigationUrl = playerUrl(url);
+      if (existing.targetUrl !== url || existing.navigationUrl !== navigationUrl || shouldRetryFailed) {
         existing.targetUrl = url;
+        existing.navigationUrl = navigationUrl;
+        existing.playback = undefined;
+        existing.videoHeight = undefined;
         existing.failed = false;
         existing.failedAt = 0;
         existing.loading = true;
-        void existing.view.webContents.loadURL(url).catch(() => {});
+        void existing.view.webContents.loadURL(navigationUrl).catch(() => {});
       }
       return;
     }
@@ -1162,7 +1350,7 @@ export class StreamManager {
         latestSlot.name,
         `Stream ${current.platform === 'twitch' ? 'Twitch' : 'Kick'} iniciada (${this.extractChannelLabel(current.platform, url) ?? url})`,
       );
-      void this.refreshAuth(slotId);
+      void this.refreshAuth(slotId, stream.connectionId, stream.platform);
     });
     this.drainStarts();
   }
@@ -1170,6 +1358,9 @@ export class StreamManager {
   syncSlot(slotId: string): void {
     const slot = this.opts.getSlot(slotId);
     const desiredIds = new Set((slot?.streams ?? []).map((s) => `${slotId}:${s.id}`));
+    for (const key of this.sharedPlayers.keys()) {
+      if (key.startsWith(`${slotId}:`) && !desiredIds.has(key)) this.sharedPlayers.delete(key);
+    }
     for (const key of [...this.pendingStartTimers.keys(), ...this.startQueue.keys()]) {
       if (key.startsWith(`${slotId}:`) && !desiredIds.has(key)) {
         this.clearPendingStart(key);
@@ -1227,7 +1418,7 @@ export class StreamManager {
   private loginHome(platform: LoginPlatform): string {
     switch (platform) {
       case 'google':
-        return 'https://accounts.google.com/';
+        return 'https://myaccount.google.com/?hl=en';
       case 'twitch':
         return 'https://www.twitch.tv/login';
       case 'kick':
@@ -1235,12 +1426,20 @@ export class StreamManager {
     }
   }
 
-  private getOrCreateLoginView(slotId: string, platform: LoginPlatform): LoginViewEntry {
-    const key = `${slotId}:login:${platform}`;
+  private getOrCreateLoginView(
+    slotId: string,
+    platform: LoginPlatform,
+    connectionId?: string,
+  ): LoginViewEntry {
+    const key = `${slotId}:login:${platform}:${connectionId ?? 'default'}`;
     const existing = this.loginViews.get(key);
     if (existing && !existing.view.webContents.isDestroyed()) return existing;
 
-    const partition = this.opts.partitionOf(slotId);
+    const partition = this.connectionPartition(
+      slotId,
+      platform === 'google' ? 'google' : platform,
+      connectionId,
+    );
     this.opts.preparePartition(slotId, partition);
     const view = new WebContentsView({
       webPreferences: {
@@ -1276,7 +1475,6 @@ export class StreamManager {
           ? {
               action: 'allow',
               overrideBrowserWindowOptions: {
-                backgroundColor: VIEW_BACKGROUND,
                 webPreferences: {
                   partition,
                   sandbox: true,
@@ -1290,48 +1488,111 @@ export class StreamManager {
       );
     }
     view.webContents.on('did-navigate', () => {
-      void this.refreshAuth(slotId);
+      if (platform === 'google') {
+        setTimeout(() => void this.captureGoogleProfile(view.webContents), 900);
+      }
+      void this.refreshAuth(slotId, connectionId, platform === 'google' ? 'google' : platform).then(
+        (auth) => {
+          const authenticated =
+            platform === 'google'
+              ? auth.googleSessionDetected
+              : platform === 'twitch'
+                ? auth.twitch
+                : auth.kick;
+          if (authenticated && !view.webContents.isDestroyed()) view.setVisible(false);
+        },
+      );
     });
     view.webContents.on('did-finish-load', () => {
       if (platform === 'google') {
-        void this.captureGoogleEmail(slotId, view.webContents);
+        void this.captureGoogleProfile(view.webContents);
+        setTimeout(() => void this.captureGoogleProfile(view.webContents), 1200);
       }
-      void this.refreshAuth(slotId);
+      void this.refreshAuth(slotId, connectionId, platform === 'google' ? 'google' : platform).then(
+        (auth) => {
+          const authenticated =
+            platform === 'google'
+              ? auth.googleSessionDetected
+              : platform === 'twitch'
+                ? auth.twitch
+                : auth.kick;
+          if (authenticated && !view.webContents.isDestroyed()) view.setVisible(false);
+        },
+      );
     });
 
-    const entry: LoginViewEntry = { key, slotId, platform, view };
+    const entry: LoginViewEntry = { key, slotId, platform, connectionId, view };
     this.loginViews.set(key, entry);
     void view.webContents.loadURL(url).catch(() => {});
     return entry;
   }
 
-  private async captureGoogleEmail(slotId: string, wc: WebContents): Promise<void> {
+  private async captureGoogleProfile(wc: WebContents): Promise<void> {
     if (wc.isDestroyed()) return;
     try {
-      const email = (await wc.executeJavaScript(
+      const profile = (await wc.executeJavaScript(
         `(() => {
           const emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/;
-          const attr = document.querySelector('[data-email]')?.getAttribute('data-email');
-          if (attr && emailRe.test(attr)) return attr.match(emailRe)[0];
+          const emailNode = document.querySelector('[data-email]');
+          const attr = emailNode?.getAttribute('data-email');
+          let email = attr && emailRe.test(attr) ? attr.match(emailRe)?.[0] : '';
           const labeled = document.querySelector('[aria-label*="@"]');
           const labelMatch = labeled?.getAttribute('aria-label')?.match(emailRe);
-          if (labelMatch) return labelMatch[0];
+          if (!email && labelMatch) email = labelMatch[0];
           const textMatch = document.body?.innerText?.match(emailRe);
-          return textMatch ? textMatch[0] : null;
+          if (!email && textMatch) email = textMatch[0];
+          const avatar = Array.from(document.images).find((img) => /googleusercontent\\.com/i.test(img.src));
+          const nameNode = document.querySelector(
+            '[data-name], [data-display-name], [aria-label^="Google Account"], h1',
+          );
+          const titleName = document.querySelector('meta[property="og:title"]')?.getAttribute('content');
+          return {
+            email: email || null,
+            name:
+              nameNode?.getAttribute('data-name') ||
+              nameNode?.getAttribute('data-display-name') ||
+              nameNode?.textContent?.trim() ||
+              titleName ||
+              null,
+            avatarUrl: avatar?.src || null,
+          };
         })()`,
         true,
-      )) as string | null;
-      if (typeof email === 'string' && email.includes('@')) {
-        const masked = maskGoogleEmail(email);
-        if (this.googleUserCache.get(slotId) !== masked) {
-          this.googleUserCache.set(slotId, masked);
-          const cached = this.authCache.get(slotId);
-          if (cached?.googleSessionDetected) {
-            this.authCache.set(slotId, { ...cached, googleUser: masked });
-            this.opts.onChange();
-          }
+      )) as { email?: string | null; name?: string | null; avatarUrl?: string | null } | null;
+      if (!profile) return;
+      const nextProfile = {
+        email:
+          typeof profile.email === 'string' && profile.email.includes('@')
+            ? maskGoogleEmail(profile.email)
+            : undefined,
+        name: typeof profile.name === 'string' ? profile.name.trim() || undefined : undefined,
+        avatarUrl:
+          typeof profile.avatarUrl === 'string' && /^https:\/\/[^\s]+$/i.test(profile.avatarUrl)
+            ? profile.avatarUrl
+            : undefined,
+      };
+      const previous = this.googleProfileCache.get(GLOBAL_GOOGLE_PARTITION);
+      if (
+        previous?.email === nextProfile.email &&
+        previous?.name === nextProfile.name &&
+        previous?.avatarUrl === nextProfile.avatarUrl
+      ) {
+        return;
+      }
+      this.googleProfileCache.set(GLOBAL_GOOGLE_PARTITION, nextProfile);
+      let changed = false;
+      for (const [cachedSlotId, cached] of this.authCache) {
+        if (cached.googleSessionDetected) {
+          this.authCache.set(cachedSlotId, {
+            ...cached,
+            googleUser: nextProfile.email,
+            googleName: nextProfile.name,
+            googleAvatarUrl: nextProfile.avatarUrl,
+          });
+          changed = true;
         }
       }
+      if (changed) this.opts.onChange();
     } catch {
       // Ignore transient errors during navigation.
     }
@@ -1381,8 +1642,8 @@ export class StreamManager {
 
     const nextKey =
       selection.kind === 'login'
-        ? `${slotId}:login:${selection.platform}`
-        : `${slotId}:${selection.streamId}`;
+        ? `${slotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
+        : this.playerKey(slotId, selection.streamId);
     const nextIsLogin = selection.kind === 'login';
     const bounds = {
       x: Math.round(rect.x),
@@ -1414,7 +1675,7 @@ export class StreamManager {
     this.activeHubBoundsKey = nextBoundsKey;
 
     if (selection.kind === 'login') {
-      const loginEntry = this.getOrCreateLoginView(slotId, selection.platform);
+      const loginEntry = this.getOrCreateLoginView(slotId, selection.platform, selection.connectionId);
       this.detachViewFromParents(loginEntry.view);
       hubWin.contentView.addChildView(loginEntry.view);
       loginEntry.view.setBounds(bounds);
@@ -1439,8 +1700,8 @@ export class StreamManager {
   controlHubView(slotId: string, selection: StreamHubSelection, action: 'back' | 'reload' | 'home'): void {
     const key =
       selection.kind === 'login'
-        ? `${slotId}:login:${selection.platform}`
-        : `${slotId}:${selection.streamId}`;
+        ? `${slotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
+        : this.playerKey(slotId, selection.streamId);
     const streamEntry = selection.kind === 'stream' ? this.views.get(key) : undefined;
     const view = selection.kind === 'login' ? this.loginViews.get(key)?.view : streamEntry?.view;
     const wc = view?.webContents;

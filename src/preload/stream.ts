@@ -3,6 +3,10 @@ import { streamOrigin } from '../main/runtime/origins';
 import type { PlaybackState } from '../shared/types';
 
 const platform = streamOrigin(window.location.href);
+const isTwitchEmbedPage =
+  window.location.protocol === 'http:' &&
+  window.location.hostname === 'localhost' &&
+  window.location.pathname === '/twitch-embed';
 const CHEST_CHECK_MS = 15_000;
 const PLAYER_RELOAD_COOLDOWN_MS = 60_000;
 
@@ -53,6 +57,15 @@ function reportPlayback(video: HTMLVideoElement | null): void {
   ipcRenderer.send('midgard:playback', state, height);
 }
 
+function enforceLowPowerPlayback(video: HTMLVideoElement | null): void {
+  if (!video) return;
+  video.muted = true;
+  video.volume = 0;
+  video.setAttribute('muted', '');
+  video.setAttribute('playsinline', '');
+  video.preload = 'metadata';
+}
+
 function tickStreamHelpers(): void {
   const videos = document.querySelectorAll('video');
   let mainVideo: HTMLVideoElement | null = null;
@@ -74,6 +87,7 @@ function tickStreamHelpers(): void {
       }
     }
   }
+  enforceLowPowerPlayback(mainVideo);
   reportPlayback(mainVideo);
   if (mainVideo) {
     if (mainVideo.error && tryReloadErroredPlayer()) return;
@@ -104,5 +118,18 @@ if (platform) {
   window.addEventListener('DOMContentLoaded', () => {
     applyLowestQualityStorage();
     setTimeout(tickStreamHelpers, 3000);
+  });
+} else if (isTwitchEmbedPage) {
+  window.addEventListener('message', (event) => {
+    if (event.source !== window || event.origin !== window.location.origin) return;
+    const data = event.data as { type?: unknown; state?: unknown; height?: unknown } | null;
+    if (data?.type !== 'midgard:twitch-playback') return;
+    const { state, height } = data;
+    if (state !== 'watching' && state !== 'paused' && state !== 'buffering') return;
+    if (typeof height !== 'number' || !Number.isInteger(height) || height < 0 || height > 16384) return;
+    const report = `${state}:${height}`;
+    if (lastReport === report) return;
+    lastReport = report;
+    ipcRenderer.send('midgard:playback', state, height);
   });
 }

@@ -10,6 +10,7 @@ import type {
   SlotExtension,
   SlotInput,
   SlotScript,
+  StreamConnection,
   StreamHubSelection,
   StreamPlatform,
   UpdateStatus,
@@ -21,6 +22,8 @@ export interface MidgardApi {
   onState: (callback: (snapshot: AppSnapshot) => void) => () => void;
   onMetrics: (callback: (metrics: MetricsUpdate) => void) => () => void;
   onSnapshots: (callback: (snapshots: Record<string, string | null>) => void) => () => void;
+  onHostFocus: (callback: (focused: boolean) => void) => () => void;
+  getHostFocus: () => Promise<boolean>;
   setUi: (
     patch: Partial<{
       activePage: NavPage;
@@ -31,6 +34,7 @@ export interface MidgardApi {
     }>,
   ) => Promise<void>;
   setLayout: (rects: LayoutRect[], scale?: number) => Promise<void>;
+  focusSlot: (id: string) => Promise<void>;
   addGroup: (name: string) => Promise<void>;
   renameGroup: (id: string, name: string) => Promise<void>;
   removeGroup: (id: string) => Promise<void>;
@@ -47,7 +51,6 @@ export interface MidgardApi {
       }
     >,
   ) => Promise<{ ok?: boolean; error?: string }>;
-  openRotomSniper: (slotId: string) => Promise<{ ok: boolean; reason?: string }>;
   pickExtensionFolder: () => Promise<{
     ok?: boolean;
     canceled?: boolean;
@@ -87,8 +90,17 @@ export interface MidgardApi {
     slotId: string,
     platform: StreamPlatform,
     rawUrlOrChannel: string,
+    connectionId?: string,
   ) => Promise<{ ok?: boolean; streamId?: string; error?: string }>;
   toggleSlotStream: (slotId: string, streamId: string, enabled?: boolean) => Promise<void>;
+  updateSlotStream: (
+    slotId: string,
+    streamId: string,
+    patch: { playerMode?: 'page' | 'embed'; connectionId?: string | null },
+  ) => Promise<boolean>;
+  addStreamConnection: (platform: StreamPlatform) => Promise<StreamConnection | null>;
+  renameStreamConnection: (connectionId: string, name: string) => Promise<boolean>;
+  removeStreamConnection: (connectionId: string) => Promise<boolean>;
   removeSlotStream: (slotId: string, streamId: string) => Promise<void>;
   refreshStreamAuth: (id: string) => Promise<void>;
   removeSlot: (id: string) => Promise<void>;
@@ -139,14 +151,20 @@ const api: MidgardApi = {
     ipcRenderer.on('midgard:snapshots', handler);
     return () => ipcRenderer.removeListener('midgard:snapshots', handler);
   },
+  onHostFocus: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, focused: boolean) => callback(focused);
+    ipcRenderer.on('midgard:hostFocus', handler);
+    return () => ipcRenderer.removeListener('midgard:hostFocus', handler);
+  },
+  getHostFocus: () => ipcRenderer.invoke('midgard:getHostFocus'),
   setUi: (patch) => ipcRenderer.invoke('midgard:setUi', patch),
   setLayout: (rects, scale) => ipcRenderer.invoke('midgard:setLayout', rects, scale),
+  focusSlot: (id) => ipcRenderer.invoke('midgard:focusSlot', id),
   addGroup: (name) => ipcRenderer.invoke('midgard:addGroup', name),
   renameGroup: (id, name) => ipcRenderer.invoke('midgard:renameGroup', id, name),
   removeGroup: (id) => ipcRenderer.invoke('midgard:removeGroup', id),
   addSlot: (input) => ipcRenderer.invoke('midgard:addSlot', input),
   updateSlot: (id, patch) => ipcRenderer.invoke('midgard:updateSlot', id, patch),
-  openRotomSniper: (slotId) => ipcRenderer.invoke('midgard:openRotomSniper', slotId),
   pickExtensionFolder: () => ipcRenderer.invoke('midgard:pickExtensionFolder'),
   pickScriptFile: () => ipcRenderer.invoke('midgard:pickScriptFile'),
   searchExtensions: (query) => ipcRenderer.invoke('midgard:searchExtensions', query),
@@ -158,10 +176,17 @@ const api: MidgardApi = {
     ipcRenderer.invoke('midgard:setStreamHubView', slotId, selection, rect),
   controlStreamHubView: (slotId, selection, action) =>
     ipcRenderer.invoke('midgard:controlStreamHubView', slotId, selection, action),
-  addSlotStream: (slotId, platform, rawUrlOrChannel) =>
-    ipcRenderer.invoke('midgard:addSlotStream', slotId, platform, rawUrlOrChannel),
+  addSlotStream: (slotId, platform, rawUrlOrChannel, connectionId) =>
+    ipcRenderer.invoke('midgard:addSlotStream', slotId, platform, rawUrlOrChannel, connectionId),
   toggleSlotStream: (slotId, streamId, enabled) =>
     ipcRenderer.invoke('midgard:toggleSlotStream', slotId, streamId, enabled),
+  updateSlotStream: (slotId, streamId, patch) =>
+    ipcRenderer.invoke('midgard:updateSlotStream', slotId, streamId, patch),
+  addStreamConnection: (platform) => ipcRenderer.invoke('midgard:addStreamConnection', platform),
+  renameStreamConnection: (connectionId, name) =>
+    ipcRenderer.invoke('midgard:renameStreamConnection', connectionId, name),
+  removeStreamConnection: (connectionId) =>
+    ipcRenderer.invoke('midgard:removeStreamConnection', connectionId),
   removeSlotStream: (slotId, streamId) => ipcRenderer.invoke('midgard:removeSlotStream', slotId, streamId),
   refreshStreamAuth: (id) => ipcRenderer.invoke('midgard:refreshStreamAuth', id),
   removeSlot: (id) => ipcRenderer.invoke('midgard:removeSlot', id),

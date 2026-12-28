@@ -1,6 +1,6 @@
 import type { GridPreset } from './grid';
 
-export type EcoMode = 'normal' | 'eco' | 'ultra';
+export type EcoMode = 'normal' | 'eco';
 
 export type NavPage = 'overview' | 'workspace' | 'accounts' | 'streams' | 'settings';
 
@@ -29,6 +29,13 @@ export interface SlotScript {
 
 export type StreamPlatform = 'twitch' | 'kick';
 
+export interface StreamConnection {
+  id: string;
+  platform: StreamPlatform;
+  name: string;
+  enabled: boolean;
+}
+
 export const MAX_STREAMS_PER_SLOT = 6;
 export const MAX_CACHE_CLEAN_MINUTES = 10_080;
 
@@ -37,6 +44,8 @@ export interface SlotStream {
   platform: StreamPlatform;
   url: string;
   enabled: boolean;
+  playerMode?: 'page' | 'embed';
+  connectionId?: string;
 }
 
 export interface Slot {
@@ -56,10 +65,38 @@ export interface Slot {
 
 export interface SlotRuntime {
   loading: boolean;
+  focused: boolean;
   crashed: boolean;
   warming: boolean;
   cpuPercent: number;
   memoryMB: number;
+}
+
+export interface SlotGameAccountInfo {
+  index: number;
+  loading?: boolean;
+  pokemonName?: string;
+  pokemonLevel?: number;
+  pokemonSprite?: string;
+  pokemonTypes?: string[];
+  pokemonPower?: string;
+  pokemonPotential?: string;
+  pokemonIv?: string;
+  pokemonQuality?: string;
+  pokemonGrade?: string;
+  pokemonHpText?: string;
+  pokemonHpPercent?: number;
+  pokemonXpText?: string;
+  pokemonXpPercent?: number;
+  trainerLevel?: number;
+  xpPercent?: number;
+  xpPerHour?: string;
+  goldPerHour?: string;
+}
+
+export interface SlotOverviewInfo {
+  isMulti: boolean;
+  accounts: SlotGameAccountInfo[];
 }
 
 export interface ActivityLogItem {
@@ -107,6 +144,7 @@ export interface AppConfig {
   slots: Slot[];
   ui: UiState;
   settings: Settings;
+  connections?: StreamConnection[];
 }
 
 export type PlaybackState = 'watching' | 'buffering' | 'paused';
@@ -121,9 +159,11 @@ export interface StreamItemStatus {
   channel?: string;
   avatarUrl?: string;
   enabled: boolean;
+  playerMode?: 'page' | 'embed';
   state: StreamState;
   videoHeight?: number;
   hasView?: boolean;
+  connectionId?: string;
 }
 
 export interface SlotStreamStatus {
@@ -133,33 +173,25 @@ export interface SlotStreamStatus {
   kickUser?: string;
   googleSessionDetected: boolean;
   googleUser?: string;
+  googleName?: string;
+  googleAvatarUrl?: string;
   items: StreamItemStatus[];
 }
 
 export type LoginPlatform = StreamPlatform | 'google';
 
 export type StreamHubSelection =
-  { kind: 'stream'; streamId: string } | { kind: 'login'; platform: LoginPlatform };
-
-export interface SlotOverviewInfo {
-  pokemonName?: string;
-  pokemonLevel?: number;
-  pokemonSprite?: string;
-  trainerLevel?: number;
-  xpPercent?: number;
-  xpPerHour?: string;
-  goldPerHour?: string;
-  startedAt?: number;
-}
+  { kind: 'stream'; streamId: string } | { kind: 'login'; platform: LoginPlatform; connectionId?: string };
 
 export interface AppSnapshot {
   groups: Group[];
   slots: Slot[];
   ui: UiState;
   settings: Settings;
+  connections: StreamConnection[];
   runtime: Record<string, SlotRuntime>;
   streamStatus: Record<string, SlotStreamStatus>;
-  overview?: Record<string, SlotOverviewInfo>;
+  overview: Record<string, SlotOverviewInfo>;
   logs: ActivityLogItem[];
   totalCpu: number;
   totalMemoryMB: number;
@@ -193,6 +225,7 @@ export interface HubSlotInfo {
 export interface HubSnapshot {
   slots: HubSlotInfo[];
   streamStatus: Record<string, SlotStreamStatus>;
+  connections: StreamConnection[];
 }
 
 export interface UpdateStatus {

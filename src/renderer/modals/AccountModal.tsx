@@ -27,9 +27,10 @@ export function AccountModal({
   onSave,
 }: AccountModalProps) {
   const [name, setName] = useState(editingSlot?.name ?? '');
-  const [url, setUrl] = useState(editingSlot?.url ?? 'https://pokeidle.io');
+  const [url, setUrl] = useState(editingSlot?.url ?? 'https://pokeidle.io/multi');
   const [groupId, setGroupId] = useState(editingSlot?.groupId ?? defaultGroupId);
-  const [ecoMode, setEcoMode] = useState<EcoMode>(editingSlot?.ecoMode ?? defaultEcoMode);
+  // Eco remains an internal default; it is no longer exposed in this form.
+  const ecoMode = editingSlot?.ecoMode ?? defaultEcoMode;
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -99,36 +100,21 @@ export function AccountModal({
               required
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://pokeidle.io"
+              placeholder="https://pokeidle.io/multi"
               className="w-full rounded-md bg-[#0A0A0A] border border-white/[0.08] px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
             />
           </div>
 
-          <div className={`grid gap-3 ${groups.length > 0 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            {groups.length > 0 && (
-              <div>
-                <label className="block text-xs text-white/60 mb-1.5">Grupo</label>
-                <Select
-                  value={groupId}
-                  options={groups.map((g) => ({ value: g.id, label: g.name }))}
-                  onChange={setGroupId}
-                />
-              </div>
-            )}
-
+          {groups.length > 0 && (
             <div>
-              <label className="block text-xs text-white/60 mb-1.5">Modo de economia</label>
+              <label className="block text-xs text-white/60 mb-1.5">Grupo</label>
               <Select
-                value={ecoMode}
-                options={[
-                  { value: 'normal', label: 'Normal (Sem throttle)' },
-                  { value: 'eco', label: 'Eco (Economia inteligente)' },
-                  { value: 'ultra', label: 'Ultra Eco (Jogo + Midgard)' },
-                ]}
-                onChange={setEcoMode}
+                value={groupId}
+                options={groups.map((g) => ({ value: g.id, label: g.name }))}
+                onChange={setGroupId}
               />
             </div>
-          </div>
+          )}
 
           {error && <p className="text-xs text-rose-400">{error}</p>}
         </form>

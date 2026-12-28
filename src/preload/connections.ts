@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { HubSnapshot, StreamHubSelection, StreamPlatform } from '../shared/types';
+import type { HubSnapshot, StreamConnection, StreamHubSelection, StreamPlatform } from '../shared/types';
 
 // Reduced IPC surface exposed exclusively to the Stream Hub window.
 const hubApi = {
@@ -32,10 +32,22 @@ const hubApi = {
     slotId: string,
     platform: StreamPlatform,
     rawUrlOrChannel: string,
+    connectionId?: string,
   ): Promise<{ ok?: boolean; streamId?: string; error?: string }> =>
-    ipcRenderer.invoke('midgard:addSlotStream', slotId, platform, rawUrlOrChannel),
+    ipcRenderer.invoke('midgard:addSlotStream', slotId, platform, rawUrlOrChannel, connectionId),
   toggleSlotStream: (slotId: string, streamId: string, enabled?: boolean): Promise<void> =>
     ipcRenderer.invoke('midgard:toggleSlotStream', slotId, streamId, enabled),
+  updateSlotStream: (
+    slotId: string,
+    streamId: string,
+    patch: { playerMode?: 'page' | 'embed'; connectionId?: string | null },
+  ): Promise<boolean> => ipcRenderer.invoke('midgard:updateSlotStream', slotId, streamId, patch),
+  addStreamConnection: (platform: StreamPlatform): Promise<StreamConnection | null> =>
+    ipcRenderer.invoke('midgard:addStreamConnection', platform),
+  renameStreamConnection: (connectionId: string, name: string): Promise<boolean> =>
+    ipcRenderer.invoke('midgard:renameStreamConnection', connectionId, name),
+  removeStreamConnection: (connectionId: string): Promise<boolean> =>
+    ipcRenderer.invoke('midgard:removeStreamConnection', connectionId),
   removeSlotStream: (slotId: string, streamId: string): Promise<void> =>
     ipcRenderer.invoke('midgard:removeSlotStream', slotId, streamId),
   controlStreamHubView: (

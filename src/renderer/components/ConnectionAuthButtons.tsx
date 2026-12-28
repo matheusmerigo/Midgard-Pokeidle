@@ -1,11 +1,9 @@
 import { Icon } from '@iconify/react';
 import type { LoginPlatform, StreamHubSelection } from '../../shared/types';
-import { GoogleIcon } from './GoogleIcon';
 
 interface ConnectionAuthButtonsProps {
   disabled?: boolean;
   selection: StreamHubSelection | null;
-  googleLoggedIn: boolean;
   twitchLoggedIn: boolean;
   kickLoggedIn: boolean;
   onSelect: (platform: LoginPlatform) => void;
@@ -14,7 +12,6 @@ interface ConnectionAuthButtonsProps {
 export function ConnectionAuthButtons({
   disabled = false,
   selection,
-  googleLoggedIn,
   twitchLoggedIn,
   kickLoggedIn,
   onSelect,
@@ -25,12 +22,6 @@ export function ConnectionAuthButtons({
     loggedIn: boolean;
     activeBorder: string;
   }> = [
-    {
-      platform: 'google',
-      label: 'Google',
-      loggedIn: googleLoggedIn,
-      activeBorder: 'border-white/25 bg-[#222222]',
-    },
     {
       platform: 'twitch',
       label: 'Twitch',
@@ -59,9 +50,7 @@ export function ConnectionAuthButtons({
               active ? item.activeBorder : 'border-white/[0.08] hover:border-white/[0.16]'
             }`}
           >
-            {item.platform === 'google' ? (
-              <GoogleIcon colored={item.loggedIn} className="w-3.5 h-3.5" />
-            ) : item.platform === 'twitch' ? (
+            {item.platform === 'twitch' ? (
               <Icon icon="ri:twitch-fill" className="w-3.5 h-3.5 text-purple-400" />
             ) : (
               <Icon icon="ri:kick-fill" className="w-3.5 h-3.5 text-emerald-400" />

@@ -204,7 +204,6 @@ export function createMainWindow(ctx: MainWindowContext): void {
   });
   ctx.setSlots(slots);
   slots.setOverviewActive(store.get().ui.activePage === 'overview');
-
   const updateHostVisibility = () => {
     if (win.isDestroyed()) return;
     const visible = win.isVisible() && !win.isMinimized();
@@ -216,6 +215,12 @@ export function createMainWindow(ctx: MainWindowContext): void {
     }
   };
   lockUiNavigation(win.webContents);
+  win.on('blur', () => {
+    if (!win.isDestroyed()) win.webContents.send('midgard:hostFocus', false);
+  });
+  win.on('focus', () => {
+    if (!win.isDestroyed()) win.webContents.send('midgard:hostFocus', true);
+  });
 
   win.on('show', updateHostVisibility);
   win.on('hide', updateHostVisibility);

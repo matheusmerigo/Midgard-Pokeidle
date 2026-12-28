@@ -2,7 +2,6 @@ import { Icon } from '@iconify/react';
 import { useEffect, useState } from 'react';
 import type { AppSnapshot, Slot, SlotMetrics } from '../../shared/types';
 import { BroomIcon, type ConfirmRequest } from '../modals/ConfirmModal';
-import { GroupNameModal } from '../modals/GroupNameModal';
 import { useSlotMetrics } from '../state/metricsStore';
 import { getConnectionsIconClass, hasSlotConnection } from '../state/streamHelpers';
 
@@ -30,9 +29,7 @@ interface AccountsPageProps {
   onEditAccount: (slot: Slot) => void;
   onOpenStream: (slot: Slot) => void;
   onOpenExtensions: (slot: Slot) => void;
-  onOpenRebuy: (slot: Slot) => void;
   onOpenInWorkspace: (slotId: string) => void;
-  onSelectGroup: (groupId: string) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
@@ -41,18 +38,9 @@ export function AccountsPage({
   onEditAccount,
   onOpenStream,
   onOpenExtensions,
-  onOpenRebuy,
   onOpenInWorkspace,
-  onSelectGroup,
   onRequestConfirm,
 }: AccountsPageProps) {
-  const [groupModal, setGroupModal] = useState<{
-    mode: 'create' | 'rename';
-    id?: string;
-    initialName?: string;
-  } | null>(null);
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
-  const [editingGroupName, setEditingGroupName] = useState('');
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [menuSlotId, setMenuSlotId] = useState<string | null>(null);
@@ -69,131 +57,13 @@ export function AccountsPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [menuSlotId]);
 
-  const groupSlots =
-    snapshot.groups.length === 0
-      ? snapshot.slots
-      : snapshot.slots.filter((s) => s.groupId === snapshot.ui.activeGroupId);
+  const groupSlots = snapshot.slots;
   const draggedIdx = draggedId ? groupSlots.findIndex((s) => s.id === draggedId) : -1;
   const showPreviewAt = (idx: number) =>
     draggedId !== null && dropIndex === idx && idx !== draggedIdx && idx !== draggedIdx + 1;
 
-  const commitRenameGroup = () => {
-    if (!editingGroupId) return;
-    const trimmed = editingGroupName.trim();
-    if (trimmed) {
-      void window.midgard.renameGroup(editingGroupId, trimmed);
-    }
-    setEditingGroupId(null);
-    setEditingGroupName('');
-  };
-
   return (
     <div className="h-full overflow-y-auto space-y-3">
-      {/* Groups bar */}
-      <div className="rounded-md bg-[#141414] border border-white/[0.06] p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {snapshot.groups.length === 0 ? (
-            <span className="text-xs text-white/40 px-1">Sem grupos</span>
-          ) : (
-            snapshot.groups.map((group) => {
-              const active = group.id === snapshot.ui.activeGroupId;
-              const isEditing = editingGroupId === group.id;
-              return (
-                <div
-                  key={group.id}
-                  onClick={() => {
-                    if (!isEditing) onSelectGroup(group.id);
-                  }}
-                  onDoubleClick={() => {
-                    setEditingGroupId(group.id);
-                    setEditingGroupName(group.name);
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
-                      e.preventDefault();
-                      onSelectGroup(group.id);
-                    }
-                  }}
-                  className={`group/tab w-36 h-8 rounded-md px-2.5 text-xs border flex items-center gap-2 transition-colors cursor-pointer select-none ${
-                    active
-                      ? 'bg-[#242424] text-white border-white/[0.24] font-medium'
-                      : 'bg-[#0A0A0A] text-white/60 hover:text-white hover:bg-[#1A1A1A] border-white/[0.06]'
-                  }`}
-                >
-                  <Icon
-                    icon="solar:flag-bold-duotone"
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-sky-400' : 'text-sky-400/50'}`}
-                  />
-                  {isEditing ? (
-                    <input
-                      type="text"
-                      autoFocus
-                      value={editingGroupName}
-                      onChange={(e) => setEditingGroupName(e.target.value)}
-                      onClick={(e) => e.stopPropagation()}
-                      onBlur={commitRenameGroup}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === 'Enter') commitRenameGroup();
-                        if (e.key === 'Escape') {
-                          setEditingGroupId(null);
-                          setEditingGroupName('');
-                        }
-                      }}
-                      className="min-w-0 flex-1 bg-transparent text-xs text-white focus:outline-none"
-                    />
-                  ) : (
-                    <span className="truncate flex-1 text-left">{group.name}</span>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button type="button" onClick={() => setGroupModal({ mode: 'create' })} className="mg-btn-icon">
-            <Icon icon="solar:add-folder-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
-          </button>
-          <button
-            type="button"
-            disabled={snapshot.groups.length === 0}
-            onClick={() => {
-              const activeGroup = snapshot.groups.find((g) => g.id === snapshot.ui.activeGroupId);
-              if (!activeGroup) return;
-              setGroupModal({ mode: 'rename', id: activeGroup.id, initialName: activeGroup.name });
-            }}
-            className="mg-btn-icon disabled:opacity-30"
-          >
-            <Icon icon="solar:brush-cross-pen-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
-          </button>
-          <button
-            type="button"
-            disabled={snapshot.groups.length === 0}
-            onClick={() => {
-              const activeGroup = snapshot.groups.find((g) => g.id === snapshot.ui.activeGroupId);
-              if (!activeGroup) return;
-              const memberCount = snapshot.slots.filter((s) => s.groupId === activeGroup.id).length;
-              onRequestConfirm({
-                message: `Remover grupo "${activeGroup.name}"?`,
-                detail: memberCount
-                  ? `${memberCount} conta(s) vinculadas também serão removidas.`
-                  : 'O grupo está vazio.',
-                icon: 'solar:trash-bin-trash-bold-duotone',
-                iconClassName: 'text-rose-400',
-                onConfirm: () => void window.midgard.removeGroup(activeGroup.id),
-              });
-            }}
-            className="mg-btn-icon text-rose-400/70 hover:text-rose-400 disabled:opacity-30"
-          >
-            <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-[18px] h-[18px]" />
-          </button>
-        </div>
-      </div>
-
-      {/* Accounts list */}
       <div
         className="space-y-3"
         onDragOver={(e) => {
@@ -305,11 +175,7 @@ export function AccountsPage({
                         <Icon
                           icon="solar:leaf-bold-duotone"
                           className={`w-[18px] h-[18px] ${
-                            slot.ecoMode === 'ultra'
-                              ? 'text-amber-400'
-                              : slot.ecoMode === 'eco'
-                                ? 'text-emerald-400'
-                                : 'text-white/45'
+                            slot.ecoMode === 'eco' ? 'text-emerald-400' : 'text-white/45'
                           }`}
                         />
                       </button>
@@ -427,31 +293,6 @@ export function AccountsPage({
 
               <button
                 type="button"
-                aria-label={`Rotom Sniper de ${menuSlot.name}`}
-                onClick={() => {
-                  const target = menuSlot;
-                  setMenuSlotId(null);
-                  onOpenRebuy(target);
-                }}
-                className="mg-btn-icon h-10 w-10"
-              >
-                <Icon
-                  icon="solar:cart-large-2-bold-duotone"
-                  className={`w-[18px] h-[18px] ${
-                    (menuSlot.extensions ?? []).some(
-                      (e) =>
-                        e.enabled &&
-                        (e.path.includes('olccbpdjdkbfgondiiaicmlifhbcggmk') ||
-                          /rotom\s*sniper/i.test(e.name)),
-                    )
-                      ? 'text-sky-400'
-                      : 'text-white/45'
-                  }`}
-                />
-              </button>
-
-              <button
-                type="button"
                 aria-label={`Editar ${menuSlot.name}`}
                 onClick={() => {
                   const target = menuSlot;
@@ -514,22 +355,6 @@ export function AccountsPage({
             <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
           </button>
         </div>
-      )}
-
-      {groupModal && (
-        <GroupNameModal
-          key={groupModal.id ?? 'create'}
-          mode={groupModal.mode}
-          initialName={groupModal.initialName}
-          onSubmit={async (name) => {
-            if (groupModal.mode === 'create') {
-              await window.midgard.addGroup(name);
-            } else if (groupModal.id) {
-              await window.midgard.renameGroup(groupModal.id, name);
-            }
-          }}
-          onClose={() => setGroupModal(null)}
-        />
       )}
     </div>
   );

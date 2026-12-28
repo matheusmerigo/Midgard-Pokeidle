@@ -1,14 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  app,
-  type BrowserWindow,
-  nativeImage,
-  powerMonitor,
-  powerSaveBlocker,
-  session,
-  Tray,
-} from 'electron';
+import { app, type BrowserWindow, nativeImage, powerMonitor, session, Tray } from 'electron';
 import {
   type ActivityLogItem,
   type AppSnapshot,
@@ -42,15 +34,19 @@ app?.commandLine?.appendSwitch(
 app?.commandLine?.appendSwitch('v8-cache-options', 'code');
 app?.commandLine?.appendSwitch('disable-accelerated-video-decode');
 app?.commandLine?.appendSwitch('no-pings');
+app?.commandLine?.appendSwitch('disable-background-networking');
+// Keep cross-origin iframes in the owning account's renderer instead of spawning extra OOPIF processes;
+// account isolation remains enforced via separate persist:slot-* BrowserContexts.
+app?.commandLine?.appendSwitch('disable-site-isolation-trials');
 // Keep background timers at ~1Hz instead of Chromium's 1/min intensive throttling after 5 min,
-// and disable unused Chromium background features to trim RAM/CPU.
+// and disable unused Chromium background features/caches to trim RAM and extra processes.
 app?.commandLine?.appendSwitch(
   'disable-features',
-  'IntensiveWakeUpThrottling,Translate,MediaRouter,OptimizationHints',
+  'IntensiveWakeUpThrottling,Translate,MediaRouter,OptimizationHints,SpareRendererForSitePerProcess,BackForwardCache',
 );
 
 const MAX_LOGS = 40;
-const ECO_IDLE_DESELECT_MS = 120_000;
+const ECO_IDLE_DESELECT_MS = 10_000;
 const STAGGER_START_MS = 5_000;
 const MEMORY_GUARD_COOLDOWN_MS = 180_000;
 const MEMORY_GUARD_HITS_REQUIRED = 10;
@@ -77,7 +73,6 @@ let manualCacheClean: Promise<{ clearedSlots: number; freedMB: number }> | null 
 let cacheCleanInFlight: Promise<{ clearedSlots: number; freedMB: number }> | null = null;
 let ecoIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let resumeTimer: ReturnType<typeof setTimeout> | null = null;
-let powerBlockerId: number | null = null;
 let totalCpu = 0;
 let totalMemoryMB = 0;
 let lastTrayKey = '';
@@ -170,7 +165,7 @@ function syncEcoIdleTimer(): void {
       store.updateMemory((c) => {
         c.ui.activeSlotId = null;
       });
-      slots.syncUltraMode(targetId);
+      slots.syncEcoMode(targetId);
       pushState(true);
     }
   }, ECO_IDLE_DESELECT_MS);
@@ -202,6 +197,7 @@ function buildSnapshot(): AppSnapshot {
     slots: cfg.slots,
     ui: cfg.ui,
     settings: cfg.settings,
+    connections: cfg.connections ?? [],
     runtime: slots ? slots.getSnapshot() : {},
     streamStatus: slots ? slots.getStreamStatus(cfg.slots) : {},
     overview: slots ? slots.getOverviewMap() : {},
@@ -216,6 +212,7 @@ function buildHubSnapshot(streamStatus?: HubSnapshot['streamStatus']): HubSnapsh
   return {
     slots: cfg.slots.map((s) => ({ id: s.id, name: s.name })),
     streamStatus: streamStatus ?? (slots ? slots.getStreamStatus(cfg.slots) : {}),
+    connections: cfg.connections ?? [],
   };
 }
 
@@ -227,21 +224,6 @@ function isStreamHubActive(): boolean {
   return Boolean(
     streamHubWin && !streamHubWin.isDestroyed() && streamHubWin.isVisible() && !streamHubWin.isMinimized(),
   );
-}
-
-function syncPowerSaveBlocker(): void {
-  const hasRunning = Boolean(slots && store.get().slots.some((s) => slots.isRunning(s.id)));
-  const shouldBlock = !quitting && store.get().settings.preventSleep && hasRunning;
-  if (shouldBlock) {
-    if (powerBlockerId === null || !powerSaveBlocker.isStarted(powerBlockerId)) {
-      powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
-    }
-  } else if (powerBlockerId !== null) {
-    if (powerSaveBlocker.isStarted(powerBlockerId)) {
-      powerSaveBlocker.stop(powerBlockerId);
-    }
-    powerBlockerId = null;
-  }
 }
 
 function broadcastMetrics(update: MetricsUpdate): void {
@@ -264,7 +246,6 @@ function broadcastState(): void {
 }
 
 function pushState(immediate = false): void {
-  syncPowerSaveBlocker();
   if (quitting) {
     if (pushTimer) {
       clearTimeout(pushTimer);
@@ -294,15 +275,6 @@ function showWindow(): void {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
-}
-
-function applyLoginItem(): void {
-  if (process.platform === 'linux') return;
-  const openAtLogin = store.get().settings.openAtLogin;
-  app.setLoginItemSettings({
-    openAtLogin,
-    args: openAtLogin ? ['--hidden'] : [],
-  });
 }
 
 function buildTrayMenuState() {
@@ -641,6 +613,9 @@ const openHub = (slotId: string, selection?: StreamHubSelection) =>
 app.whenReady().then(() => {
   const userDataDir = app.getPath('userData');
   store = new Store(userDataDir);
+  store.updateMemory((cfg) => {
+    cfg.ui.activePage = 'overview';
+  });
   metricsLogger = new MetricsLogger(userDataDir);
   app.on('child-process-gone', (_event, details) => {
     const reason = details?.reason ?? 'unknown';
@@ -648,7 +623,6 @@ app.whenReady().then(() => {
     metricsLogger?.logCrash('child-process-gone', details.type, reason, exitCode);
     addLog('crash', details.type, `Processo auxiliar encerrou (${reason})`);
   });
-  applyLoginItem();
   registerIpc({
     staggerStartMs: STAGGER_START_MS,
     getMainWindow: () => win,
@@ -669,7 +643,6 @@ app.whenReady().then(() => {
     syncEcoIdleTimer,
     syncCacheTrimTimer,
     syncAutoReloadTimer,
-    applyLoginItem,
     clearMemoryGuardState,
     clearAllMemoryGuardState,
     clearPendingStart,
@@ -730,7 +703,6 @@ app.on('before-quit', () => {
     clearTimeout(resumeTimer);
     resumeTimer = null;
   }
-  syncPowerSaveBlocker();
   if (pushTimer) {
     clearTimeout(pushTimer);
     pushTimer = null;

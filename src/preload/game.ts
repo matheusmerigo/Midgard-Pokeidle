@@ -1,12 +1,10 @@
 import { ipcRenderer } from 'electron';
-import type { EcoMode } from '../shared/types';
-import { installRemoteMarketHook, readOverviewTelemetry, setGameEcoMode } from './rebuyRunner';
+import { readOverviewTelemetry } from './gameOverview';
 
 let lastPing = 0;
 
 // Keep the page's loading color out of view until its assets finish loading.
 if (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle.io')) {
-  installRemoteMarketHook();
   if (document.readyState !== 'complete') {
     const cover = document.createElement('div');
     cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0A0A0A;pointer-events:auto';
@@ -31,19 +29,14 @@ if (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle
     window.addEventListener('load', removeCover, { once: true });
   }
 
-  let lastRequestedEcoMode: EcoMode | null = null;
   let gameReadySent = false;
 
   const isGameReady = () => {
-    const hudReady = Boolean(
-      document.getElementById('btn-config') ||
-        document.getElementById('ultra-sair') ||
-        document.getElementById('tr-gold'),
-    );
+    const hudReady = Boolean(document.getElementById('btn-config') || document.getElementById('tr-gold'));
     if (!hudReady) return false;
     return (
       document.documentElement?.dataset?.midgardWsConnected === '1' ||
-      Boolean(document.getElementById('tr-gold') || document.getElementById('ultra'))
+      Boolean(document.getElementById('tr-gold'))
     );
   };
 
@@ -59,9 +52,6 @@ if (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle
       readyTimer = null;
     }
     ipcRenderer.send('midgard:gameReady');
-    if (lastRequestedEcoMode) {
-      void setGameEcoMode(lastRequestedEcoMode);
-    }
   };
 
   document.addEventListener?.('midgard:gameWsReady', checkGameReady);
@@ -86,42 +76,26 @@ if (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle
   if (document.documentElement) startReadyObserver();
   else window.addEventListener?.('DOMContentLoaded', startReadyObserver, { once: true });
 
-  ipcRenderer.on('midgard:setGameEcoMode', (_event, mode: EcoMode) => {
-    const normalized: EcoMode = mode === 'ultra' || mode === 'eco' ? mode : 'normal';
-    lastRequestedEcoMode = normalized;
-    void setGameEcoMode(normalized);
-  });
-
   let overviewTimer: ReturnType<typeof setInterval> | null = null;
-  let lastOverviewKey = '';
+  let lastOverviewPayload = '';
   const sendOverview = () => {
-    const data = readOverviewTelemetry();
-    if (!data) return;
-    const key = JSON.stringify(data);
-    if (key === lastOverviewKey) return;
-    lastOverviewKey = key;
-    ipcRenderer.send('midgard:overviewTelemetry', data);
+    const payload = readOverviewTelemetry();
+    if (!payload) return;
+    const serialized = JSON.stringify(payload);
+    if (serialized === lastOverviewPayload) return;
+    lastOverviewPayload = serialized;
+    ipcRenderer.send('midgard:overviewTelemetry', payload);
   };
-  ipcRenderer.on('midgard:overviewActive', (_event, isOverview: boolean) => {
-    if (document.documentElement) {
-      document.documentElement.dataset.midgardOverviewActive = isOverview ? '1' : '0';
-    }
-    if (isOverview) {
-      document.dispatchEvent(new CustomEvent('midgard:refreshOverview'));
+  ipcRenderer.on('midgard:overviewActive', (_event, active: boolean) => {
+    if (active) {
       if (!overviewTimer) overviewTimer = setInterval(sendOverview, 5000);
       sendOverview();
-    } else if (overviewTimer) {
-      clearInterval(overviewTimer);
-      overviewTimer = null;
-      lastOverviewKey = '';
+      return;
     }
+    if (overviewTimer) clearInterval(overviewTimer);
+    overviewTimer = null;
+    lastOverviewPayload = '';
   });
-
-  if (document.readyState === 'loading') {
-    window.addEventListener('DOMContentLoaded', () => ipcRenderer.send('midgard:rebuyReady'), { once: true });
-  } else {
-    ipcRenderer.send('midgard:rebuyReady');
-  }
 }
 
 function pingInteraction(force = false): void {

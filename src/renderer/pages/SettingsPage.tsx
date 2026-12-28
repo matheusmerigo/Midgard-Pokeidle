@@ -39,7 +39,6 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
   const kickJoined = (settings.kickChannels || []).join(', ');
   const [twitchText, setTwitchText] = useState(twitchJoined);
   const [kickText, setKickText] = useState(kickJoined);
-  const [clearingCache, setClearingCache] = useState(false);
   const [backupMessage, setBackupMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     status: 'idle',
@@ -77,32 +76,18 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
     void window.midgard.updateSettings({ autoCacheCleanMinutes: clamped });
   };
 
-  const handleClearCacheNow = async () => {
-    if (clearingCache) return;
-    setClearingCache(true);
-    try {
-      await Promise.all([window.midgard.clearAllCache(), new Promise((resolve) => setTimeout(resolve, 650))]);
-    } catch {
-      // Ignore transient errors while clearing session cache.
-    } finally {
-      setClearingCache(false);
-    }
-  };
-
   return (
-    <div className="h-full overflow-y-auto pr-0.5 space-y-3">
+    <div className="h-full overflow-y-auto pr-0.5 grid grid-cols-1 xl:grid-cols-2 gap-3 auto-rows-max">
       {/* Row 1: Numeric resource & maintenance timers */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-3">
+      <div className="contents">
+        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
               <Icon icon="solar:server-square-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-medium text-white truncate">Memory Guard (MB)</div>
-              <div className="text-xs text-white/45 truncate">
-                Recarrega ao ultrapassar o limite de RAM (0 = off)
-              </div>
+              <div className="text-sm font-medium text-white truncate">Limite de memória</div>
+              <div className="text-xs text-white/45 truncate">Recarrega a conta ao exceder o limite.</div>
             </div>
           </div>
 
@@ -150,8 +135,8 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
               <Icon icon="solar:restart-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-medium text-white truncate">Auto-reiniciar (min)</div>
-              <div className="text-xs text-white/45 truncate">Reinicia contas em sequência (0 = off)</div>
+              <div className="text-sm font-medium text-white truncate">Reinício automático</div>
+              <div className="text-xs text-white/45 truncate">Reinicia contas em intervalos definidos.</div>
             </div>
           </div>
 
@@ -193,32 +178,18 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           </div>
         </div>
 
-        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-3">
+        <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
               <Icon icon="solar:broom-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-medium text-white truncate">Limpeza de cache (min)</div>
-              <div className="text-xs text-white/45 truncate">
-                Limpa HTTP, CacheStorage e shaders (0 = off)
-              </div>
+              <div className="text-sm font-medium text-white truncate">Limpeza de cache</div>
+              <div className="text-xs text-white/45 truncate">Remove caches temporários do Chromium.</div>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              disabled={clearingCache}
-              onClick={() => void handleClearCacheNow()}
-              aria-label="Limpar cache agora"
-              className="mg-btn-icon mr-1"
-            >
-              <Icon
-                icon={clearingCache ? 'solar:refresh-bold-duotone' : 'solar:broom-bold-duotone'}
-                className={`w-[18px] h-[18px] text-amber-400 ${clearingCache ? 'animate-spin' : ''}`}
-              />
-            </button>
             <button
               type="button"
               onClick={() => setCacheCleanMinutes((settings.autoCacheCleanMinutes ?? 0) - 30)}
@@ -247,17 +218,15 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
       </div>
 
       {/* Row 2: System tray & startup */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
+      <div className="contents">
+        <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
               <Icon icon="solar:minimize-square-3-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-medium text-white">Fechar para a bandeja (System Tray)</div>
-              <div className="text-xs text-white/45 truncate">
-                Mantém as contas rodando em economia ao fechar a janela
-              </div>
+              <div className="text-sm font-medium text-white">Fechar na bandeja</div>
+              <div className="text-xs text-white/45 truncate">Mantém o Midgard ativo ao fechar a janela.</div>
             </div>
           </div>
           <SettingToggleButton
@@ -267,15 +236,15 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           />
         </div>
 
-        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
+        <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
-              <Icon icon="solar:rocket-2-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+              <Icon icon="solar:rocket-2-bold-duotone" className="hidden" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-medium text-white">Iniciar junto com o sistema</div>
+              <div className="text-sm font-medium text-white">Iniciar com o sistema</div>
               <div className="text-xs text-white/45 truncate">
-                Abre o Midgard minimizado na bandeja ao ligar o PC
+                Abre o Midgard automaticamente com o Windows.
               </div>
             </div>
           </div>
@@ -288,7 +257,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
       </div>
 
       {/* Row 3: Stability & power */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+      <div className="contents">
         <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
@@ -296,9 +265,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-medium text-white">Reconexão automática</div>
-              <div className="text-xs text-white/45 truncate">
-                Reconecta contas após queda de rede, erro ou suspensão do PC
-              </div>
+              <div className="text-xs text-white/45 truncate">Reconecta após falhas de rede.</div>
             </div>
           </div>
           <SettingToggleButton
@@ -308,7 +275,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           />
         </div>
 
-        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
+        <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
               <Icon icon="solar:moon-sleep-bold-duotone" className="w-[18px] h-[18px] text-violet-400" />
@@ -329,8 +296,8 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
       </div>
 
       {/* Row 4: Backup & updates */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center justify-between gap-4">
+      <div className="contents">
+        <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
               <Icon icon="solar:folder-with-files-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
@@ -410,7 +377,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
                     {updateStatus.message || 'Falha ao verificar atualizações.'}
                   </span>
                 )}
-                {updateStatus.status === 'idle' && 'Verifique novas versões publicadas no GitHub Releases.'}
+                {updateStatus.status === 'idle' && 'Verifica novas versões do Midgard.'}
               </div>
             </div>
           </div>
@@ -453,7 +420,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
       </div>
 
       {/* Row 5: Stream channels (full width) */}
-      <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 space-y-3">
+      <div className="hidden">
         <div className="flex items-center gap-3 min-w-0">
           <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
             <Icon
