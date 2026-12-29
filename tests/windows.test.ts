@@ -109,7 +109,7 @@ test('Web Store update restores the old version if the new one fails to load', a
 test('Splash loads packaged artwork locally and ignores late ready events after closing', () => {
   const path = 'assets/splash.html';
   const html = fs.readFileSync(path, 'utf8');
-  assert.ok(html.includes('mark.png') && fs.existsSync('assets/mark.png'));
+  assert.ok(html.includes('brand/mark.png') && fs.existsSync('assets/brand/mark.png'));
   assert.ok(html.includes('id="bar-fill"'));
   const splash = createSplashWindow({}, path);
   const win = BrowserWindow.last;

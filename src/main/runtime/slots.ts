@@ -74,7 +74,7 @@ async function withCaptureDeadline<T>(operation: Promise<T>, timeoutMs: number):
 let cachedWindowIcon: NativeImage | null = null;
 function getWindowIcon(): NativeImage {
   if (!cachedWindowIcon) {
-    cachedWindowIcon = nativeImage.createFromPath(path.resolve(__dirname, '../../assets/avatar.png'));
+    cachedWindowIcon = nativeImage.createFromPath(path.resolve(__dirname, '../../assets/brand/avatar.png'));
   }
   return cachedWindowIcon;
 }
@@ -548,6 +548,8 @@ export class Slots {
         trainerXpTooltip: text('trainerXpTooltip', 140),
         xpPerHour: text('xpPerHour', 28),
         goldPerHour: text('goldPerHour', 28),
+        killsPerHour: text('killsPerHour', 28),
+        capturesPerHour: text('capturesPerHour', 28),
       });
     }
 

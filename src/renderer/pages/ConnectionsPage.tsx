@@ -1,9 +1,9 @@
 import { Icon } from '@iconify/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import boostCaptureUrl from '../../../assets/boosts/capture.png';
-import boostShinyUrl from '../../../assets/boosts/shiny.png';
-import boostXpUrl from '../../../assets/boosts/xp.png';
-import logoUrl from '../../../assets/logo.png';
+import logoUrl from '../../../assets/brand/logo.png';
+import boostCaptureUrl from '../../../assets/game/boosts/capture.png';
+import boostShinyUrl from '../../../assets/game/boosts/shiny.png';
+import boostXpUrl from '../../../assets/game/boosts/xp.png';
 import type {
   AppSnapshot,
   BonusKind,

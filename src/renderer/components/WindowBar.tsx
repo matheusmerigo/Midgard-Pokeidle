@@ -1,5 +1,5 @@
 import { Icon } from '@iconify/react';
-import logoUrl from '../../../assets/logo.png';
+import logoUrl from '../../../assets/brand/logo.png';
 
 interface WindowBarProps {
   maximized?: boolean;

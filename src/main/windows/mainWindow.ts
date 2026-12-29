@@ -34,7 +34,7 @@ export interface MainWindowContext {
 
 export function createMainWindow(ctx: MainWindowContext): void {
   const store = ctx.getStore();
-  const icon = nativeImage.createFromPath(ctx.getAssetPath('avatar.png'));
+  const icon = nativeImage.createFromPath(ctx.getAssetPath('brand/avatar.png'));
   const savedBounds = store.get().ui.windowBounds;
   let splash = ctx.startHidden ? null : createSplashWindow(icon, ctx.getAssetPath('splash.html'));
 

@@ -29,7 +29,7 @@ export function openConnectionsWindow(
     return;
   }
 
-  const icon = nativeImage.createFromPath(ctx.getAssetPath('avatar.png'));
+  const icon = nativeImage.createFromPath(ctx.getAssetPath('brand/avatar.png'));
   const hub = new BrowserWindow({
     title: 'Midgard · Conexões',
     width: 1120,

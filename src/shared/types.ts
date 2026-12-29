@@ -115,6 +115,8 @@ export interface SlotGameAccountInfo {
   trainerXpTooltip?: string;
   xpPerHour?: string;
   goldPerHour?: string;
+  killsPerHour?: string;
+  capturesPerHour?: string;
 }
 
 export interface SlotOverviewInfo {

@@ -8,9 +8,16 @@ function digits(raw: string | null | undefined): number | undefined {
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
-function readRates(doc: Document): { xpPerHour?: string; goldPerHour?: string } {
+function readRates(doc: Document): {
+  xpPerHour?: string;
+  goldPerHour?: string;
+  killsPerHour?: string;
+  capturesPerHour?: string;
+} {
   let xpPerHour: string | undefined;
   let goldPerHour: string | undefined;
+  let killsPerHour: string | undefined;
+  let capturesPerHour: string | undefined;
   for (const card of doc.querySelectorAll<HTMLElement>('.eco-kpi')) {
     const text = card.textContent ?? '';
     const normalized = text
@@ -19,26 +26,52 @@ function readRates(doc: Document): { xpPerHour?: string; goldPerHour?: string } 
       .toLowerCase();
     const isXp = normalized.includes('xp treinador');
     const isGold = normalized.includes('lucro');
-    if ((!isXp || xpPerHour) && (!isGold || goldPerHour)) continue;
+    const isKills = normalized.includes('abates');
+    const isCaptures = normalized.includes('capturas');
+    if (
+      (!isXp || xpPerHour) &&
+      (!isGold || goldPerHour) &&
+      (!isKills || killsPerHour) &&
+      (!isCaptures || capturesPerHour)
+    ) {
+      continue;
+    }
 
     let value: string | undefined;
-    for (const child of card.querySelectorAll<HTMLElement>('*')) {
-      if (child.children.length !== 0) continue;
-      const candidate = child.textContent?.trim() ?? '';
-      if (/\/h\b/i.test(candidate)) {
-        value = candidate.slice(0, 28);
-        break;
+    if (isCaptures || isKills) {
+      for (const child of card.querySelectorAll<HTMLElement>('*')) {
+        if (child.children.length !== 0) continue;
+        const candidate = child.textContent?.trim() ?? '';
+        if (/^\d[\d.,]*$/.test(candidate)) {
+          value = candidate.slice(0, 28);
+          break;
+        }
       }
-    }
-    if (!value) {
-      const match = text.match(/([0-9][0-9.,\s]*(?:mil|mi|bi|k|m|b)?\s*\/h)/i);
-      value = match?.[1]?.trim().slice(0, 28);
+      if (!value) {
+        const match = text.match(/(?:capturas|abates)\s*(\d[\d.,]*)/i);
+        value = match?.[1]?.trim().slice(0, 28);
+      }
+    } else {
+      for (const child of card.querySelectorAll<HTMLElement>('*')) {
+        if (child.children.length !== 0) continue;
+        const candidate = child.textContent?.trim() ?? '';
+        if (/\/h\b/i.test(candidate)) {
+          value = candidate.slice(0, 28);
+          break;
+        }
+      }
+      if (!value) {
+        const match = text.match(/([0-9][0-9.,\s]*(?:mil|mi|bi|k|m|b)?\s*\/h)/i);
+        value = match?.[1]?.trim().slice(0, 28);
+      }
     }
     if (isXp && !xpPerHour) xpPerHour = value;
     if (isGold && !goldPerHour) goldPerHour = value;
-    if (xpPerHour && goldPerHour) break;
+    if (isKills && !killsPerHour) killsPerHour = value;
+    if (isCaptures && !capturesPerHour) capturesPerHour = value;
+    if (xpPerHour && goldPerHour && killsPerHour && capturesPerHour) break;
   }
-  return { xpPerHour, goldPerHour };
+  return { xpPerHour, goldPerHour, killsPerHour, capturesPerHour };
 }
 
 const SPRITE_REFRESH_MS = 30_000;
@@ -136,6 +169,8 @@ function readGameAccount(doc: Document | null, index: number): SlotGameAccountIn
     trainerXpTooltip,
     xpPerHour: rates.xpPerHour,
     goldPerHour: rates.goldPerHour,
+    killsPerHour: rates.killsPerHour,
+    capturesPerHour: rates.capturesPerHour,
   };
 }
 

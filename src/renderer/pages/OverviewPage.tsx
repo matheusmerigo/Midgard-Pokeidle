@@ -1,5 +1,4 @@
 import { Icon } from '@iconify/react';
-import pokeidleGoldIconUrl from '../../../assets/pokeidle-gold.png';
 import { formatCompactMetric } from '../../shared/formatCompact';
 import type { AppSnapshot, Slot, SlotGameAccountInfo, SlotRuntime } from '../../shared/types';
 import { useTotalMetrics } from '../state/metricsStore';
@@ -7,22 +6,6 @@ import { useTotalMetrics } from '../state/metricsStore';
 function TotalMetricValue({ kind }: { kind: 'ram' | 'cpu' }) {
   const metrics = useTotalMetrics();
   return <>{kind === 'ram' ? metrics.totalMemoryMB : metrics.totalCpu.toFixed(1)}</>;
-}
-
-function PokeIdleXpIcon() {
-  return (
-    <span
-      aria-label="XP por hora"
-      role="img"
-      className="inline-flex h-3.5 min-w-5 items-center justify-center rounded-[3px] bg-[#429de0] px-1 text-[8px] font-extrabold leading-none text-white shadow-[inset_0_1px_0_#ffffff66]"
-    >
-      XP
-    </span>
-  );
-}
-
-function PokeIdleGoldIcon() {
-  return <img src={pokeidleGoldIconUrl} alt="Ouro por hora" className="h-3.5 w-3.5 object-contain" />;
 }
 
 function PokeIdleXpBar({
@@ -171,12 +154,16 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
     </>
   );
   const profilePlates = accountReady ? pokemonProfilePlates(account) : [];
+  const pokemonXpPercentText =
+    accountReady && typeof account?.pokemonXpPercent === 'number' && Number.isFinite(account.pokemonXpPercent)
+      ? `${account.pokemonXpPercent.toFixed(2).replace('.', ',')}%`
+      : undefined;
 
   return (
     <button
       type="button"
       onClick={() => onOpenAccount(slot.id)}
-      className="h-full min-h-0 overflow-hidden rounded-xl bg-[#070707]/80 hover:bg-[#070707] border border-white/[0.05] hover:border-white/[0.11] p-2 flex flex-col gap-2 text-left transition-colors cursor-pointer"
+      className="w-full overflow-hidden rounded-xl bg-[#070707]/80 hover:bg-[#070707] border border-white/[0.05] hover:border-white/[0.11] p-2 flex flex-col gap-1.5 text-left transition-colors cursor-pointer"
     >
       <div className="flex items-center gap-2 min-w-0">
         <span
@@ -189,7 +176,7 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         <span className="text-xs font-semibold text-white truncate">{title}</span>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg border border-white/[0.05] bg-[#0E0E0E] p-2">
+      <div className="flex min-w-0 flex-col items-center gap-1 rounded-lg border border-white/[0.05] bg-[#0E0E0E] p-2">
         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#070707]/70">
           {accountReady && account?.trainerSprite ? (
             <img
@@ -203,7 +190,7 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         </div>
         <div className="max-w-full truncate text-center text-sm font-semibold text-white">
           {accountReady && account?.trainerName ? account.trainerName : '—'}
-          {accountReady && account?.trainerLevel ? <> · Nv {account.trainerLevel}</> : null}
+          {accountReady && account?.trainerLevel ? <> - Nv {account.trainerLevel}</> : null}
         </div>
         <div className="w-full min-w-0 px-1">
           <PokeIdleXpBar
@@ -215,7 +202,7 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg bg-[#0E0E0E] border border-white/[0.05] p-2">
+      <div className="flex min-w-0 flex-col items-center gap-1 rounded-lg bg-[#0E0E0E] border border-white/[0.05] p-2">
         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#070707]/70">
           {accountReady && account?.pokemonSprite ? (
             <img
@@ -231,7 +218,7 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
           {accountReady && account?.pokemonName ? (
             <>
               {account.pokemonName}
-              {account.pokemonLevel ? <> · Nv {account.pokemonLevel}</> : null}
+              {account.pokemonLevel ? <> - Nv {account.pokemonLevel}</> : null}
             </>
           ) : (
             '—'
@@ -240,7 +227,8 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         <div className="w-full min-w-0 px-1">
           <PokeIdleXpBar
             value={accountReady ? account?.pokemonXpPercent : undefined}
-            text={accountReady ? account?.pokemonXpText : undefined}
+            text={pokemonXpPercentText}
+            tooltip={accountReady ? account?.pokemonXpText : undefined}
             label="XP do Pokémon"
           />
         </div>
@@ -264,28 +252,42 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2 text-center">
-        <div className="min-w-0 rounded bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
+      <div className="grid grid-cols-2 gap-1.5 text-center">
+        <div className="min-w-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
           <div
             title={accountReady ? (account?.xpPerHour ?? '—') : '—'}
             className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
           >
             {formatCompactMetric(accountReady ? account?.xpPerHour : undefined)}
           </div>
-          <div className="flex justify-center" title="XP por hora">
-            <PokeIdleXpIcon />
-          </div>
+          <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">XP</div>
         </div>
-        <div className="min-w-0 rounded bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
+        <div className="min-w-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
           <div
             title={accountReady ? (account?.goldPerHour ?? '—') : '—'}
             className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
           >
             {formatCompactMetric(accountReady ? account?.goldPerHour : undefined)}
           </div>
-          <div className="flex justify-center" title="Ouro por hora">
-            <PokeIdleGoldIcon />
+          <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">Lucro</div>
+        </div>
+        <div className="min-w-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
+          <div
+            title={accountReady ? (account?.killsPerHour ?? '—') : '—'}
+            className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
+          >
+            {formatCompactMetric(accountReady ? account?.killsPerHour : undefined)}
           </div>
+          <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">Abates</div>
+        </div>
+        <div className="min-w-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
+          <div
+            title={accountReady ? (account?.capturesPerHour ?? '—') : '—'}
+            className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
+          >
+            {formatCompactMetric(accountReady ? account?.capturesPerHour : undefined)}
+          </div>
+          <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">Capturas</div>
         </div>
       </div>
     </button>
@@ -394,13 +396,13 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-2 overflow-hidden">
+      <div className="flex-1 min-h-0 rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-2 overflow-y-auto">
         {snapshot.slots.length === 0 ? (
           <div className="flex h-full items-center justify-center text-xs text-white/40">
             Nenhuma conta cadastrada ainda.
           </div>
         ) : (
-          <div className="grid h-full min-h-0 auto-rows-fr grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 items-start">
             {accountCards.map((card) => (
               <OverviewAccountCard
                 key={card.key}

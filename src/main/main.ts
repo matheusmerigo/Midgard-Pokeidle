@@ -292,7 +292,7 @@ function buildTrayMenuState() {
   const cfg = store.get();
   const runtimeSnap = slots ? slots.getSnapshot() : {};
   return {
-    logoPath: getAssetPath('logo.png'),
+    logoPath: getAssetPath('brand/logo.png'),
     muteAll:
       cfg.slots.length > 0 ? cfg.slots.every((s) => s.muted || cfg.settings.muteAll) : cfg.settings.muteAll,
     allEco: cfg.slots.length > 0 && cfg.slots.every((s) => s.ecoMode !== 'normal'),
@@ -310,7 +310,7 @@ function buildTrayMenuState() {
 }
 
 function createTray(): void {
-  const icon = nativeImage.createFromPath(getAssetPath('avatar.png')).resize({ width: 32, height: 32 });
+  const icon = nativeImage.createFromPath(getAssetPath('brand/avatar.png')).resize({ width: 32, height: 32 });
   tray = new Tray(icon);
   tray.setToolTip('Midgard');
   tray.on('click', () => {
