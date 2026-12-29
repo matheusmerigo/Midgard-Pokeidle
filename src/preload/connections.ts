@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  ConnectionWatchMode,
   HubSnapshot,
   StreamConnection,
   StreamHubControlAction,
@@ -52,6 +53,12 @@ const hubApi = {
     ipcRenderer.invoke('midgard:addStreamConnection', platform),
   renameStreamConnection: (connectionId: string, name: string): Promise<boolean> =>
     ipcRenderer.invoke('midgard:renameStreamConnection', connectionId, name),
+  reorderStreamConnection: (connectionId: string, toIndex: number): Promise<boolean> =>
+    ipcRenderer.invoke('midgard:reorderStreamConnection', connectionId, toIndex),
+  updateStreamConnection: (
+    connectionId: string,
+    patch: { name?: string; enabled?: boolean; watchMode?: ConnectionWatchMode; channels?: string[] },
+  ): Promise<boolean> => ipcRenderer.invoke('midgard:updateStreamConnection', connectionId, patch),
   removeStreamConnection: (connectionId: string): Promise<boolean> =>
     ipcRenderer.invoke('midgard:removeStreamConnection', connectionId),
   removeSlotStream: (slotId: string, streamId: string): Promise<void> =>

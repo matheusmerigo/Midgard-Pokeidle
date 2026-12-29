@@ -31,11 +31,24 @@ export interface SlotScript {
 
 export type StreamPlatform = 'twitch' | 'kick';
 
+export type ConnectionWatchMode = 'fixed' | 'list' | 'global';
+
 export interface StreamConnection {
   id: string;
   platform: StreamPlatform;
   name: string;
   enabled: boolean;
+  watchMode?: ConnectionWatchMode;
+  channels?: string[];
+}
+
+export interface OfficialStreamChannel {
+  platform: StreamPlatform;
+  slug: string;
+  name: string;
+  live: boolean;
+  pointsActive: boolean;
+  viewers?: number;
 }
 
 export interface ConnectionAuthStatus {
@@ -117,6 +130,29 @@ export interface ActivityLogItem {
   message: string;
 }
 
+export type BonusKind = 'xp' | 'capture' | 'shiny';
+
+export interface AutoBonusSettings {
+  enabled: boolean;
+  minReserve: number;
+  kinds: Record<BonusKind, boolean>;
+}
+
+export interface GameBonusStatus {
+  active: Record<BonusKind, number | null>;
+  updatedAt: number;
+  outland?: boolean;
+}
+
+export interface ConnectionPointsStatus {
+  balance?: number;
+  channel?: string;
+  updatedAt: number;
+  lastRedeemedAt?: number;
+  lastRedeemedKind?: BonusKind;
+  lastError?: string;
+}
+
 export interface Settings {
   closeToTray: boolean;
   openAtLogin: boolean;
@@ -130,6 +166,7 @@ export interface Settings {
   twitchChannels: string[];
   kickChannels: string[];
   streamFlags?: StreamOptimizationFlags;
+  autoBonus?: AutoBonusSettings;
 }
 
 export interface WindowBounds {
@@ -192,7 +229,9 @@ export interface SlotStreamStatus {
 export type LoginPlatform = StreamPlatform | 'google';
 
 export type StreamHubSelection =
-  { kind: 'stream'; streamId: string } | { kind: 'login'; platform: LoginPlatform; connectionId?: string };
+  | { kind: 'connection'; connectionId: string }
+  | { kind: 'stream'; streamId: string }
+  | { kind: 'login'; platform: LoginPlatform; connectionId?: string };
 
 export type StreamHubControlAction = 'back' | 'reload' | 'home' | 'toggle-audio';
 
@@ -203,6 +242,10 @@ export interface AppSnapshot {
   settings: Settings;
   connections: StreamConnection[];
   connectionAuth: Record<string, ConnectionAuthStatus>;
+  connectionStatus?: Record<string, StreamItemStatus>;
+  connectionPoints?: Record<string, ConnectionPointsStatus>;
+  gameBonus?: GameBonusStatus;
+  officialStreams?: { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] };
   runtime: Record<string, SlotRuntime>;
   streamStatus: Record<string, SlotStreamStatus>;
   overview: Record<string, SlotOverviewInfo>;
@@ -248,6 +291,10 @@ export interface HubSnapshot {
   streamStatus: Record<string, SlotStreamStatus>;
   connections: StreamConnection[];
   connectionAuth: Record<string, ConnectionAuthStatus>;
+  connectionStatus?: Record<string, StreamItemStatus>;
+  connectionPoints?: Record<string, ConnectionPointsStatus>;
+  gameBonus?: GameBonusStatus;
+  officialStreams?: { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] };
 }
 
 export interface UpdateStatus {

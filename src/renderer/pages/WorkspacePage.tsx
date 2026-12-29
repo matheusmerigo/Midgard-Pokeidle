@@ -7,7 +7,7 @@ import { useSlotMetrics } from '../state/metricsStore';
 function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
   const slotMetric = useSlotMetrics(slotId) ?? fallback;
   return (
-    <div className="mg-slot-metrics inline-flex items-center gap-1.5 rounded bg-[#1A1A1A] border border-white/[0.08] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
+    <div className="mg-slot-metrics inline-flex items-center gap-1.5 rounded bg-[#141414] border border-white/[0.07] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
       <span className="inline-flex items-center gap-1">
         <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3 h-3 shrink-0 text-emerald-400" />
         <span className="text-white/90 font-medium w-[30px] text-right">
@@ -127,15 +127,15 @@ export function WorkspacePage({
       <div
         key={slot.id}
         data-slot-card={slot.id}
-        className="mg-slot-card h-full w-full min-h-0 min-w-0 rounded-md bg-[#141414] border border-white/[0.06] flex flex-col overflow-hidden"
+        className={`mg-slot-card h-full w-full min-h-0 min-w-0 rounded-md bg-[#0E0E0E] border flex flex-col overflow-hidden transition-colors duration-150 ${
+          rt?.focused ? 'border-white/[0.11]' : 'border-white/[0.05]'
+        }`}
       >
         <div
           className={`mg-slot-header shrink-0 h-8 pl-2 pr-[5px] flex items-center justify-between gap-2 text-[11px] transition-all duration-150 ${
             rt?.focused
-              ? 'bg-white/[0.035] shadow-[inset_0_-1px_0_rgba(255,255,255,0.14),inset_0_0_14px_rgba(255,255,255,0.045)]'
-              : isActive
-                ? 'bg-white/[0.03]'
-                : ''
+              ? 'bg-gradient-to-r from-white/[0.06] via-white/[0.02] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
+              : ''
           }`}
         >
           <button
@@ -172,9 +172,9 @@ export function WorkspacePage({
                 event.stopPropagation();
                 onEditSlot(slot);
               }}
-              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] text-violet-400 hover:bg-violet-500/10 hover:text-violet-300 flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#141414] border border-white/[0.07] text-amber-400 hover:border-white/[0.11] flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Icon icon="solar:pen-2-bold-duotone" className="w-3.5 h-3.5" />
+              <Icon icon="solar:pen-bold-duotone" className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -184,9 +184,9 @@ export function WorkspacePage({
                   [zoomKey]: Number((currentZoom - 0.1).toFixed(2)),
                 })
               }
-              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Icon icon="solar:magnifer-zoom-out-bold-duotone" className="w-3.5 h-3.5" />
+              <Icon icon="solar:magnifier-zoom-out-line-duotone" className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -196,9 +196,9 @@ export function WorkspacePage({
                   [zoomKey]: Number((currentZoom + 0.1).toFixed(2)),
                 })
               }
-              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Icon icon="solar:magnifer-zoom-in-bold-duotone" className="w-3.5 h-3.5" />
+              <Icon icon="solar:magnifier-zoom-in-line-duotone" className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -210,7 +210,7 @@ export function WorkspacePage({
                   onConfirm: () => void window.midgard.toggleSlotRunning(slot.id),
                 })
               }
-              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] flex items-center justify-center transition-colors cursor-pointer"
             >
               {running ? (
                 <Icon icon="solar:power-bold-duotone" className="w-3.5 h-3.5 text-rose-400" />
@@ -224,7 +224,7 @@ export function WorkspacePage({
           data-slot-stage={slot.id}
           data-running={running}
           data-eco-paused={ecoPaused ? '1' : '0'}
-          className="relative min-h-0 flex-1 bg-[#0A0A0A] rounded-b-[5px] flex items-center justify-center overflow-hidden"
+          className="relative min-h-0 flex-1 bg-[#070707] rounded-b-[5px] flex items-center justify-center overflow-hidden"
         >
           {running && slot.ecoMode !== 'normal' && snapshotFrame && (
             <button
@@ -269,7 +269,7 @@ export function WorkspacePage({
                     onConfirm: () => void window.midgard.toggleSlotRunning(slot.id, true),
                   })
                 }
-                className="px-4 py-2 rounded-md bg-white text-[#0A0A0A] text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-md bg-white text-[#070707] text-xs font-semibold cursor-pointer"
               >
                 Iniciar janela
               </button>
@@ -281,12 +281,9 @@ export function WorkspacePage({
   };
 
   return (
-    <div
-      ref={stageRef}
-      className="h-full w-full flex flex-col rounded-md bg-[#141414] border border-white/[0.08] p-2 overflow-hidden"
-    >
+    <div ref={stageRef} className="h-full w-full flex flex-col overflow-hidden">
       {groupSlots.length === 0 ? (
-        <div className="h-full rounded-md border border-dashed border-white/[0.1] flex flex-col items-center justify-center text-center gap-3 p-6">
+        <div className="h-full rounded-md border border-dashed border-white/[0.07] flex flex-col items-center justify-center text-center gap-3 p-6">
           <p className="text-sm text-white/60">Nenhuma janela configurada.</p>
           <button type="button" onClick={onAddAccount} className="mg-btn-icon">
             <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />

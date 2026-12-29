@@ -57,7 +57,7 @@ function readCanvasSprite(
   }
   try {
     const data = canvas.toDataURL('image/png');
-    if (data.length >= 500 && data.length <= 16_000) {
+    if (data.length >= 200 && data.length <= 48_000) {
       spriteCache.set(canvas, { identity, data, capturedAt: Date.now() });
       return data;
     }
@@ -113,7 +113,7 @@ function readGameAccount(doc: Document | null, index: number): SlotGameAccountIn
 
   return {
     index,
-    loading: trainerLevel === undefined || Boolean(pokemonName && (!pokemonLevel || !pokemonSprite)),
+    loading: trainerLevel === undefined,
     pokemonName,
     pokemonLevel: Number.isSafeInteger(pokemonLevel) && (pokemonLevel ?? 0) > 0 ? pokemonLevel : undefined,
     pokemonSprite,
@@ -140,7 +140,7 @@ function readGameAccount(doc: Document | null, index: number): SlotGameAccountIn
 }
 
 function readMultiAccounts(): SlotGameAccountInfo[] {
-  const accounts: SlotGameAccountInfo[] = [];
+  const frames: Array<{ doc: Document | null; explicitIndex?: number }> = [];
   for (const frame of document.querySelectorAll<HTMLIFrameElement>('iframe')) {
     let url: URL;
     try {
@@ -150,13 +150,39 @@ function readMultiAccounts(): SlotGameAccountInfo[] {
     }
     if (url.origin !== location.origin || url.pathname.replace(/\/$/, '') !== '/app') continue;
 
-    const parsedIndex = Number(url.searchParams.get('conta'));
-    const index =
-      Number.isSafeInteger(parsedIndex) && parsedIndex >= 1 && parsedIndex <= 4
-        ? parsedIndex
-        : accounts.length + 1;
+    const rawConta = url.searchParams.get('conta');
+    const parsedIndex = rawConta !== null ? Number(rawConta) : Number.NaN;
+    const explicitIndex =
+      Number.isSafeInteger(parsedIndex) && parsedIndex >= 1 && parsedIndex <= 4 ? parsedIndex : undefined;
+    let doc: Document | null = null;
     try {
-      accounts.push(readGameAccount(frame.contentDocument, index));
+      doc = frame.contentDocument;
+    } catch {
+      doc = null;
+    }
+    frames.push({ doc, explicitIndex });
+  }
+
+  const usedIndices = new Set<number>();
+  for (const item of frames) {
+    if (item.explicitIndex !== undefined) usedIndices.add(item.explicitIndex);
+  }
+
+  const accounts: SlotGameAccountInfo[] = [];
+  for (const item of frames) {
+    let index = item.explicitIndex;
+    if (index === undefined) {
+      for (let candidate = 1; candidate <= 4; candidate++) {
+        if (!usedIndices.has(candidate)) {
+          index = candidate;
+          usedIndices.add(candidate);
+          break;
+        }
+      }
+    }
+    if (index === undefined) continue;
+    try {
+      accounts.push(readGameAccount(item.doc, index));
     } catch {
       accounts.push({ index, loading: true });
     }

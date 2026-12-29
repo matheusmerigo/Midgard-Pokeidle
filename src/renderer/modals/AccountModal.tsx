@@ -73,11 +73,11 @@ export function AccountModal({
       }}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
     >
-      <div className="w-full max-w-md rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-visible mg-pop-enter">
+      <div className="w-full max-w-md rounded-md bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-visible mg-pop-enter">
         <form id="midgard-account-form" onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center">
+          <div className="mx-auto h-9 w-9 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center">
             {editingSlot ? (
-              <Icon icon="solar:brush-cross-pen-bold-duotone" className="w-5 h-5 text-violet-400" />
+              <Icon icon="solar:brush-cross-pen-bold-duotone" className="w-5 h-5 text-amber-400" />
             ) : (
               <Icon icon="solar:user-plus-bold-duotone" className="w-5 h-5 text-emerald-400" />
             )}
@@ -89,7 +89,7 @@ export function AccountModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Ex: Main, Alt 01, Farm..."
-              className="w-full rounded-md bg-[#0A0A0A] border border-white/[0.08] px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
+              className="w-full rounded-md bg-[#070707] border border-white/[0.07] px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
             />
           </div>
 
@@ -101,7 +101,7 @@ export function AccountModal({
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://pokeidle.io/multi"
-              className="w-full rounded-md bg-[#0A0A0A] border border-white/[0.08] px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
+              className="w-full rounded-md bg-[#070707] border border-white/[0.07] px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
             />
           </div>
 
@@ -124,7 +124,7 @@ export function AccountModal({
         <button
           type="button"
           onClick={onClose}
-          className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
+          className="mg-btn-icon h-9 w-9 bg-[#0E0E0E] hover:bg-[#141414]"
         >
           <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
         </button>
@@ -133,7 +133,7 @@ export function AccountModal({
           type="submit"
           form="midgard-account-form"
           disabled={saving}
-          className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
+          className="mg-btn-icon h-9 w-9 bg-[#0E0E0E] hover:bg-[#141414]"
         >
           {editingSlot ? (
             <Icon icon="solar:check-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />

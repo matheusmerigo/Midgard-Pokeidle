@@ -6,6 +6,7 @@ import { isGridPreset } from '../../shared/grid';
 import {
   type ActivityLogItem,
   type AppSnapshot,
+  type ConnectionWatchMode,
   type EcoMode,
   type GridPreset,
   type HubSnapshot,
@@ -48,11 +49,20 @@ import { checkForUpdates, downloadUpdate, getUpdateStatus, installUpdate } from 
 import { closeTrayMenu, isTrayWebContents } from '../windows/trayMenu';
 import { createUiIpc } from './security';
 
-function validSelection(slot: Slot, selection: StreamHubSelection): boolean {
+function validSelection(
+  slot: Slot | null,
+  selection: StreamHubSelection,
+  connections: StreamConnection[],
+): boolean {
   if (selection?.kind === 'login') {
-    return ['google', 'kick', 'twitch'].includes(selection.platform);
+    if (!['google', 'kick', 'twitch'].includes(selection.platform)) return false;
+    if (slot) return true;
+    return Boolean(selection.connectionId && connections.some((c) => c.id === selection.connectionId));
   }
-  return selection?.kind === 'stream' && !!slot.streams?.some((s) => s.id === selection.streamId);
+  if (selection?.kind === 'connection') {
+    return Boolean(selection.connectionId && connections.some((c) => c.id === selection.connectionId));
+  }
+  return selection?.kind === 'stream' && !!slot?.streams?.some((s) => s.id === selection.streamId);
 }
 
 function connectionName(platform: StreamPlatform, index: number): string {
@@ -222,10 +232,7 @@ export function registerIpc(ctx: IpcContext): void {
     const cfg = store.get();
     const group = cfg.groups.find((g) => g.id === id);
     if (!group) return;
-    const members = cfg.slots.filter((s) => s.groupId === id);
-    for (const s of members) {
-      await ctx.cleanupSlotResources(s.id);
-    }
+    const memberIds = cfg.slots.filter((s) => s.groupId === id).map((s) => s.id);
     store.update((c) => {
       c.slots = c.slots.filter((s) => s.groupId !== id);
       c.groups = c.groups.filter((g) => g.id !== id);
@@ -236,11 +243,17 @@ export function registerIpc(ctx: IpcContext): void {
         c.ui.activeSlotId = c.ui.viewMode === 'grid' ? null : (nextGroupSlots[0]?.id ?? null);
       }
     });
+    for (const slotId of memberIds) {
+      await ctx.cleanupSlotResources(slotId);
+    }
     ctx.syncEcoIdleTimer();
     ctx.pushState(true);
   });
 
   handleUiIpc('midgard:addSlot', (_e, input: SlotInput) => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return { error: 'Dados inválidos.' };
+    }
     const url = cleanUrl(input.url);
     if (!url) return { error: 'URL inválida. Use algo como https://pokeidle.io' };
     const id = newId();
@@ -285,6 +298,7 @@ export function registerIpc(ctx: IpcContext): void {
         }
       >,
     ) => {
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return;
       const existing = ctx.findSlot(id);
       if (!existing) return;
       const store = ctx.getStore();
@@ -499,7 +513,6 @@ export function registerIpc(ctx: IpcContext): void {
   handleUiIpc('midgard:removeSlot', async (_e, id: string) => {
     const slot = ctx.findSlot(id);
     if (!slot) return;
-    await ctx.cleanupSlotResources(id);
     ctx.getStore().update((c) => {
       c.slots = c.slots.filter((s) => s.id !== id);
       if (c.ui.activeSlotId === id) {
@@ -508,6 +521,7 @@ export function registerIpc(ctx: IpcContext): void {
         c.ui.activeSlotId = c.ui.viewMode === 'grid' ? null : (groupSlots[0]?.id ?? null);
       }
     });
+    await ctx.cleanupSlotResources(id);
     ctx.syncEcoIdleTimer();
     ctx.pushState(true);
   });
@@ -644,7 +658,8 @@ export function registerIpc(ctx: IpcContext): void {
   // [Connections & Streams]
   handleUiIpc('midgard:openStreamHub', (_e, slotId: string, selection?: StreamHubSelection) => {
     const slot = ctx.findSlot(slotId);
-    if (!slot || (selection !== undefined && !validSelection(slot, selection))) return;
+    const connections = ctx.getStore().get().connections ?? [];
+    if (!slot || (selection !== undefined && !validSelection(slot, selection, connections))) return;
     ctx.openConnectionsWindow(slotId, selection);
   });
 
@@ -658,7 +673,9 @@ export function registerIpc(ctx: IpcContext): void {
         id: newId(),
         platform,
         name: connectionName(platform, same.length + 1),
-        enabled: true,
+        enabled: false,
+        watchMode: 'global',
+        channels: [],
       };
       ctx.getStore().update((next) => {
         next.connections = [...(next.connections ?? []), connection];
@@ -712,6 +729,86 @@ export function registerIpc(ctx: IpcContext): void {
       });
       ctx.pushState(true);
       return true;
+    },
+    'both',
+  );
+
+  handleUiIpc(
+    'midgard:updateStreamConnection',
+    (_e, connectionId: unknown, rawPatch: unknown) => {
+      if (typeof connectionId !== 'string' || !rawPatch || typeof rawPatch !== 'object') return false;
+      const patch = rawPatch as {
+        name?: unknown;
+        enabled?: unknown;
+        watchMode?: unknown;
+        channels?: unknown;
+      };
+      const existing = (ctx.getStore().get().connections ?? []).find((item) => item.id === connectionId);
+      if (!existing) return false;
+
+      ctx.getStore().update((next) => {
+        const connection = (next.connections ?? []).find((item) => item.id === connectionId);
+        if (!connection) return;
+        if (typeof patch.name === 'string') {
+          const name = cleanName(patch.name, '').slice(0, 80);
+          if (name) connection.name = name;
+        }
+        if (typeof patch.enabled === 'boolean') {
+          connection.enabled = patch.enabled;
+        }
+        if (patch.watchMode === 'fixed' || patch.watchMode === 'list' || patch.watchMode === 'global') {
+          connection.watchMode = patch.watchMode as ConnectionWatchMode;
+        }
+        if (Array.isArray(patch.channels)) {
+          const cleaned = patch.channels
+            .filter((entry): entry is string => typeof entry === 'string')
+            .map((entry) => normalizeStreamUrl(connection.platform, entry))
+            .filter(Boolean)
+            .slice(0, 32);
+          connection.channels = [...new Set(cleaned)];
+        }
+      });
+      ctx.getSlots()?.syncAllStreams();
+      ctx.pushState(true);
+      return true;
+    },
+    'both',
+  );
+
+  ipcMain.on('midgard:officialStreams', (event, payload: unknown) => {
+    ctx.getSlots()?.handleOfficialStreams(event.sender, payload);
+  });
+
+  ipcMain.on('midgard:gameBonus', (event, payload: unknown) => {
+    ctx.getSlots()?.handleGameBonus(event.sender, payload);
+  });
+
+  handleUiIpc(
+    'midgard:reorderStreamConnection',
+    (_e, connectionId: unknown, toIndex: unknown) => {
+      if (typeof connectionId !== 'string' || typeof toIndex !== 'number' || !Number.isFinite(toIndex)) {
+        return false;
+      }
+      let changed = false;
+      ctx.getStore().update((next) => {
+        const list = next.connections ?? [];
+        const target = list.find((item) => item.id === connectionId);
+        if (!target) return;
+        const samePlatform = list.filter((item) => item.platform === target.platform);
+        const fromIndex = samePlatform.findIndex((item) => item.id === connectionId);
+        const clampedTo = Math.max(0, Math.min(samePlatform.length - 1, Math.round(toIndex)));
+        if (fromIndex === -1 || fromIndex === clampedTo) return;
+        const [moved] = samePlatform.splice(fromIndex, 1);
+        if (!moved) return;
+        samePlatform.splice(clampedTo, 0, moved);
+        let cursor = 0;
+        next.connections = list.map((item) =>
+          item.platform === target.platform ? (samePlatform[cursor++] ?? item) : item,
+        );
+        changed = true;
+      });
+      if (changed) ctx.pushState(true);
+      return changed;
     },
     'both',
   );
@@ -861,10 +958,11 @@ export function registerIpc(ctx: IpcContext): void {
       selection: StreamHubSelection | null,
       rect: { x: number; y: number; width: number; height: number } | null,
     ) => {
-      const slot = slotId && ctx.findSlot(slotId);
+      const slot = slotId ? (ctx.findSlot(slotId) ?? null) : null;
+      const connections = ctx.getStore().get().connections ?? [];
       const bounds = rect && normalizeLayoutBounds(rect.x, rect.y, rect.width, rect.height);
       const slots = ctx.getSlots();
-      if (!slot || !selection || !validSelection(slot, selection) || !bounds) {
+      if (!selection || !validSelection(slot, selection, connections) || !bounds) {
         slots?.clearStreamHubView();
         slots?.setConnectionsContext(false, null);
         return;
@@ -874,8 +972,8 @@ export function registerIpc(ctx: IpcContext): void {
       const visible = Boolean(
         targetWin && !targetWin.isDestroyed() && targetWin.isVisible() && !targetWin.isMinimized(),
       );
-      slots?.setConnectionsContext(visible, slot.id);
-      slots?.setStreamHubView(targetWin, slot.id, selection, bounds);
+      slots?.setConnectionsContext(visible, slot?.id ?? null);
+      slots?.setStreamHubView(targetWin, slot?.id ?? '', selection, bounds);
     },
     'both',
   );
@@ -888,14 +986,14 @@ export function registerIpc(ctx: IpcContext): void {
       selection: StreamHubSelection,
       action: 'back' | 'reload' | 'home' | 'toggle-audio',
     ) => {
-      const slot = ctx.findSlot(slotId);
+      const slot = slotId ? (ctx.findSlot(slotId) ?? null) : null;
+      const connections = ctx.getStore().get().connections ?? [];
       if (
-        !slot ||
-        !validSelection(slot, selection) ||
+        !validSelection(slot, selection, connections) ||
         !['back', 'reload', 'home', 'toggle-audio'].includes(action)
       )
         return;
-      ctx.getSlots()?.controlStreamHubView(slotId, selection, action);
+      ctx.getSlots()?.controlStreamHubView(slot?.id ?? '', selection, action);
     },
     'both',
   );
@@ -1014,7 +1112,6 @@ export function registerIpc(ctx: IpcContext): void {
       const parsed = JSON.parse(text) as unknown;
       const validated = store.validateBackup(parsed);
       const prevSlotIds = store.get().slots.map((s) => s.id);
-      const summary = store.applyBackup(validated);
       const replacedSlots =
         typeof parsed === 'object' && parsed !== null && 'slots' in parsed && Array.isArray(parsed.slots);
       ctx.clearAllPendingStarts();
@@ -1026,6 +1123,9 @@ export function registerIpc(ctx: IpcContext): void {
           slots.clearSlotStreamAuth(oldId);
         }
       }
+      const summary = store.applyBackup(validated);
+      await slots.refreshConnectionsAuth(store.get().connections ?? []);
+      slots.syncAllStreams();
       ctx.syncCacheTrimTimer();
       ctx.syncAutoReloadTimer();
       slots.syncReconnectTimer();

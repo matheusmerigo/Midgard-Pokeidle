@@ -1,10 +1,19 @@
-import { ipcRenderer } from 'electron';
+import { ipcRenderer, webFrame } from 'electron';
+import { OFFICIAL_STREAMS_WS_TAP } from '../shared/gameStreamTap';
 import { readGameReadiness, readOverviewTelemetry } from './gameOverview';
 
 let lastPing = 0;
+const isTopFrame = window === window.top;
+const globalFlag = globalThis as { __midgardGamePreloadInit?: boolean };
+const shouldInit = !globalFlag.__midgardGamePreloadInit;
+if (shouldInit) globalFlag.__midgardGamePreloadInit = true;
 
 // Keep the page's loading color out of view until its assets finish loading.
-if (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle.io')) {
+if (
+  shouldInit &&
+  isTopFrame &&
+  (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle.io'))
+) {
   if (document.readyState !== 'complete') {
     const cover = document.createElement('div');
     cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0A0A0A;pointer-events:auto';
@@ -195,7 +204,36 @@ if (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle
   });
 }
 
+if (shouldInit && (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle.io'))) {
+  let lastOfficialStreamsPayload = '';
+  let lastGameBonusPayload = '';
+  let lastBonusSentAt = 0;
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin) return;
+    const msg = event.data as { __midgardOfficialStreams?: unknown; __midgardGameBonus?: unknown } | null;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.__midgardOfficialStreams && typeof msg.__midgardOfficialStreams === 'object') {
+      const serialized = JSON.stringify(msg.__midgardOfficialStreams);
+      if (serialized && serialized !== lastOfficialStreamsPayload) {
+        lastOfficialStreamsPayload = serialized;
+        ipcRenderer.send('midgard:officialStreams', msg.__midgardOfficialStreams);
+      }
+    }
+    if (msg.__midgardGameBonus && typeof msg.__midgardGameBonus === 'object') {
+      const serialized = JSON.stringify(msg.__midgardGameBonus);
+      if (serialized && (serialized !== lastGameBonusPayload || Date.now() - lastBonusSentAt >= 30_000)) {
+        lastGameBonusPayload = serialized;
+        lastBonusSentAt = Date.now();
+        ipcRenderer.send('midgard:gameBonus', msg.__midgardGameBonus);
+      }
+    }
+  });
+
+  void webFrame?.executeJavaScript?.(OFFICIAL_STREAMS_WS_TAP).catch(() => {});
+}
+
 function pingInteraction(force = false): void {
+  if (!isTopFrame) return;
   const now = Date.now();
   if (!force && now - lastPing < 2000) return;
   lastPing = now;

@@ -5,10 +5,13 @@ import { isGridPreset } from '../../shared/grid';
 import { DEFAULT_STREAM_FLAGS, normalizeStreamFlags, STREAM_FLAG_KEYS } from '../../shared/streamFlags';
 import {
   type AppConfig,
+  type AutoBonusSettings,
+  type ConnectionWatchMode,
   type EcoMode,
   MAX_CACHE_CLEAN_MINUTES,
   MAX_STREAMS_PER_SLOT,
   type Settings,
+  type Slot,
   type SlotExtension,
   type SlotScript,
   type SlotStream,
@@ -16,6 +19,35 @@ import {
   type StreamPlatform,
 } from '../../shared/types';
 import { streamOrigin } from '../runtime/origins';
+
+export const DEFAULT_AUTO_BONUS_SETTINGS: AutoBonusSettings = {
+  enabled: false,
+  minReserve: 0,
+  kinds: { xp: true, capture: false, shiny: false },
+};
+
+function sanitizeAutoBonus(raw: unknown, fallback: AutoBonusSettings): AutoBonusSettings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { enabled: fallback.enabled, minReserve: fallback.minReserve, kinds: { ...fallback.kinds } };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawKinds =
+    obj.kinds && typeof obj.kinds === 'object' && !Array.isArray(obj.kinds)
+      ? (obj.kinds as Record<string, unknown>)
+      : {};
+  return {
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : fallback.enabled,
+    minReserve:
+      typeof obj.minReserve === 'number' && Number.isFinite(obj.minReserve)
+        ? Math.min(50_000_000, Math.max(0, Math.round(obj.minReserve)))
+        : fallback.minReserve,
+    kinds: {
+      xp: typeof rawKinds.xp === 'boolean' ? rawKinds.xp : fallback.kinds.xp,
+      capture: typeof rawKinds.capture === 'boolean' ? rawKinds.capture : fallback.kinds.capture,
+      shiny: typeof rawKinds.shiny === 'boolean' ? rawKinds.shiny : fallback.kinds.shiny,
+    },
+  };
+}
 
 export function sanitizeSettingsPatch(current: Settings, raw: unknown): Settings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -59,6 +91,10 @@ export function sanitizeSettingsPatch(current: Settings, raw: unknown): Settings
     streamFlags: normalizeStreamFlags(
       patch.streamFlags,
       normalizeStreamFlags(current.streamFlags, DEFAULT_STREAM_FLAGS),
+    ),
+    autoBonus: sanitizeAutoBonus(
+      patch.autoBonus,
+      sanitizeAutoBonus(current.autoBonus, DEFAULT_AUTO_BONUS_SETTINGS),
     ),
   };
 }
@@ -122,7 +158,12 @@ export function cleanStreams(
   return migrated;
 }
 
-function cleanConnections(raw: unknown): StreamConnection[] {
+export function cleanWatchMode(raw: unknown, fallback: ConnectionWatchMode = 'global'): ConnectionWatchMode {
+  if (raw === 'fixed' || raw === 'list' || raw === 'global') return raw;
+  return fallback;
+}
+
+function cleanConnections(raw: unknown, slots: Slot[] = []): StreamConnection[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   return raw
@@ -135,11 +176,45 @@ function cleanConnections(raw: unknown): StreamConnection[] {
           .slice(0, 128) || newId();
       while (seen.has(id)) id = newId();
       seen.add(id);
+      const platform: StreamPlatform = item.platform === 'kick' ? 'kick' : 'twitch';
+      const rawChannels = Array.isArray(item.channels)
+        ? item.channels
+            .map((entry) => normalizeStreamUrl(platform, entry))
+            .filter(Boolean)
+            .slice(0, 32)
+        : undefined;
+      let channels = rawChannels ? [...new Set(rawChannels)] : undefined;
+      let watchMode = item.watchMode !== undefined ? cleanWatchMode(item.watchMode) : undefined;
+      let enabled = item.enabled !== false;
+
+      // Migrate legacy slot-bound streams onto their connection once when watchMode is absent.
+      if (watchMode === undefined && channels === undefined) {
+        const legacy = slots.flatMap((slot) =>
+          (slot.streams ?? []).filter((st) => st.connectionId === id && st.platform === platform),
+        );
+        const urls = [...new Set(legacy.map((st) => normalizeStreamUrl(platform, st.url)).filter(Boolean))];
+        if (urls.length === 1) {
+          watchMode = 'fixed';
+          channels = urls;
+        } else if (urls.length > 1) {
+          watchMode = 'list';
+          channels = urls;
+        } else {
+          watchMode = 'global';
+          channels = [];
+        }
+        if (legacy.length > 0 && legacy.every((st) => !st.enabled)) {
+          enabled = false;
+        }
+      }
+
       return {
         id,
-        platform: item.platform === 'kick' ? 'kick' : 'twitch',
-        name: cleanName(item.name, item.platform === 'kick' ? 'Kick' : 'Twitch'),
-        enabled: item.enabled !== false,
+        platform,
+        name: cleanName(item.name, platform === 'kick' ? 'Kick' : 'Twitch'),
+        enabled,
+        watchMode: watchMode ?? 'global',
+        channels: channels ?? [],
       };
     });
 }
@@ -231,6 +306,7 @@ function defaultConfig(): AppConfig {
       twitchChannels: [],
       kickChannels: [],
       streamFlags: { ...DEFAULT_STREAM_FLAGS },
+      autoBonus: { ...DEFAULT_AUTO_BONUS_SETTINGS, kinds: { ...DEFAULT_AUTO_BONUS_SETTINGS.kinds } },
     },
     connections: [],
   };
@@ -342,7 +418,7 @@ export class Store {
           })
       : [];
     const settings = sanitizeSettingsPatch(base.settings, raw.settings);
-    const connections = cleanConnections(raw.connections);
+    const connections = cleanConnections(raw.connections, slots);
     const ui = {
       ...base.ui,
       ...(raw.ui || {}),
@@ -537,17 +613,17 @@ export class Store {
       }
     }
     if (hasConnections) {
-      if (!Array.isArray(obj.connections)) throw new Error('SeÃ§Ã£o "connections" invÃ¡lida no backup.');
+      if (!Array.isArray(obj.connections)) throw new Error('Seção "connections" inválida no backup.');
       for (const connection of obj.connections) {
         if (!connection || typeof connection !== 'object' || Array.isArray(connection)) {
-          throw new Error('ConexÃ£o malformada no backup.');
+          throw new Error('Conexão malformada no backup.');
         }
         const record = connection as Record<string, unknown>;
         if (record.platform !== 'twitch' && record.platform !== 'kick') {
-          throw new Error('Plataforma de conexÃ£o invÃ¡lida no backup.');
+          throw new Error('Plataforma de conexão inválida no backup.');
         }
         if (record.name !== undefined && typeof record.name !== 'string') {
-          throw new Error('Nome de conexÃ£o invÃ¡lido no backup.');
+          throw new Error('Nome de conexão inválido no backup.');
         }
       }
     }

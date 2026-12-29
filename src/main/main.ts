@@ -200,6 +200,10 @@ function buildSnapshot(): AppSnapshot {
     settings: cfg.settings,
     connections: cfg.connections ?? [],
     connectionAuth: slots ? slots.getConnectionAuthSnapshot(cfg.connections ?? []) : {},
+    connectionStatus: slots ? slots.getConnectionStatusSnapshot(cfg.connections ?? []) : {},
+    connectionPoints: slots ? slots.getConnectionPointsSnapshot() : {},
+    gameBonus: slots ? slots.getGameBonus() : undefined,
+    officialStreams: slots ? slots.getOfficialStreams() : { twitch: [], kick: [] },
     runtime: slots ? slots.getSnapshot() : {},
     streamStatus: slots ? slots.getStreamStatus(cfg.slots) : {},
     overview: slots ? slots.getOverviewMap() : {},
@@ -216,6 +220,10 @@ function buildHubSnapshot(streamStatus?: HubSnapshot['streamStatus']): HubSnapsh
     streamStatus: streamStatus ?? (slots ? slots.getStreamStatus(cfg.slots) : {}),
     connections: cfg.connections ?? [],
     connectionAuth: slots ? slots.getConnectionAuthSnapshot(cfg.connections ?? []) : {},
+    connectionStatus: slots ? slots.getConnectionStatusSnapshot(cfg.connections ?? []) : {},
+    connectionPoints: slots ? slots.getConnectionPointsSnapshot() : {},
+    gameBonus: slots ? slots.getGameBonus() : undefined,
+    officialStreams: slots ? slots.getOfficialStreams() : { twitch: [], kick: [] },
   };
 }
 
@@ -617,90 +625,92 @@ const openHub = (slotId: string, selection?: StreamHubSelection) =>
     selection,
   );
 
-app.whenReady().then(() => {
-  const userDataDir = app.getPath('userData');
-  store = new Store(userDataDir);
-  store.updateMemory((cfg) => {
-    cfg.ui.activePage = 'overview';
-  });
-  metricsLogger = new MetricsLogger(userDataDir);
-  app.on('child-process-gone', (_event, details) => {
-    const reason = details?.reason ?? 'unknown';
-    const exitCode = details?.exitCode ?? -1;
-    metricsLogger?.logCrash('child-process-gone', details.type, reason, exitCode);
-    addLog('crash', details.type, `Processo auxiliar encerrou (${reason})`);
-  });
-  registerIpc({
-    staggerStartMs: STAGGER_START_MS,
-    getMainWindow: () => win,
-    getConnectionsWindow: () => streamHubWin,
-    getStore: () => store,
-    getSlots: () => slots,
-    isQuitting: () => quitting,
-    quitApp: () => {
-      quitting = true;
-      app.quit();
-    },
-    showWindow,
-    findSlot,
-    addLog,
-    buildSnapshot,
-    buildHubSnapshot,
-    pushState,
-    syncEcoIdleTimer,
-    syncCacheTrimTimer,
-    syncAutoReloadTimer,
-    clearMemoryGuardState,
-    clearAllMemoryGuardState,
-    clearPendingStart,
-    clearAllPendingStarts,
-    cleanupSlotResources,
-    startSlotsStaggered,
-    openConnectionsWindow: openHub,
-    clearAllSessionsCache,
-  });
-  initUpdater((next: UpdateStatus) => {
-    if (isHostActive()) {
-      win!.webContents.send('midgard:updateStatus', next);
-    }
-  });
-  createMainWindow({
-    isMac: IS_MAC,
-    startHidden: START_HIDDEN,
-    getStore: () => store,
-    getMetricsLogger: () => metricsLogger,
-    isQuitting: () => quitting,
-    setQuitting: (next) => {
-      quitting = next;
-    },
-    setMainWindow: (next) => {
-      win = next;
-    },
-    setSlots: (next) => {
-      slots = next;
-    },
-    findSlot,
-    addLog,
-    pushState,
-    syncEcoIdleTimer,
-    startSlotsStaggered,
-    openConnectionsWindow: openHub,
-    getAssetPath,
-  });
-  createTray();
-  metricsTimer = setInterval(pollMetrics, 3000);
-  syncCacheTrimTimer();
-  syncAutoReloadTimer();
-  powerMonitor.on('resume', () => {
-    if (resumeTimer) clearTimeout(resumeTimer);
-    resumeTimer = setTimeout(() => {
-      resumeTimer = null;
-      if (!quitting && slots && store.get().settings.autoReconnect) {
-        slots.reloadAllStaggered('Reconexão automática pós-suspensão', STAGGER_START_MS);
+if (gotLock) {
+  app.whenReady().then(() => {
+    const userDataDir = app.getPath('userData');
+    store = new Store(userDataDir);
+    store.updateMemory((cfg) => {
+      cfg.ui.activePage = 'overview';
+    });
+    metricsLogger = new MetricsLogger(userDataDir);
+    app.on('child-process-gone', (_event, details) => {
+      const reason = details?.reason ?? 'unknown';
+      const exitCode = details?.exitCode ?? -1;
+      metricsLogger?.logCrash('child-process-gone', details.type, reason, exitCode);
+      addLog('crash', details.type, `Processo auxiliar encerrou (${reason})`);
+    });
+    registerIpc({
+      staggerStartMs: STAGGER_START_MS,
+      getMainWindow: () => win,
+      getConnectionsWindow: () => streamHubWin,
+      getStore: () => store,
+      getSlots: () => slots,
+      isQuitting: () => quitting,
+      quitApp: () => {
+        quitting = true;
+        app.quit();
+      },
+      showWindow,
+      findSlot,
+      addLog,
+      buildSnapshot,
+      buildHubSnapshot,
+      pushState,
+      syncEcoIdleTimer,
+      syncCacheTrimTimer,
+      syncAutoReloadTimer,
+      clearMemoryGuardState,
+      clearAllMemoryGuardState,
+      clearPendingStart,
+      clearAllPendingStarts,
+      cleanupSlotResources,
+      startSlotsStaggered,
+      openConnectionsWindow: openHub,
+      clearAllSessionsCache,
+    });
+    initUpdater((next: UpdateStatus) => {
+      if (isHostActive()) {
+        win!.webContents.send('midgard:updateStatus', next);
       }
-    }, 10_000);
+    });
+    createMainWindow({
+      isMac: IS_MAC,
+      startHidden: START_HIDDEN,
+      getStore: () => store,
+      getMetricsLogger: () => metricsLogger,
+      isQuitting: () => quitting,
+      setQuitting: (next) => {
+        quitting = next;
+      },
+      setMainWindow: (next) => {
+        win = next;
+      },
+      setSlots: (next) => {
+        slots = next;
+      },
+      findSlot,
+      addLog,
+      pushState,
+      syncEcoIdleTimer,
+      startSlotsStaggered,
+      openConnectionsWindow: openHub,
+      getAssetPath,
+    });
+    createTray();
+    metricsTimer = setInterval(pollMetrics, 3000);
+    syncCacheTrimTimer();
+    syncAutoReloadTimer();
+    powerMonitor.on('resume', () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (!quitting && slots && store.get().settings.autoReconnect) {
+          slots.reloadAllStaggered('Reconexão automática pós-suspensão', STAGGER_START_MS);
+        }
+      }, 10_000);
+    });
   });
-});
+}
 
 app.on('before-quit', () => {
   quitting = true;
@@ -743,7 +753,13 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
+  if (!gotLock) return;
   if (!win || win.isDestroyed()) {
+    clearAllPendingStarts();
+    for (const s of store?.get().slots ?? []) {
+      clearMemoryGuardState(s.id);
+    }
+    slots?.stopAll();
     createMainWindow({
       isMac: IS_MAC,
       startHidden: false,

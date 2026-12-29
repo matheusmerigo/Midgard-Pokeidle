@@ -1,19 +1,22 @@
 import { Icon } from '@iconify/react';
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import boostCaptureUrl from '../../../assets/boosts/capture.png';
+import boostShinyUrl from '../../../assets/boosts/shiny.png';
+import boostXpUrl from '../../../assets/boosts/xp.png';
 import logoUrl from '../../../assets/logo.png';
-import {
-  type AppSnapshot,
-  type HubSnapshot,
-  type LoginPlatform,
-  MAX_STREAMS_PER_SLOT,
-  type SlotStream,
-  type StreamConnection,
-  type StreamHubSelection,
-  type StreamItemStatus,
-  type StreamPlatform,
+import type {
+  AppSnapshot,
+  BonusKind,
+  ConnectionWatchMode,
+  HubSnapshot,
+  LoginPlatform,
+  StreamHubSelection,
+  StreamItemStatus,
+  StreamPlatform,
 } from '../../shared/types';
 import { ConnectionAuthButtons } from '../components/ConnectionAuthButtons';
 import { GoogleIcon } from '../components/GoogleIcon';
+import { ConfirmModal, type ConfirmRequest } from '../modals/ConfirmModal';
 
 const statusLabels: Record<StreamItemStatus['state'], string> = {
   off: 'Desativada',
@@ -61,8 +64,6 @@ export function ConnectionsPage({
   const [hubSnapshot, setHubSnapshot] = useState<HubSnapshot | null>(null);
   const snapshot = embedded ? externalSnapshot : hubSnapshot;
   const [slotId, setSlotId] = useState(initialSlotId);
-  const [tab, setTab] = useState<StreamPlatform | null>(null);
-  const [selectedConnectionPlatform, setSelectedConnectionPlatform] = useState<LoginPlatform | null>(null);
   const [internalSelection, setInternalSelection] = useState<StreamHubSelection | null>(null);
   const selection = embedded && externalSelection !== undefined ? externalSelection : internalSelection;
   const setSelection = useCallback(
@@ -72,18 +73,18 @@ export function ConnectionsPage({
     },
     [onSelectionChange],
   );
-  const [inputPlatform, setInputPlatform] = useState<StreamPlatform>('twitch');
-  const [inputConnectionId, setInputConnectionId] = useState<string>('');
-  const [channelInput, setChannelInput] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const [configConnectionId, setConfigConnectionId] = useState<string | null>(null);
-  const [configSlotId, setConfigSlotId] = useState(initialSlotId);
   const [configChannelInput, setConfigChannelInput] = useState('');
   const [editingConnectionId, setEditingConnectionId] = useState<string | null>(null);
   const [editingConnectionName, setEditingConnectionName] = useState('');
+  const [draggedConnection, setDraggedConnection] = useState<{
+    id: string;
+    platform: StreamPlatform;
+  } | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -93,7 +94,6 @@ export function ConnectionsPage({
   useEffect(() => {
     if (!embedded) return;
     setSelection(null);
-    setSelectedConnectionPlatform(null);
   }, [embedded, setSelection]);
 
   useEffect(() => {
@@ -115,10 +115,6 @@ export function ConnectionsPage({
       setAccountPickerOpen(false);
       setSlotId(payload.slotId);
       setSelection(payload.selection ?? null);
-      if (payload.selection?.kind === 'login' && payload.selection.platform !== 'google') {
-        setTab(payload.selection.platform);
-        setInputPlatform(payload.selection.platform);
-      }
       void window.midgardHub.refreshStreamAuth(payload.slotId);
     });
     return () => {
@@ -143,56 +139,37 @@ export function ConnectionsPage({
   }, [snapshot, effectiveSlotId, fallbackId, setSelection]);
   const streamStatus = effectiveSlotId ? snapshot?.streamStatus[effectiveSlotId] : undefined;
   const connections = snapshot?.connections ?? [];
-  const visibleConnections = selectedConnectionPlatform
-    ? connections.filter((connection) => connection.platform === selectedConnectionPlatform)
-    : [];
+  const connectionStatusMap = snapshot?.connectionStatus ?? {};
   const configConnection = connections.find((connection) => connection.id === configConnectionId) ?? null;
-  const configuredStreams = configConnection
-    ? (snapshot?.slots ?? []).flatMap((slot) =>
-        (
-          (('streams' in slot ? (slot as { streams?: SlotStream[] }).streams : undefined) ??
-            []) as SlotStream[]
-        )
-          .filter((stream) => stream.connectionId === configConnection.id)
-          .map((stream) => ({ slot, stream })),
-      )
-    : [];
   const items = streamStatus?.items ?? [];
-  const twitchItems = items.filter((i) => i.platform === 'twitch');
-  const kickItems = items.filter((i) => i.platform === 'kick');
-  const twitchLive = twitchItems.some(
-    (item) => item.state === 'watching' || item.state === 'loading' || item.state === 'buffering',
-  );
-  const kickLive = kickItems.some(
-    (item) => item.state === 'watching' || item.state === 'loading' || item.state === 'buffering',
-  );
-  const visibleItems = tab === 'twitch' ? twitchItems : tab === 'kick' ? kickItems : [];
 
-  useEffect(() => {
-    const selected = connections.find(
-      (connection) => connection.id === inputConnectionId && connection.platform === inputPlatform,
-    );
-    if (selected) return;
-    setInputConnectionId(connections.find((connection) => connection.platform === inputPlatform)?.id ?? '');
-  }, [connections, inputConnectionId, inputPlatform]);
-
+  const activeConnectionItem =
+    selection?.kind === 'connection' ? (connectionStatusMap[selection.connectionId] ?? null) : null;
   const activeStreamItem =
-    selection?.kind === 'stream' ? (items.find((i) => i.id === selection.streamId) ?? null) : null;
+    selection?.kind === 'connection'
+      ? activeConnectionItem
+      : selection?.kind === 'stream'
+        ? (items.find((i) => i.id === selection.streamId) ?? null)
+        : null;
+  const activeConnection =
+    selection?.kind === 'connection'
+      ? (connections.find((c) => c.id === selection.connectionId) ?? null)
+      : selection?.kind === 'login' && selection.connectionId
+        ? (connections.find((c) => c.id === selection.connectionId) ?? null)
+        : null;
 
   useEffect(() => {
     if (snapshot && selection?.kind === 'stream' && !activeStreamItem) {
       setSelection(null);
     }
-  }, [snapshot, selection, activeStreamItem, setSelection]);
-
-  const selectedPlatform = activeStreamItem?.platform;
-  useEffect(() => {
-    if (selectedPlatform) setTab(selectedPlatform);
-  }, [selectedPlatform]);
-
-  useEffect(() => {
-    if (selection?.kind === 'login') setSelectedConnectionPlatform(selection.platform);
-  }, [selection]);
+    if (
+      snapshot &&
+      selection?.kind === 'connection' &&
+      !connections.some((c) => c.id === selection.connectionId)
+    ) {
+      setSelection(null);
+    }
+  }, [snapshot, selection, activeStreamItem, connections, setSelection]);
 
   useEffect(() => {
     if (!accountPickerOpen) return;
@@ -203,9 +180,20 @@ export function ConnectionsPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [accountPickerOpen]);
 
-  const waitingForView = selection?.kind === 'stream' && !activeStreamItem?.hasView;
+  const waitingForView =
+    (selection?.kind === 'stream' || selection?.kind === 'connection') && !activeStreamItem?.hasView;
+  const canBindStage = Boolean(
+    effectiveSlotId || selection?.kind === 'connection' || selection?.kind === 'login',
+  );
   const syncStageBounds = useCallback(() => {
-    if (accountPickerOpen || waitingForView || !effectiveSlotId || !selection || !stageRef.current) {
+    if (
+      accountPickerOpen ||
+      confirmRequest ||
+      waitingForView ||
+      !canBindStage ||
+      !selection ||
+      !stageRef.current
+    ) {
       void hubBridge.setStreamHubView(null, null, null);
       return;
     }
@@ -214,13 +202,21 @@ export function ConnectionsPage({
       void hubBridge.setStreamHubView(null, null, null);
       return;
     }
-    void hubBridge.setStreamHubView(effectiveSlotId, selection, {
+    void hubBridge.setStreamHubView(effectiveSlotId ?? '', selection, {
       x: box.left,
       y: box.top,
       width: box.width,
       height: box.height,
     });
-  }, [accountPickerOpen, effectiveSlotId, hubBridge, selection, waitingForView]);
+  }, [
+    accountPickerOpen,
+    canBindStage,
+    confirmRequest,
+    effectiveSlotId,
+    hubBridge,
+    selection,
+    waitingForView,
+  ]);
 
   useEffect(() => {
     syncStageBounds();
@@ -250,54 +246,19 @@ export function ConnectionsPage({
     };
   }, [hubBridge]);
 
-  if (!snapshot) {
-    return (
-      <div
-        className={`${embedded ? 'h-full w-full' : 'h-screen w-screen bg-[#0A0A0A]'} flex items-center justify-center text-xs text-white/50`}
-      >
-        Carregando conexões...
-      </div>
-    );
-  }
-
-  const handleAddStream = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!effectiveSlotId) return;
-    setErrorMsg('');
-    setSubmitting(true);
-    try {
-      const res = await hubBridge.addSlotStream(
-        effectiveSlotId,
-        inputPlatform,
-        channelInput,
-        inputConnectionId || undefined,
-      );
-      if (res.error) {
-        setErrorMsg(res.error);
-        return;
-      }
-      setChannelInput('');
-      setTab(inputPlatform);
-      if (res.streamId) {
-        setSelection({ kind: 'stream', streamId: res.streamId });
-      }
-    } catch {
-      setErrorMsg('Não foi possível adicionar a live. Tente novamente.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const googleLoggedIn = Boolean(streamStatus?.googleSessionDetected);
   const twitchLoggedIn = Boolean(streamStatus?.twitchLoggedIn);
-  const twitchUser = streamStatus?.twitchUser;
   const kickLoggedIn = Boolean(streamStatus?.kickLoggedIn);
-  const kickUser = streamStatus?.kickUser;
+  const loginConnectionAuthenticated =
+    selection?.kind === 'login' && selection.connectionId
+      ? Boolean(snapshot?.connectionAuth[selection.connectionId]?.loggedIn)
+      : false;
 
   useEffect(() => {
-    if (selection?.kind !== 'login' || !effectiveSlotId) return;
-    const authenticated =
-      selection.platform === 'google'
+    if (!snapshot || selection?.kind !== 'login') return;
+    const authenticated = selection.connectionId
+      ? loginConnectionAuthenticated
+      : selection.platform === 'google'
         ? googleLoggedIn
         : selection.platform === 'twitch'
           ? twitchLoggedIn
@@ -305,14 +266,15 @@ export function ConnectionsPage({
     if (!authenticated) return;
     const timer = setTimeout(() => setSelection(null), 600);
     return () => clearTimeout(timer);
-  }, [effectiveSlotId, googleLoggedIn, kickLoggedIn, selection, setSelection, twitchLoggedIn]);
-
-  const connectionFor = (platform: StreamPlatform) =>
-    connections.find((connection) => connection.platform === platform)?.id;
-  const addConnection = async (platform: StreamPlatform) => {
-    const connection = await hubBridge.addStreamConnection(platform);
-    if (connection) setSelection({ kind: 'login', platform, connectionId: connection.id });
-  };
+  }, [
+    googleLoggedIn,
+    kickLoggedIn,
+    loginConnectionAuthenticated,
+    selection,
+    setSelection,
+    snapshot,
+    twitchLoggedIn,
+  ]);
 
   const loginUsername =
     selection?.kind === 'login' && selection.connectionId
@@ -323,6 +285,21 @@ export function ConnectionsPage({
     if (selection?.kind !== 'login' || !selection.connectionId || !loginUsername) return;
     void hubBridge.renameStreamConnection(selection.connectionId, `@${loginUsername.replace(/^@/, '')}`);
   }, [hubBridge, loginUsername, selection]);
+
+  if (!snapshot) {
+    return (
+      <div
+        className={`${embedded ? 'h-full w-full' : 'h-screen w-screen bg-[#070707]'} flex items-center justify-center text-xs text-white/50`}
+      >
+        Carregando conexões...
+      </div>
+    );
+  }
+
+  const addConnection = async (platform: StreamPlatform) => {
+    const connection = await hubBridge.addStreamConnection(platform);
+    if (connection) setSelection({ kind: 'login', platform, connectionId: connection.id });
+  };
 
   return (
     <div
@@ -385,341 +362,435 @@ export function ConnectionsPage({
       {/* Main Content */}
       <div className="flex-1 min-h-0 flex gap-2 overflow-hidden">
         {/* Left Sidebar */}
-        <aside className="w-64 shrink-0 rounded-md bg-[#141414] border border-white/[0.06] p-3 flex flex-col gap-3">
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              aria-label="Conectar Twitch"
-              title="Twitch"
-              onClick={() => {
-                const nextSelected = selectedConnectionPlatform === 'twitch' ? null : 'twitch';
-                setTab(nextSelected);
-                setSelectedConnectionPlatform(nextSelected);
-                setConfigConnectionId(null);
-                setSelection(null);
-              }}
-              className={`relative h-10 w-10 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
-                selectedConnectionPlatform === 'twitch'
-                  ? 'bg-[#242424] border-violet-400/40 text-white'
-                  : 'bg-[#1A1A1A] border-white/[0.08] text-white/60 hover:bg-[#242424] hover:border-white/20 hover:text-white'
-              }`}
-            >
-              <span className="relative flex items-center justify-center">
-                <Icon icon="ri:twitch-fill" className="w-4 h-4 text-purple-400" />
-                {twitchLive && (
-                  <span className="absolute -right-[15%] -bottom-[15%] h-[clamp(4px,38%,8px)] w-[clamp(4px,38%,8px)] rounded-full bg-emerald-400 ring-2 ring-[#1A1A1A]" />
-                )}
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-label="Conectar Kick"
-              title="Kick"
-              onClick={() => {
-                const nextSelected = selectedConnectionPlatform === 'kick' ? null : 'kick';
-                setTab(nextSelected);
-                setSelectedConnectionPlatform(nextSelected);
-                setConfigConnectionId(null);
-                setSelection(null);
-              }}
-              className={`relative h-10 w-10 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
-                selectedConnectionPlatform === 'kick'
-                  ? 'bg-[#242424] border-emerald-400/40 text-white'
-                  : 'bg-[#1A1A1A] border-white/[0.08] text-white/60 hover:bg-[#242424] hover:border-white/20 hover:text-white'
-              }`}
-            >
-              <span className="relative flex items-center justify-center">
-                <Icon icon="ri:kick-fill" className="w-4 h-4 text-emerald-400" />
-                {kickLive && (
-                  <span className="absolute -right-[15%] -bottom-[15%] h-[clamp(4px,38%,8px)] w-[clamp(4px,38%,8px)] rounded-full bg-emerald-400 ring-2 ring-[#1A1A1A]" />
-                )}
-              </span>
-            </button>
-          </div>
-
-          {visibleConnections.length > 0 && (
-            <div className="space-y-1.5">
-              {visibleConnections.map((connection) => {
-                const connectionAuth = snapshot?.connectionAuth[connection.id];
-                const username = connectionAuth?.username;
-                const label = connection.name || (username ? `@${username.replace(/^@/, '')}` : 'Conta');
-                const connectionLive = items.some(
-                  (item) =>
-                    item.connectionId === connection.id &&
-                    (item.state === 'watching' || item.state === 'loading' || item.state === 'buffering'),
-                );
-                const isEditing = editingConnectionId === connection.id;
-                const commitRename = () => {
-                  const nextName = editingConnectionName.trim();
-                  setEditingConnectionId(null);
-                  if (nextName && nextName !== connection.name) {
-                    void hubBridge.renameStreamConnection(connection.id, nextName);
-                  }
-                };
-                return (
-                  <div
-                    key={connection.id}
-                    className="flex min-h-10 items-center gap-2.5 rounded-md bg-[#0A0A0A] border border-white/[0.08] px-2.5 py-2"
+        <aside className="w-72 shrink-0 min-h-0 flex flex-col gap-2">
+          {(
+            [
+              {
+                platform: 'twitch' as const,
+                title: 'Twitch',
+                icon: 'ri:twitch-fill',
+                accentClass: 'text-purple-400',
+              },
+              {
+                platform: 'kick' as const,
+                title: 'Kick',
+                icon: 'ri:kick-fill',
+                accentClass: 'text-emerald-400',
+              },
+            ] as const
+          ).map((section) => {
+            const sectionConnections = connections.filter((c) => c.platform === section.platform);
+            return (
+              <div
+                key={section.platform}
+                className="flex-1 min-h-0 rounded-md border border-white/[0.05] bg-[#0E0E0E] p-3.5 flex flex-col gap-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 shrink-0 rounded-md bg-[#0E0E0E] border border-white/[0.05] p-2">
+                  <span
+                    className={`inline-flex items-center gap-2 text-xs font-medium ${section.accentClass}`}
                   >
-                    {isEditing ? (
-                      <div className="min-w-0 flex-1 flex items-center gap-2.5">
-                        <span className="relative shrink-0">
-                          <Icon
-                            icon={connection.platform === 'twitch' ? 'ri:twitch-fill' : 'ri:kick-fill'}
-                            className={`h-4 w-4 ${connection.platform === 'twitch' ? 'text-purple-400' : 'text-emerald-400'}`}
-                          />
-                          {connectionLive && (
-                            <span className="absolute -right-[15%] -bottom-[15%] h-[clamp(4px,38%,8px)] w-[clamp(4px,38%,8px)] rounded-full bg-emerald-400 ring-2 ring-[#0A0A0A]" />
-                          )}
-                        </span>
-                        <input
-                          type="text"
-                          value={editingConnectionName}
-                          onChange={(e) => setEditingConnectionName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              commitRename();
-                            } else if (e.key === 'Escape') {
-                              setEditingConnectionId(null);
-                            }
-                          }}
-                          onBlur={commitRename}
-                          autoFocus
-                          maxLength={40}
-                          className="min-w-0 flex-1 h-7 rounded bg-[#141414] border border-violet-400/50 px-2.5 text-xs text-white focus:outline-none"
-                        />
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        title={`Abrir ${label}`}
-                        onClick={() => {
-                          setSelectedConnectionPlatform(connection.platform);
-                          setConfigConnectionId(connection.id);
-                          setConfigSlotId(effectiveSlotId ?? snapshot?.slots[0]?.id ?? '');
-                          setSelection(null);
+                    <span className="w-8 h-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                      <Icon icon={section.icon} className="w-4 h-4" />
+                    </span>
+                    {section.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void addConnection(section.platform)}
+                    className="mg-btn-icon"
+                    title={`Adicionar conta ${section.title}`}
+                    aria-label={`Adicionar conta ${section.title}`}
+                  >
+                    <Icon
+                      icon="solar:add-bold-duotone"
+                      className={`w-[18px] h-[18px] ${section.accentClass}`}
+                    />
+                  </button>
+                </div>
+
+                {sectionConnections.length > 0 &&
+                  (() => {
+                    const isSectionDragging = draggedConnection?.platform === section.platform;
+                    const draggedIdx = isSectionDragging
+                      ? sectionConnections.findIndex((c) => c.id === draggedConnection.id)
+                      : -1;
+                    const showPreviewAt = (idx: number) =>
+                      isSectionDragging && dropIndex === idx && idx !== draggedIdx && idx !== draggedIdx + 1;
+                    return (
+                      <div
+                        className="flex-1 min-h-0 overflow-y-auto space-y-1.5"
+                        onDragOver={(e) => {
+                          if (!isSectionDragging) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
                         }}
-                        className="min-w-0 flex-1 flex items-center gap-2.5 text-left text-xs text-white/80 hover:text-white cursor-pointer"
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (!isSectionDragging || !draggedConnection || dropIndex === null) {
+                            setDraggedConnection(null);
+                            setDropIndex(null);
+                            return;
+                          }
+                          if (draggedIdx !== -1) {
+                            const rawTarget = draggedIdx < dropIndex ? dropIndex - 1 : dropIndex;
+                            const targetIndex = Math.max(
+                              0,
+                              Math.min(sectionConnections.length - 1, rawTarget),
+                            );
+                            if (targetIndex !== draggedIdx) {
+                              void hubBridge.reorderStreamConnection(draggedConnection.id, targetIndex);
+                            }
+                          }
+                          setDraggedConnection(null);
+                          setDropIndex(null);
+                        }}
                       >
-                        <span className="relative shrink-0">
-                          <Icon
-                            icon={connection.platform === 'twitch' ? 'ri:twitch-fill' : 'ri:kick-fill'}
-                            className={`h-4 w-4 ${connection.platform === 'twitch' ? 'text-purple-400' : 'text-emerald-400'}`}
-                          />
-                          {connectionLive && (
-                            <span className="absolute -right-[15%] -bottom-[15%] h-[clamp(4px,38%,8px)] w-[clamp(4px,38%,8px)] rounded-full bg-emerald-400 ring-2 ring-[#0A0A0A]" />
-                          )}
-                        </span>
-                        <span className="truncate">{label}</span>
-                      </button>
-                    )}
+                        {sectionConnections.map((connection, index) => {
+                          const connectionAuth = snapshot?.connectionAuth[connection.id];
+                          const connStatus = connectionStatusMap[connection.id];
+                          const connPoints = snapshot?.connectionPoints?.[connection.id];
+                          const username = connectionAuth?.username;
+                          const label =
+                            connection.name || (username ? `@${username.replace(/^@/, '')}` : 'Conta');
+                          const streamPart =
+                            connection.enabled && connStatus?.state === 'watching' && connStatus.channel
+                              ? `${connStatus.channel}${connStatus.videoHeight ? ` · ${connStatus.videoHeight}p` : ''}`
+                              : null;
+                          const pointsPart =
+                            connPoints?.balance !== undefined
+                              ? `${connPoints.balance.toLocaleString('pt-BR')} pts`
+                              : null;
+                          const modeSubtitle = [streamPart, pointsPart].filter(Boolean).join(' · ') || null;
+                          const isSelectedCard =
+                            (selection?.kind === 'connection' && selection.connectionId === connection.id) ||
+                            (selection === null && configConnectionId === connection.id);
+                          const isEditing = editingConnectionId === connection.id;
+                          const isDragging = draggedConnection?.id === connection.id;
+                          const commitRename = () => {
+                            const nextName = editingConnectionName.trim();
+                            setEditingConnectionId(null);
+                            if (nextName && nextName !== connection.name) {
+                              void hubBridge.renameStreamConnection(connection.id, nextName);
+                            }
+                          };
+                          return (
+                            <div key={connection.id} className="space-y-1.5">
+                              {showPreviewAt(index) && (
+                                <div className="h-[50px] rounded-md border-2 border-dashed border-white/25 bg-[#070707]/40 pointer-events-none" />
+                              )}
+                              <div
+                                draggable={!isEditing}
+                                onDragStart={(e) => {
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', connection.id);
+                                  setDraggedConnection({ id: connection.id, platform: section.platform });
+                                  setDropIndex(index);
+                                }}
+                                onDragOver={(e) => {
+                                  if (!isSectionDragging) return;
+                                  e.preventDefault();
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const next = e.clientY < rect.top + rect.height / 2 ? index : index + 1;
+                                  const clamped = Math.max(0, Math.min(sectionConnections.length, next));
+                                  if (clamped !== dropIndex) setDropIndex(clamped);
+                                }}
+                                onDragEnd={() => {
+                                  setDraggedConnection(null);
+                                  setDropIndex(null);
+                                }}
+                                className={`group/row flex items-center justify-between gap-2 rounded-md border bg-[#0E0E0E] p-2 transition-all duration-150 ${
+                                  isSelectedCard
+                                    ? 'border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
+                                    : 'border-white/[0.05] hover:border-white/[0.11]'
+                                } ${isDragging ? 'opacity-40' : ''}`}
+                              >
+                                <div className="text-white/25 group-hover/row:text-white/55 cursor-grab active:cursor-grabbing shrink-0">
+                                  <Icon icon="solar:grip-vertical-bold-duotone" className="w-4 h-4" />
+                                </div>
+                                {isEditing ? (
+                                  <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                                    <span className="w-8 h-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                                      <Icon
+                                        icon={section.icon}
+                                        className={`w-4 h-4 ${section.accentClass}`}
+                                      />
+                                    </span>
+                                    <input
+                                      type="text"
+                                      value={editingConnectionName}
+                                      onChange={(e) => setEditingConnectionName(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          commitRename();
+                                        } else if (e.key === 'Escape') {
+                                          setEditingConnectionId(null);
+                                        }
+                                      }}
+                                      onBlur={commitRename}
+                                      autoFocus
+                                      maxLength={40}
+                                      className="min-w-0 flex-1 h-8 rounded-md bg-[#070707] border border-white/25 px-2.5 text-xs text-white focus:outline-none"
+                                    />
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    title={isSelectedCard ? `Fechar ${label}` : `Abrir ${label}`}
+                                    onClick={() => {
+                                      setConfigConnectionId(isSelectedCard ? null : connection.id);
+                                      setSelection(null);
+                                    }}
+                                    className="min-w-0 flex-1 flex items-center gap-2.5 text-left cursor-pointer"
+                                  >
+                                    <span className="relative w-8 h-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                                      <Icon
+                                        icon={section.icon}
+                                        className={`w-4 h-4 ${section.accentClass}`}
+                                      />
+                                      {connStatus && (
+                                        <span
+                                          className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#0E0E0E] ${getStatusDotClass(connStatus)}`}
+                                        />
+                                      )}
+                                    </span>
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block text-xs font-medium text-white/90 truncate">
+                                        {label}
+                                      </span>
+                                      {modeSubtitle && (
+                                        <span className="block text-[10px] text-white/40 truncate">
+                                          {modeSubtitle}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </button>
+                                )}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    aria-label={connection.enabled ? `Pausar ${label}` : `Ativar ${label}`}
+                                    title={
+                                      connection.enabled
+                                        ? 'Pausar live em 2º plano'
+                                        : 'Ativar live em 2º plano'
+                                    }
+                                    onClick={() =>
+                                      void hubBridge.updateStreamConnection(connection.id, {
+                                        enabled: !connection.enabled,
+                                      })
+                                    }
+                                    className="mg-btn-icon shrink-0"
+                                  >
+                                    <Icon
+                                      icon={
+                                        connection.enabled
+                                          ? 'solar:pause-bold-duotone'
+                                          : 'solar:play-bold-duotone'
+                                      }
+                                      className={`w-[18px] h-[18px] ${connection.enabled ? 'text-amber-400' : 'text-emerald-400'}`}
+                                    />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Editar ${label}`}
+                                    title="Editar nome"
+                                    onMouseDown={(e) => {
+                                      if (isEditing) e.preventDefault();
+                                    }}
+                                    onClick={() => {
+                                      if (isEditing) {
+                                        commitRename();
+                                      } else {
+                                        setEditingConnectionId(connection.id);
+                                        setEditingConnectionName(label);
+                                      }
+                                    }}
+                                    className="mg-btn-icon shrink-0"
+                                  >
+                                    <Icon
+                                      icon={isEditing ? 'solar:check-bold-duotone' : 'solar:pen-bold-duotone'}
+                                      className={`w-[18px] h-[18px] ${isEditing ? 'text-emerald-400' : 'text-amber-400'}`}
+                                    />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remover ${label}`}
+                                    title="Remover conta"
+                                    onClick={() => {
+                                      setConfirmRequest({
+                                        message: `Excluir a conta ${label}?`,
+                                        detail: 'A sessão e os cookies desta conta serão removidos.',
+                                        icon: 'solar:trash-bin-trash-bold-duotone',
+                                        iconClassName: 'text-rose-400',
+                                        onConfirm: () => {
+                                          void hubBridge.removeStreamConnection(connection.id);
+                                          if (configConnectionId === connection.id)
+                                            setConfigConnectionId(null);
+                                          if (
+                                            selection?.kind === 'connection' &&
+                                            selection.connectionId === connection.id
+                                          ) {
+                                            setSelection(null);
+                                          }
+                                        },
+                                      });
+                                    }}
+                                    className="mg-btn-icon shrink-0"
+                                  >
+                                    <Icon
+                                      icon="solar:trash-bin-trash-bold-duotone"
+                                      className="w-[18px] h-[18px] text-rose-400"
+                                    />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {showPreviewAt(sectionConnections.length) && (
+                          <div className="h-[50px] rounded-md border-2 border-dashed border-white/25 bg-[#070707]/40 pointer-events-none" />
+                        )}
+                      </div>
+                    );
+                  })()}
+              </div>
+            );
+          })}
+
+          {embedded &&
+            (() => {
+              const autoBonus = externalSnapshot?.settings.autoBonus ?? {
+                enabled: false,
+                minReserve: 0,
+                kinds: { xp: true, capture: false, shiny: false },
+              };
+              const updateAutoBonus = (patch: Partial<typeof autoBonus>) => {
+                void window.midgard.updateSettings({
+                  autoBonus: {
+                    ...autoBonus,
+                    ...patch,
+                    kinds: { ...autoBonus.kinds, ...(patch.kinds ?? {}) },
+                  },
+                });
+              };
+              return (
+                <div className="shrink-0 rounded-md border border-white/[0.05] bg-[#0E0E0E] p-3.5 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2 shrink-0 rounded-md bg-[#0E0E0E] border border-white/[0.05] p-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-amber-400">
+                      <span className="w-8 h-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                        <Icon icon="solar:bolt-bold-duotone" className="w-4 h-4" />
+                      </span>
+                      Bônus
+                    </span>
                     <button
                       type="button"
-                      aria-label={`Editar ${label}`}
-                      title="Editar nome"
-                      onMouseDown={(e) => {
-                        if (isEditing) e.preventDefault();
-                      }}
-                      onClick={() => {
-                        if (isEditing) {
-                          commitRename();
-                        } else {
-                          setEditingConnectionId(connection.id);
-                          setEditingConnectionName(label);
-                        }
-                      }}
-                      className="h-7 w-7 rounded-md text-white/30 hover:bg-violet-400/10 hover:text-violet-300 flex items-center justify-center cursor-pointer"
+                      role="switch"
+                      aria-checked={autoBonus.enabled}
+                      aria-label="Renovação automática de bônus"
+                      title={autoBonus.enabled ? 'Desativar renovação' : 'Ativar renovação'}
+                      onClick={() => updateAutoBonus({ enabled: !autoBonus.enabled })}
+                      className="mg-btn-icon"
                     >
                       <Icon
-                        icon={isEditing ? 'solar:check-read-bold-duotone' : 'solar:pen-2-bold-duotone'}
-                        className="h-4 w-4"
+                        icon={autoBonus.enabled ? 'solar:check-bold-duotone' : 'solar:close-bold-duotone'}
+                        className={`w-[18px] h-[18px] ${
+                          autoBonus.enabled ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
                       />
                     </button>
-                    <button
-                      type="button"
-                      aria-label={`Remover ${label}`}
-                      title="Remover conta"
-                      onClick={() => {
-                        if (!window.confirm(`Excluir a conta ${label}?`)) return;
-                        void hubBridge.removeStreamConnection(connection.id);
-                        if (configConnectionId === connection.id) setConfigConnectionId(null);
-                      }}
-                      className="h-7 w-7 rounded-md text-white/30 hover:bg-rose-400/10 hover:text-rose-400 flex items-center justify-center cursor-pointer"
-                    >
-                      <Icon icon="solar:trash-bin-trash-bold-duotone" className="h-4 w-4" />
-                    </button>
                   </div>
-                );
-              })}
-            </div>
-          )}
 
-          {/* Stream list */}
-          <div className="hidden">
-            {visibleItems.length === 0 ? (
-              <div className="hidden">
-                {tab
-                  ? `Nenhum canal da ${tab === 'twitch' ? 'Twitch' : 'Kick'} nesta conta.`
-                  : 'Selecione uma conexão.'}
-              </div>
-            ) : (
-              visibleItems.map((item) => {
-                const selected = selection?.kind === 'stream' && selection.streamId === item.id;
-                const connectionName = connections.find(
-                  (connection) => connection.id === item.connectionId,
-                )?.name;
-                return (
-                  <div
-                    key={`${effectiveSlotId}:${item.id}`}
-                    className={`rounded-md border px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 transition-colors ${
-                      selected
-                        ? 'bg-[#1E1E1E] border-white/[0.2]'
-                        : 'bg-[#0A0A0A]/80 border-white/[0.06] hover:bg-[#1A1A1A]/70'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if ((!item.enabled || item.state === 'crash-paused') && effectiveSlotId) {
-                          void hubBridge.toggleSlotStream(effectiveSlotId, item.id, true);
-                        }
-                        setSelection({ kind: 'stream', streamId: item.id });
-                      }}
-                      title={statusLabels[item.state]}
-                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-                    >
-                      <div className="relative h-7 w-7 shrink-0">
-                        {item.avatarUrl ? (
-                          <img
-                            src={item.avatarUrl}
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            alt={item.channel || item.platform}
-                            className="h-7 w-7 rounded-full object-cover bg-[#1A1A1A] border border-white/[0.08]"
-                          />
-                        ) : (
-                          <div className="h-7 w-7 rounded-full bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center">
-                            <Icon
-                              icon={item.platform === 'twitch' ? 'ri:twitch-fill' : 'ri:kick-fill'}
-                              className={`w-3.5 h-3.5 ${
-                                item.platform === 'twitch' ? 'text-purple-400' : 'text-emerald-400'
-                              }`}
-                            />
-                          </div>
-                        )}
-                        <span
-                          className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#0A0A0A] ${getStatusDotClass(item)}`}
-                        />
-                      </div>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-medium text-white truncate">
-                          {item.channel || 'Auto (Lista Global)'}
-                        </span>
-                        <span className="block text-[10px] text-white/35 truncate">
-                          {connectionName ?? 'Conta global não selecionada'}
-                        </span>
-                      </span>
-                    </button>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          effectiveSlotId && void hubBridge.toggleSlotStream(effectiveSlotId, item.id)
-                        }
-                        className="h-6 w-6 rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
-                      >
-                        {item.enabled ? (
-                          <Icon icon="solar:power-bold-duotone" className="w-3.5 h-3.5 text-rose-400" />
-                        ) : (
-                          <Icon icon="solar:play-bold-duotone" className="w-3.5 h-3.5 text-emerald-400" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          effectiveSlotId && void hubBridge.removeSlotStream(effectiveSlotId, item.id)
-                        }
-                        className="h-6 w-6 rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/45 hover:text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
-                      >
-                        <Icon icon="solar:trash-bin-trash-bold-duotone" className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    {effectiveSlotId && (
-                      <div className="hidden">
-                        <select
-                          aria-label={`Conta global de ${item.channel || item.platform}`}
-                          value={item.connectionId ?? ''}
-                          onChange={(event) =>
-                            void hubBridge.updateSlotStream(effectiveSlotId, item.id, {
-                              connectionId: event.target.value || null,
-                            })
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'xp', label: 'XP', icon: boostXpUrl },
+                        { id: 'capture', label: 'Captura', icon: boostCaptureUrl },
+                        { id: 'shiny', label: 'Shiny', icon: boostShinyUrl },
+                      ] as { id: BonusKind; label: string; icon: string }[]
+                    ).map((item) => {
+                      const active = autoBonus.kinds[item.id];
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          title={item.label}
+                          aria-label={item.label}
+                          onClick={() =>
+                            updateAutoBonus({ kinds: { ...autoBonus.kinds, [item.id]: !active } })
                           }
-                          className="h-6 min-w-0 flex-1 rounded border border-white/[0.08] bg-[#1A1A1A] px-1.5 text-[11px] text-white/70 cursor-pointer hover:border-white/20"
+                          className={`group h-8 rounded-md border flex items-center justify-center transition-all cursor-pointer active:bg-[#141414] active:border-white/[0.11] ${
+                            active
+                              ? 'bg-[#141414] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
+                              : 'bg-[#141414] border-white/[0.07] hover:border-white/[0.11]'
+                          }`}
                         >
-                          {connections
-                            .filter((connection) => connection.platform === item.platform)
-                            .map((connection) => (
-                              <option key={connection.id} value={connection.id}>
-                                {connection.name}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    )}
+                          <img
+                            src={item.icon}
+                            alt={item.label}
+                            className={`w-6 h-6 object-contain shrink-0 [image-rendering:pixelated] transition-opacity ${
+                              active ? 'opacity-100' : 'opacity-65 group-hover:opacity-100'
+                            }`}
+                          />
+                        </button>
+                      );
+                    })}
                   </div>
-                );
-              })
-            )}
-          </div>
 
-          <button
-            type="button"
-            aria-label={`Adicionar conta ${tab === 'kick' ? 'Kick' : 'Twitch'}`}
-            title={`Adicionar conta ${tab === 'kick' ? 'Kick' : 'Twitch'}`}
-            onClick={() => {
-              const platform = selectedConnectionPlatform ?? tab ?? inputPlatform;
-              if (platform === 'google') setSelection({ kind: 'login', platform });
-              else void addConnection(platform);
-            }}
-            className="h-8 w-full rounded-md bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] hover:border-white/[0.16] flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          >
-            <Icon icon="solar:add-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-          </button>
+                  <div className="flex items-center justify-center gap-2.5">
+                    <span className="text-[11px] text-white/55">Reserva mínima</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={100}
+                      value={autoBonus.minReserve}
+                      onChange={(e) =>
+                        updateAutoBonus({ minReserve: Math.max(0, Number(e.target.value) || 0) })
+                      }
+                      className="w-24 h-8 rounded-md bg-[#070707] border border-white/[0.07] px-2 text-xs text-white text-center tabular-nums focus:outline-none focus:border-white/[0.11]"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
         </aside>
 
         {/* Right Stage */}
-        <section className="flex-1 min-w-0 rounded-md bg-[#141414] border border-white/[0.06] flex flex-col overflow-hidden">
-          {selection && effectiveSlotId ? (
+        <section className="flex-1 min-w-0 rounded-md bg-[#0E0E0E] border border-white/[0.05] flex flex-col overflow-hidden">
+          {selection ? (
             <>
-              <div className="h-9 px-2.5 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
+              <div className="h-9 px-2.5 border-b border-white/[0.05] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => void hubBridge.controlStreamHubView(effectiveSlotId, selection, 'back')}
-                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    onClick={() =>
+                      void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'back')
+                    }
+                    className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:alt-arrow-left-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => void hubBridge.controlStreamHubView(effectiveSlotId, selection, 'reload')}
-                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    onClick={() =>
+                      void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'reload')
+                    }
+                    className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:restart-bold-duotone" className="w-3.5 h-3.5 text-sky-400" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => void hubBridge.controlStreamHubView(effectiveSlotId, selection, 'home')}
-                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    onClick={() =>
+                      void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'home')
+                    }
+                    className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:home-2-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <div className="flex-1 min-w-0 h-6 rounded bg-[#0A0A0A] border border-white/[0.06] px-2.5 flex items-center gap-2 text-xs">
+                <div className="flex-1 min-w-0 h-6 rounded bg-[#070707] border border-white/[0.05] px-2.5 flex items-center gap-2 text-xs">
                   {selection.kind === 'login' && selection.platform === 'google' ? (
                     <GoogleIcon colored className="w-3.5 h-3.5 shrink-0" />
                   ) : (
@@ -738,13 +809,13 @@ export function ConnectionsPage({
                   )}
                   <span className="text-white/80 font-medium truncate">
                     {selection.kind === 'login'
-                      ? `${loginDetails[selection.platform].label} · ${activeSlot?.name}`
-                      : `${activeStreamItem?.channel || 'Live'} · ${activeSlot?.name}`}
+                      ? `${loginDetails[selection.platform].label} · ${activeConnection?.name ?? activeSlot?.name ?? 'Login'}`
+                      : `${activeStreamItem?.channel || 'Live'} · ${activeConnection?.name ?? activeSlot?.name ?? 'Conta'}`}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {selection.kind === 'stream' && (
+                  {selection.kind !== 'login' && (
                     <span className="text-[11px] text-white/40 hidden sm:inline">
                       {activeStreamItem && statusLabels[activeStreamItem.state]}
                       {activeStreamItem?.videoHeight ? ` · ${activeStreamItem.videoHeight}p` : ''}
@@ -752,7 +823,7 @@ export function ConnectionsPage({
                         (activeStreamItem.audioMuted !== false ? ' · Silenciada' : ' · Áudio ativo')}
                     </span>
                   )}
-                  {selection.kind === 'stream' && activeStreamItem?.hasView && (
+                  {selection.kind !== 'login' && activeStreamItem?.hasView && (
                     <button
                       type="button"
                       title={
@@ -762,9 +833,9 @@ export function ConnectionsPage({
                         activeStreamItem.audioMuted !== false ? 'Ativar áudio da live' : 'Silenciar live'
                       }
                       onClick={() =>
-                        void hubBridge.controlStreamHubView(effectiveSlotId, selection, 'toggle-audio')
+                        void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'toggle-audio')
                       }
-                      className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                      className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                     >
                       <Icon
                         icon={
@@ -778,373 +849,350 @@ export function ConnectionsPage({
                       />
                     </button>
                   )}
+                  {selection.kind === 'connection' && (
+                    <button
+                      type="button"
+                      title="Configurar canais desta conta"
+                      onClick={() => {
+                        setConfigConnectionId(selection.connectionId);
+                        setSelection(null);
+                      }}
+                      className="h-6 px-2 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-[11px] text-white/75 hover:text-white flex items-center gap-1 cursor-pointer"
+                    >
+                      <Icon icon="solar:settings-bold-duotone" className="w-3 h-3 text-sky-400" />
+                      <span>Canais</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setSelection(null)}
-                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:close-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
-              <div ref={stageRef} className="flex-1 min-h-0 bg-[#0A0A0A]" />
+              <div ref={stageRef} className="flex-1 min-h-0 bg-[#070707]" />
             </>
-          ) : (
-            <div
-              className={`${configConnection ? 'flex' : 'hidden'} flex-1 min-h-0 overflow-y-auto items-center justify-center p-6`}
-            >
-              {configConnection && (
-                <div className="w-full max-w-xl rounded-md bg-[#141414] border border-white/[0.08] p-5 space-y-4">
-                  <div className="flex items-center gap-3">
-                    <Icon
-                      icon={configConnection.platform === 'twitch' ? 'ri:twitch-fill' : 'ri:kick-fill'}
-                      className={`h-5 w-5 ${configConnection.platform === 'twitch' ? 'text-purple-400' : 'text-emerald-400'}`}
-                    />
-                    <div>
-                      <h2 className="text-sm font-semibold text-white">Configurar {configConnection.name}</h2>
-                      <p className="text-[11px] text-white/45">
-                        Escolha quais canais essa conta deve assistir.
-                      </p>
-                    </div>
-                  </div>
-
-                  <form
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (!configConnection || !configSlotId || !configChannelInput.trim()) return;
-                      void hubBridge
-                        .addSlotStream(
-                          configSlotId,
-                          configConnection.platform,
-                          configChannelInput,
-                          configConnection.id,
-                        )
-                        .then((result) => {
-                          if (!result.error) setConfigChannelInput('');
-                        });
-                    }}
-                    className="flex items-center gap-2"
-                  >
-                    <input
-                      value={configChannelInput}
-                      onChange={(event) => setConfigChannelInput(event.target.value)}
-                      placeholder="Canal ou link da live"
-                      className="min-w-0 flex-1 rounded-md bg-[#0A0A0A] border border-white/[0.08] px-3 py-2 text-xs text-white placeholder:text-white/30"
-                    />
-                    <button
-                      type="submit"
-                      aria-label="Adicionar live"
-                      title="Adicionar live"
-                      className="h-8 w-8 shrink-0 rounded-md bg-[#1A1A1A] border border-white/[0.08] text-emerald-400 hover:bg-emerald-400/10 flex items-center justify-center"
-                    >
-                      <Icon icon="solar:add-bold-duotone" className="h-4 w-4" />
-                    </button>
-                  </form>
-
-                  {configuredStreams.length > 0 && (
-                    <div className="space-y-2">
-                      <p className="hidden text-[11px] uppercase tracking-wide text-white/40 mb-2">
-                        Lives atribuídas
-                      </p>
-                      {configuredStreams.length === 0 ? (
-                        <p className="text-xs text-white/45">Nenhuma live atribuída a esta conta.</p>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {configuredStreams.map(({ slot, stream }) => {
-                            const status = snapshot?.streamStatus[slot.id]?.items.find(
-                              (item) => item.id === stream.id,
-                            );
-                            const enabled = status?.enabled ?? stream.enabled;
-                            return (
-                              <div
-                                key={`${slot.id}:${stream.id}`}
-                                className="flex items-center gap-2 rounded bg-[#1A1A1A] px-2.5 py-2 text-xs"
-                              >
-                                <span className="min-w-0 flex-1 truncate text-white/80">
-                                  {stream.url || 'Rotação global'}
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label={enabled ? 'Desligar live' : 'Iniciar live'}
-                                  title={enabled ? 'Desligar live' : 'Iniciar live'}
-                                  onClick={() =>
-                                    void hubBridge.toggleSlotStream(slot.id, stream.id, !enabled)
-                                  }
-                                  className={`h-7 w-7 shrink-0 rounded flex items-center justify-center ${
-                                    enabled
-                                      ? 'text-rose-400 hover:bg-rose-400/10'
-                                      : 'text-emerald-400 hover:bg-emerald-400/10'
-                                  }`}
-                                >
-                                  <Icon
-                                    icon={enabled ? 'solar:pause-bold-duotone' : 'solar:play-bold-duotone'}
-                                    className="h-4 w-4"
-                                  />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label="Excluir live"
-                                  title="Excluir live"
-                                  onClick={() => void hubBridge.removeSlotStream(slot.id, stream.id)}
-                                  className="h-7 w-7 shrink-0 rounded text-white/35 hover:bg-rose-400/10 hover:text-rose-400 flex items-center justify-center"
-                                >
-                                  <Icon icon="solar:trash-bin-trash-bold-duotone" className="h-4 w-4" />
-                                </button>
-                              </div>
-                            );
-                          })}
+          ) : configConnection ? (
+            (() => {
+              const auth = snapshot?.connectionAuth[configConnection.id];
+              const connStatus = connectionStatusMap[configConnection.id];
+              const watchMode: ConnectionWatchMode = configConnection.watchMode ?? 'global';
+              const channels = configConnection.channels ?? [];
+              const official = snapshot?.officialStreams?.[configConnection.platform] ?? [];
+              return (
+                <div key={configConnection.id} className="flex flex-1 min-h-0 flex-col mg-tab-enter">
+                  <div className="flex items-center justify-between gap-3 p-3.5 border-b border-white/[0.05] shrink-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="h-9 w-9 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                        <Icon
+                          icon={configConnection.platform === 'twitch' ? 'ri:twitch-fill' : 'ri:kick-fill'}
+                          className={`h-5 w-5 ${configConnection.platform === 'twitch' ? 'text-purple-400' : 'text-emerald-400'}`}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-sm font-semibold text-white truncate">
+                            {configConnection.name}
+                          </h2>
+                          {connStatus && (
+                            <span
+                              className={`h-2 w-2 rounded-full shrink-0 ${getStatusDotClass(connStatus)}`}
+                            />
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setConfigConnectionId(null)}
-                      aria-label="Voltar para conexões"
-                      title="Voltar para conexões"
-                      className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] text-[0px] text-white/70 hover:text-white hover:bg-[#242424] flex items-center justify-center"
-                    >
-                      <Icon icon="solar:arrow-left-bold-duotone" className="h-4 w-4 text-white/70" />
-                      Voltar para conexões
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="hidden w-full max-w-2xl space-y-5">
-                <div className="text-center space-y-1.5">
-                  <div className="mx-auto h-10 w-10 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center">
-                    <Icon icon="solar:paperclip-bold-duotone" className="w-5 h-5 text-sky-400" />
-                  </div>
-                  <h2 className="text-base font-semibold text-white">Central de Conexões</h2>
-                </div>
-
-                <div className="hidden">
-                  <button
-                    type="button"
-                    disabled={!effectiveSlotId}
-                    onClick={() => setSelection({ kind: 'login', platform: 'google' })}
-                    className="rounded-md bg-[#0A0A0A] border border-white/[0.08] hover:border-sky-400/40 hover:bg-[#1A1A1A] p-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="h-9 w-9 rounded-md bg-white/[0.06] border border-white/[0.1] flex items-center justify-center shrink-0">
-                      <GoogleIcon colored className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-white flex items-center gap-1.5">
-                        Google
-                        <Icon
-                          icon={googleLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
-                          className={`w-3.5 h-3.5 ${googleLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
-                        />
-                      </div>
-                      <div className="text-[11px] text-white/45 truncate">
-                        {googleLoggedIn
-                          ? (streamStatus?.googleUser ?? 'Sessão conectada')
-                          : 'Entrar no Google'}
+                        {auth?.loggedIn && (
+                          <p className="text-[11px] text-white/45 truncate">
+                            {`Conectada como @${(auth.username || configConnection.name).replace(/^@/, '')}`}
+                          </p>
+                        )}
                       </div>
                     </div>
-                  </button>
 
-                  <button
-                    type="button"
-                    disabled={!effectiveSlotId}
-                    onClick={() => {
-                      const connectionId = connectionFor('twitch');
-                      if (connectionId) setSelection({ kind: 'login', platform: 'twitch', connectionId });
-                      else void addConnection('twitch');
-                    }}
-                    className="rounded-md bg-[#0A0A0A] border border-white/[0.08] hover:border-purple-400/40 hover:bg-[#1A1A1A] p-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
-                      <Icon icon="ri:twitch-fill" className="w-4 h-4 text-purple-400" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-white flex items-center gap-1.5">
-                        Twitch
-                        <Icon
-                          icon={twitchLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
-                          className={`w-3.5 h-3.5 ${twitchLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
-                        />
-                      </div>
-                      <div className="text-[11px] text-white/45 truncate">
-                        {twitchLoggedIn
-                          ? twitchUser
-                            ? `@${twitchUser.replace(/^@/, '')}`
-                            : 'Sessão conectada'
-                          : 'Entrar na Twitch'}
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!effectiveSlotId}
-                    onClick={() => {
-                      const connectionId = connectionFor('kick');
-                      if (connectionId) setSelection({ kind: 'login', platform: 'kick', connectionId });
-                      else void addConnection('kick');
-                    }}
-                    className="rounded-md bg-[#0A0A0A] border border-white/[0.08] hover:border-emerald-400/40 hover:bg-[#1A1A1A] p-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0">
-                      <Icon icon="ri:kick-fill" className="w-4 h-4 text-emerald-400" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-white flex items-center gap-1.5">
-                        Kick
-                        <Icon
-                          icon={kickLoggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
-                          className={`w-3.5 h-3.5 ${kickLoggedIn ? 'text-emerald-400' : 'text-amber-400'}`}
-                        />
-                      </div>
-                      <div className="text-[11px] text-white/45 truncate">
-                        {kickLoggedIn
-                          ? kickUser
-                            ? `@${kickUser.replace(/^@/, '')}`
-                            : 'Sessão conectada'
-                          : 'Entrar na Kick'}
-                      </div>
-                    </div>
-                  </button>
-                </div>
-
-                {connections.length > 0 && (
-                  <div className="rounded-md bg-[#0A0A0A] border border-white/[0.06] p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] uppercase tracking-wide text-white/40">
-                        Contas conectadas
-                      </span>
-                      <span className="text-[11px] text-white/35">{connections.length} contas globais</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {connections.map((connection: StreamConnection) => (
-                        <div
-                          key={connection.id}
-                          className="flex items-center h-7 rounded-md bg-[#1A1A1A] border border-white/[0.08]"
+                    <div className="flex items-center gap-2 shrink-0">
+                      {connStatus?.hasView && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelection({ kind: 'connection', connectionId: configConnection.id })
+                          }
+                          className="h-8 px-3 rounded-md bg-[#141414] border border-white/[0.07] hover:border-white/[0.11] active:bg-[#1A1A1A] text-xs text-emerald-400 flex items-center gap-1.5 cursor-pointer"
                         >
+                          <Icon icon="solar:play-bold-duotone" className="w-3.5 h-3.5" />
+                          <span>Assistir</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title={auth?.loggedIn ? 'Conta conectada' : 'Conectar conta'}
+                        aria-label={auth?.loggedIn ? 'Conta conectada' : 'Conectar conta'}
+                        onClick={() =>
+                          setSelection({
+                            kind: 'login',
+                            platform: configConnection.platform,
+                            connectionId: configConnection.id,
+                          })
+                        }
+                        className="mg-btn-icon group"
+                      >
+                        <Icon
+                          icon={auth?.loggedIn ? 'solar:link-bold-duotone' : 'solar:unlink-bold-duotone'}
+                          className={`w-[18px] h-[18px] transition-colors ${auth?.loggedIn ? 'text-emerald-400' : 'text-white/40 group-hover:text-white'}`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 min-h-0 flex flex-col p-3.5 gap-3 overflow-hidden">
+                    <div className="grid grid-cols-2 gap-2 shrink-0">
+                      {(
+                        [
+                          { id: 'global', label: 'Recomendados', icon: 'solar:globe-bold-duotone' },
+                          { id: 'fixed', label: 'Salvos', icon: 'solar:pin-bold-duotone' },
+                        ] as const
+                      ).map((opt) => {
+                        const selected =
+                          opt.id === 'global' ? watchMode === 'global' : watchMode !== 'global';
+                        return (
                           <button
+                            key={opt.id}
                             type="button"
+                            title={opt.label}
+                            aria-label={opt.label}
                             onClick={() =>
-                              setSelection({
-                                kind: 'login',
-                                platform: connection.platform,
-                                connectionId: connection.id,
+                              void hubBridge.updateStreamConnection(configConnection.id, {
+                                watchMode: opt.id,
                               })
                             }
-                            className="h-full px-2.5 text-[11px] text-white/75 hover:text-white flex items-center gap-1.5"
+                            className={`h-8 rounded-md border flex items-center justify-center transition-all cursor-pointer active:bg-[#141414] active:border-white/[0.11] ${
+                              selected
+                                ? 'bg-[#141414] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] text-white'
+                                : 'bg-[#141414] border-white/[0.07] text-white/50 hover:text-white'
+                            }`}
+                          >
+                            <Icon icon={opt.icon} className="w-[18px] h-[18px]" />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {watchMode === 'global' ? (
+                      <div
+                        key="global"
+                        className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden mg-tab-enter"
+                      >
+                        {official.length === 0 ? (
+                          <div className="flex-1 min-h-0 rounded-md bg-[#070707] border border-white/[0.05] flex items-center justify-center p-6">
+                            <p className="text-xs text-white/40 text-center">
+                              Abra ou mantenha uma conta PokeIdle rodando para carregar os canais oficiais ao
+                              vivo.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="flex-1 min-h-0 overflow-y-auto">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 content-start">
+                              {official.map((ch) => (
+                                <div
+                                  key={`${ch.platform}:${ch.slug}`}
+                                  className="flex items-center justify-between gap-2 rounded-md bg-[#0E0E0E] border border-white/[0.05] p-2 text-xs hover:border-white/[0.11] transition-colors"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className={`h-2 w-2 rounded-full shrink-0 ${
+                                        ch.live ? 'bg-emerald-400' : 'bg-white/20'
+                                      }`}
+                                    />
+                                    <span className="font-medium text-white/90 truncate">{ch.name}</span>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    {ch.viewers !== undefined && (
+                                      <span className="inline-flex items-center gap-1 text-[11px] text-white/55 tabular-nums">
+                                        <Icon
+                                          icon="solar:users-group-rounded-bold-duotone"
+                                          className="w-3.5 h-3.5 text-white/40"
+                                        />
+                                        <span>{ch.viewers.toLocaleString('pt-BR')}</span>
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      aria-label={`Mover ${ch.name} para Salvos`}
+                                      title="Mover para Salvos"
+                                      onClick={() => {
+                                        const base = channels.filter(
+                                          (c) => c.toLowerCase().split('/').pop() !== ch.slug.toLowerCase(),
+                                        );
+                                        void hubBridge.updateStreamConnection(configConnection.id, {
+                                          watchMode: 'fixed',
+                                          channels: [ch.slug, ...base],
+                                          enabled: false,
+                                        });
+                                      }}
+                                      className="mg-btn-icon shrink-0"
+                                    >
+                                      <Icon
+                                        icon="solar:map-arrow-right-bold-duotone"
+                                        className="w-[18px] h-[18px] text-emerald-400"
+                                      />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div
+                        key="fixed"
+                        className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden mg-tab-enter"
+                      >
+                        <form
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            const raw = configChannelInput.trim();
+                            if (!raw) return;
+                            const nextChannels = [raw, ...channels.filter((c) => c !== raw)];
+                            void hubBridge
+                              .updateStreamConnection(configConnection.id, {
+                                watchMode: 'fixed',
+                                channels: nextChannels,
+                              })
+                              .then((ok) => {
+                                if (ok) setConfigChannelInput('');
+                              });
+                          }}
+                          className="flex items-center gap-2 shrink-0"
+                        >
+                          <input
+                            value={configChannelInput}
+                            onChange={(event) => setConfigChannelInput(event.target.value)}
+                            placeholder="Nome ou link do canal"
+                            className="min-w-0 flex-1 rounded-md bg-[#070707] border border-white/[0.07] px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
+                          />
+                          <button
+                            type="submit"
+                            aria-label="Adicionar canal"
+                            title="Adicionar canal"
+                            className="mg-btn-icon"
                           >
                             <Icon
-                              icon={connection.platform === 'twitch' ? 'ri:twitch-fill' : 'ri:kick-fill'}
-                              className={
-                                connection.platform === 'twitch' ? 'text-purple-400' : 'text-emerald-400'
-                              }
+                              icon="solar:add-bold-duotone"
+                              className="w-[18px] h-[18px] text-emerald-400"
                             />
-                            {connection.name}
                           </button>
-                          <button
-                            type="button"
-                            aria-label={`Remover ${connection.name}`}
-                            onClick={() => void hubBridge.removeStreamConnection(connection.id)}
-                            className="h-full px-1.5 text-white/30 hover:text-rose-400"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => void addConnection('twitch')}
-                        className="h-7 rounded-md border border-purple-400/20 px-2.5 text-[11px] text-purple-300 hover:bg-purple-400/10"
-                      >
-                        + Twitch
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void addConnection('kick')}
-                        className="h-7 rounded-md border border-emerald-400/20 px-2.5 text-[11px] text-emerald-300 hover:bg-emerald-400/10"
-                      >
-                        + Kick
-                      </button>
-                    </div>
+                        </form>
+
+                        {channels.length === 0 ? (
+                          <div className="flex-1 min-h-0 rounded-md bg-[#070707] border border-white/[0.05] flex items-center justify-center p-6">
+                            <p className="text-xs text-white/40 text-center">
+                              Nenhum canal salvo ainda. Adicione acima ou mova um canal de Recomendados.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="flex-1 min-h-0 overflow-y-auto">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 content-start">
+                              {channels.map((ch, idx) => {
+                                const isActiveChannel = idx === 0 && configConnection.enabled;
+                                const displayChannel =
+                                  ch
+                                    .replace(/^https?:\/\/(www\.)?(twitch\.tv|kick\.com)\//i, '')
+                                    .split(/[/?#]/)[0] || ch;
+                                return (
+                                  <div
+                                    key={ch}
+                                    title={ch}
+                                    className="flex items-center gap-2 rounded-md bg-[#0E0E0E] border border-white/[0.05] p-2 text-xs hover:border-white/[0.11] transition-colors"
+                                  >
+                                    <span
+                                      className={`h-2 w-2 rounded-full shrink-0 ${
+                                        isActiveChannel
+                                          ? connStatus
+                                            ? getStatusDotClass(connStatus)
+                                            : 'bg-emerald-400'
+                                          : 'bg-white/20'
+                                      }`}
+                                    />
+                                    <span className="min-w-0 flex-1 truncate font-medium text-white/90">
+                                      {displayChannel}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label={
+                                        isActiveChannel
+                                          ? `Desligar ${displayChannel}`
+                                          : `Iniciar ${displayChannel}`
+                                      }
+                                      title={isActiveChannel ? 'Desligar live' : 'Iniciar live'}
+                                      onClick={() => {
+                                        if (isActiveChannel) {
+                                          void hubBridge.updateStreamConnection(configConnection.id, {
+                                            enabled: false,
+                                          });
+                                        } else {
+                                          void hubBridge.updateStreamConnection(configConnection.id, {
+                                            watchMode: 'fixed',
+                                            channels: [ch, ...channels.filter((c) => c !== ch)],
+                                            enabled: true,
+                                          });
+                                        }
+                                      }}
+                                      className="mg-btn-icon shrink-0"
+                                    >
+                                      <Icon
+                                        icon={
+                                          isActiveChannel
+                                            ? 'solar:power-bold-duotone'
+                                            : 'solar:play-bold-duotone'
+                                        }
+                                        className={`w-[18px] h-[18px] ${
+                                          isActiveChannel ? 'text-rose-400' : 'text-emerald-400'
+                                        }`}
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`Remover ${displayChannel}`}
+                                      title="Remover dos salvos"
+                                      onClick={() =>
+                                        void hubBridge.updateStreamConnection(configConnection.id, {
+                                          channels: channels.filter((c) => c !== ch),
+                                        })
+                                      }
+                                      className="mg-btn-icon shrink-0"
+                                    >
+                                      <Icon
+                                        icon="solar:trash-bin-trash-bold-duotone"
+                                        className="w-[18px] h-[18px] text-rose-400"
+                                      />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                )}
-
-                <div className="h-px bg-white/[0.06]" />
-
-                <form onSubmit={handleAddStream} className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-1.5 bg-[#0A0A0A] border border-white/[0.06] rounded-md p-1">
-                    <button
-                      type="button"
-                      onClick={() => setInputPlatform('twitch')}
-                      className={`h-8 rounded text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        inputPlatform === 'twitch'
-                          ? 'bg-[#1A1A1A] text-white'
-                          : 'text-white/50 hover:text-white/80'
-                      }`}
-                    >
-                      <Icon icon="ri:twitch-fill" className="w-3.5 h-3.5 text-purple-400" />
-                      Twitch
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInputPlatform('kick')}
-                      className={`h-8 rounded text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                        inputPlatform === 'kick'
-                          ? 'bg-[#1A1A1A] text-white'
-                          : 'text-white/50 hover:text-white/80'
-                      }`}
-                    >
-                      <Icon icon="ri:kick-fill" className="w-3.5 h-3.5 text-emerald-400" />
-                      Kick
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <select
-                      aria-label="Conta global da live"
-                      value={inputConnectionId}
-                      onChange={(event) => setInputConnectionId(event.target.value)}
-                      className="h-8 max-w-36 rounded-md bg-[#0A0A0A] border border-white/[0.08] px-2 text-[11px] text-white/70 focus:outline-none focus:border-white/30"
-                    >
-                      {connections
-                        .filter((connection) => connection.platform === inputPlatform)
-                        .map((connection) => (
-                          <option key={connection.id} value={connection.id}>
-                            {connection.name}
-                          </option>
-                        ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={channelInput}
-                      onChange={(e) => {
-                        setChannelInput(e.target.value);
-                        if (errorMsg) setErrorMsg('');
-                      }}
-                      placeholder="Link, nome do canal ou vazio para rotação global"
-                      className="flex-1 rounded-md bg-[#0A0A0A] border border-white/[0.08] px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
-                    />
-                    <button
-                      type="submit"
-                      aria-label="Adicionar"
-                      title="Adicionar"
-                      disabled={submitting || !effectiveSlotId || items.length >= MAX_STREAMS_PER_SLOT}
-                      className="mg-btn-icon h-8 w-8 shrink-0"
-                    >
-                      <Icon icon="solar:add-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
-                    </button>
-                  </div>
-
-                  {errorMsg && <p className="text-[11px] text-rose-400">{errorMsg}</p>}
-                </form>
+                </div>
+              );
+            })()
+          ) : (
+            <div className="flex flex-1 min-h-0 overflow-y-auto items-center justify-center p-6">
+              <div className="text-center space-y-2 max-w-sm">
+                <Icon icon="solar:clapperboard-play-bold-duotone" className="w-8 h-8 text-white/25 mx-auto" />
+                <p className="text-xs text-white/55">
+                  Selecione uma conta Twitch ou Kick na lista ao lado para assistir ao player ou configurar
+                  quais canais ela deve acompanhar.
+                </p>
               </div>
             </div>
           )}
         </section>
       </div>
-
+      {confirmRequest && <ConfirmModal {...confirmRequest} onClose={() => setConfirmRequest(null)} />}
       {accountPickerOpen && (
         <div
           onMouseDown={(e) => {
@@ -1152,8 +1200,8 @@ export function ConnectionsPage({
           }}
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
         >
-          <div className="w-full max-w-sm rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-hidden mg-pop-enter p-3">
-            <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-3">
+          <div className="w-full max-w-sm rounded-md bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-hidden mg-pop-enter p-3">
+            <div className="mx-auto h-9 w-9 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-3">
               <Icon icon="solar:users-group-rounded-bold-duotone" className="w-5 h-5 text-white/75" />
             </div>
             <div
@@ -1179,8 +1227,8 @@ export function ConnectionsPage({
                     }}
                     className={`h-12 rounded-md border px-3 flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-95 ${
                       active
-                        ? 'bg-[#242424] border-white/[0.28] text-white'
-                        : 'bg-[#1A1A1A] border-white/[0.06] text-white/70 hover:bg-[#222222] hover:border-white/[0.14] hover:text-white'
+                        ? 'bg-[#141414] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] text-white'
+                        : 'bg-[#141414] border-white/[0.05] text-white/70 hover:border-white/[0.11] hover:text-white'
                     }`}
                   >
                     <span className="text-xs font-medium truncate">{s.name}</span>
@@ -1197,7 +1245,7 @@ export function ConnectionsPage({
           <button
             type="button"
             onClick={() => setAccountPickerOpen(false)}
-            className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E] mg-pop-enter"
+            className="mg-btn-icon h-9 w-9 bg-[#0E0E0E] hover:bg-[#141414] mg-pop-enter"
           >
             <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
           </button>

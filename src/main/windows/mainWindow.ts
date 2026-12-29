@@ -147,6 +147,7 @@ export function createMainWindow(ctx: MainWindowContext): void {
     win,
     userDataDir: app.getPath('userData'),
     getSlot: ctx.findSlot,
+    getConnections: () => store.get().connections ?? [],
     getSettings: () => store.get().settings,
     getViewMode: () => store.get().ui.viewMode,
     isMuted: (slot) => slot.muted || store.get().settings.muteAll,
@@ -204,6 +205,7 @@ export function createMainWindow(ctx: MainWindowContext): void {
   });
   ctx.setSlots(slots);
   slots.refreshConnectionsAuth(store.get().connections ?? []);
+  slots.syncAllStreams();
   slots.setOverviewActive(store.get().ui.activePage === 'overview');
   const updateHostVisibility = () => {
     if (win.isDestroyed()) return;

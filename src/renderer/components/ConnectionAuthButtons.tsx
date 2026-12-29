@@ -26,13 +26,15 @@ export function ConnectionAuthButtons({
       platform: 'twitch',
       label: 'Twitch',
       loggedIn: twitchLoggedIn,
-      activeBorder: 'border-purple-400/40 bg-[#222222]',
+      activeBorder:
+        'border-white/[0.11] bg-[#141414] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]',
     },
     {
       platform: 'kick',
       label: 'Kick',
       loggedIn: kickLoggedIn,
-      activeBorder: 'border-emerald-400/40 bg-[#222222]',
+      activeBorder:
+        'border-white/[0.11] bg-[#141414] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]',
     },
   ];
 
@@ -46,8 +48,8 @@ export function ConnectionAuthButtons({
             type="button"
             disabled={disabled}
             onClick={() => onSelect(item.platform)}
-            className={`h-8 px-2.5 rounded-md bg-[#1A1A1A] border hover:bg-[#242424] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
-              active ? item.activeBorder : 'border-white/[0.08] hover:border-white/[0.16]'
+            className={`h-8 px-2.5 rounded-md bg-[#141414] border hover:bg-[#1A1A1A] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
+              active ? item.activeBorder : 'border-white/[0.07] hover:border-white/[0.11]'
             }`}
           >
             {item.platform === 'twitch' ? (

@@ -2,13 +2,16 @@
 // Preserves the main video player while hiding chat feed, left navigation, and CSS animations.
 
 export const KICK_ECO_CSS = `
-  #channel-chatroom,
-  [data-testid="chatroom"],
-  div:has(> #channel-chatroom):not(:has(video)),
   aside,
   nav[aria-label*="sidebar" i],
   [data-sidebar] {
     display: none !important;
+  }
+  #channel-chatroom,
+  [data-testid="chatroom"],
+  div:has(> #channel-chatroom):not(:has(video)) {
+    visibility: hidden !important;
+    pointer-events: none !important;
   }
   *, *::before, *::after {
     animation: none !important;

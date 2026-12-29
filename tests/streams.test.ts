@@ -11,7 +11,7 @@ const electronMock = `
   import { EventEmitter } from 'node:events';
   export const session = {};
   export const app = { getPath: () => '' };
-  export const nativeImage = {}, net = {}, powerMonitor = {}, utilityProcess = {};
+  export const nativeImage = {}, net = {}, powerMonitor = {}, utilityProcess = {}, webFrameMain = { fromId: () => null };
   export const screen = { getDisplayMatching: () => ({ scaleFactor: 1 }) };
   export class BrowserWindow {}
   export class BaseWindow {}
@@ -26,6 +26,7 @@ const electronMock = `
       send(channel, payload) { this.sentMessages.push([channel, payload]); },
       getOSProcessId() { return 1000 + this.id; },
       setWindowOpenHandler(handler) { this.popupHandler = handler; },
+      getURL() { return this.loadedUrl || ''; },
       async loadURL(url) { this.loadedUrl = url; }, isDestroyed: () => false, stop() {}, close() {},
     });
     setVisible(v) { this.visible = v; }
@@ -827,8 +828,8 @@ test('liveOnly flag skips offline channels, closes views on raid/offline, and ba
 
   // Unknown probe failures apply backoff instead of hammering on immediate re-sync.
   liveState = 'unknown';
-  t.mock.timers.tick(65_000);
   const beforeBackoffCalls = probeCalls;
+  t.mock.timers.tick(65_000);
   manager.syncAll();
   await nextTurn();
   manager.syncAll();
@@ -892,4 +893,137 @@ test('MetricsLogger records streamViews, gameViews and GPU breakdown per active 
       { flag: 'blockResources', streamMB: 160, streamCpu: 4.5 },
     ],
   );
+});
+
+test('Connections manage independent live views across fixed, list and global watch modes', async (t) => {
+  const { manager } = setup(t, []);
+  const connections = [
+    {
+      id: 'c1',
+      platform: 'twitch' as const,
+      name: 'Twitch 1',
+      enabled: true,
+      watchMode: 'fixed' as const,
+      channels: ['https://www.twitch.tv/alpha'],
+    },
+    {
+      id: 'c2',
+      platform: 'twitch' as const,
+      name: 'Twitch 2',
+      enabled: true,
+      watchMode: 'list' as const,
+      channels: ['https://www.twitch.tv/offline_one', 'https://www.twitch.tv/bravo'],
+    },
+    {
+      id: 'c3',
+      platform: 'twitch' as const,
+      name: 'Twitch 3',
+      enabled: false,
+      watchMode: 'global' as const,
+      channels: [],
+    },
+  ];
+  manager.opts.getConnections = () => connections;
+  manager.opts.getSettings = () => ({
+    kickChannels: [],
+    twitchChannels: ['charlie'],
+    streamFlags: { ...DEFAULT_STREAM_FLAGS, liveOnly: true },
+  });
+  manager.isChannelLive = async (_platform, url) => (url.includes('offline_one') ? 'offline' : 'live');
+
+  manager.syncAll();
+  await nextTurn();
+  t.mock.timers.tick(5000);
+  await nextTurn();
+
+  assert.deepEqual([...manager.views.keys()].sort(), ['conn:c1', 'conn:c2']);
+  assert.equal(manager.views.get('conn:c1').targetUrl, 'https://www.twitch.tv/alpha');
+  assert.equal(manager.views.get('conn:c2').targetUrl, 'https://www.twitch.tv/bravo');
+
+  const status = manager.getConnectionStatusSnapshot(connections);
+  assert.equal(status.c1.channel, 'alpha');
+  assert.equal(status.c1.hasView, true);
+  assert.equal(status.c2.channel, 'bravo');
+  assert.equal(status.c3.state, 'off');
+
+  connections[2].enabled = true;
+  manager.syncAll();
+  await nextTurn();
+  t.mock.timers.tick(5000);
+  await nextTurn();
+  assert.equal(manager.views.get('conn:c3')?.targetUrl, 'https://www.twitch.tv/charlie');
+});
+
+test('Official game stream list prioritizes live channels with active points for global connections', async (t) => {
+  const { manager } = setup(t, []);
+  const connections = [
+    {
+      id: 'c1',
+      platform: 'twitch' as const,
+      name: 'Twitch 1',
+      enabled: true,
+      watchMode: 'global' as const,
+      channels: [],
+    },
+    {
+      id: 'c2',
+      platform: 'kick' as const,
+      name: 'Kick 1',
+      enabled: true,
+      watchMode: 'global' as const,
+      channels: [],
+    },
+  ];
+  manager.opts.getConnections = () => connections;
+  manager.opts.getSettings = () => ({
+    kickChannels: [],
+    twitchChannels: ['fallback_channel'],
+    streamFlags: { ...DEFAULT_STREAM_FLAGS, liveOnly: true },
+  });
+
+  manager.updateOfficialStreams({
+    twitch: [
+      {
+        platform: 'twitch',
+        slug: 'no_points_streamer',
+        name: 'NoPoints',
+        live: true,
+        pointsActive: false,
+        viewers: 5000,
+      },
+      { platform: 'twitch', slug: 'Kennzy', name: 'Kennzy', live: true, pointsActive: true, viewers: 2390 },
+      { platform: 'twitch', slug: 'Rodil', name: 'Rodil', live: true, pointsActive: true, viewers: 1606 },
+    ],
+    kick: [{ platform: 'kick', slug: 'AxT', name: 'AxT', live: true, pointsActive: true, viewers: 12426 }],
+  });
+
+  await nextTurn();
+  t.mock.timers.tick(5000);
+  await nextTurn();
+
+  assert.equal(manager.views.get('conn:c1')?.targetUrl, 'https://www.twitch.tv/Kennzy');
+  assert.equal(manager.views.get('conn:c2')?.targetUrl, 'https://kick.com/AxT');
+});
+
+test('bonus updates and points polling share one redemption cycle', async (t) => {
+  const { manager } = setup(t, []);
+  let calls = 0;
+  let finish!: () => void;
+  manager.redeemAvailableBonus = () => {
+    calls++;
+    return new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+  };
+  manager.updateGameBonus({ active: {}, outland: false });
+  assert.equal(manager.getGameBonus().updatedAt, 0);
+  manager.updateGameBonus({ active: { xp: null, capture: null, shiny: null }, outland: false });
+  await manager.maybeAutoRedeemBonuses();
+  assert.equal(calls, 1);
+  finish();
+  await nextTurn();
+  const cycle = manager.maybeAutoRedeemBonuses();
+  assert.equal(calls, 2);
+  finish();
+  await cycle;
 });

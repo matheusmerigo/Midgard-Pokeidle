@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSnapshot,
+  ConnectionWatchMode,
   EcoMode,
   EcoSnapshotChanges,
   GridPreset,
@@ -112,6 +113,11 @@ export interface MidgardApi {
   ) => Promise<boolean>;
   addStreamConnection: (platform: StreamPlatform) => Promise<StreamConnection | null>;
   renameStreamConnection: (connectionId: string, name: string) => Promise<boolean>;
+  reorderStreamConnection: (connectionId: string, toIndex: number) => Promise<boolean>;
+  updateStreamConnection: (
+    connectionId: string,
+    patch: { name?: string; enabled?: boolean; watchMode?: ConnectionWatchMode; channels?: string[] },
+  ) => Promise<boolean>;
   removeStreamConnection: (connectionId: string) => Promise<boolean>;
   removeSlotStream: (slotId: string, streamId: string) => Promise<void>;
   refreshStreamAuth: (id: string) => Promise<void>;
@@ -199,6 +205,10 @@ const api: MidgardApi = {
   addStreamConnection: (platform) => ipcRenderer.invoke('midgard:addStreamConnection', platform),
   renameStreamConnection: (connectionId, name) =>
     ipcRenderer.invoke('midgard:renameStreamConnection', connectionId, name),
+  reorderStreamConnection: (connectionId, toIndex) =>
+    ipcRenderer.invoke('midgard:reorderStreamConnection', connectionId, toIndex),
+  updateStreamConnection: (connectionId, patch) =>
+    ipcRenderer.invoke('midgard:updateStreamConnection', connectionId, patch),
   removeStreamConnection: (connectionId) =>
     ipcRenderer.invoke('midgard:removeStreamConnection', connectionId),
   removeSlotStream: (slotId, streamId) => ipcRenderer.invoke('midgard:removeSlotStream', slotId, streamId),

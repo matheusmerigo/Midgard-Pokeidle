@@ -1,5 +1,4 @@
 import { Icon } from '@iconify/react';
-import bannerUrl from '../../../assets/banner.png';
 import pokeidleGoldIconUrl from '../../../assets/pokeidle-gold.png';
 import { formatCompactMetric } from '../../shared/formatCompact';
 import type { AppSnapshot, Slot, SlotGameAccountInfo, SlotRuntime } from '../../shared/types';
@@ -157,20 +156,8 @@ function isCompleteOverviewAccount(account: SlotGameAccountInfo): boolean {
   return (
     !account.loading &&
     hasDisplayedValue(account.trainerName) &&
-    hasDisplayedValue(account.trainerSprite) &&
     Number.isSafeInteger(account.trainerLevel) &&
-    (account.trainerLevel ?? 0) > 0 &&
-    Number.isFinite(account.xpPercent) &&
-    hasDisplayedValue(account.trainerXpText) &&
-    hasDisplayedValue(account.pokemonName) &&
-    hasDisplayedValue(account.pokemonSprite) &&
-    Number.isSafeInteger(account.pokemonLevel) &&
-    (account.pokemonLevel ?? 0) > 0 &&
-    Number.isFinite(account.pokemonXpPercent) &&
-    hasDisplayedValue(account.pokemonXpText) &&
-    pokemonProfilePlates(account).length === 3 &&
-    hasDisplayedValue(account.xpPerHour) &&
-    hasDisplayedValue(account.goldPerHour)
+    (account.trainerLevel ?? 0) > 0
   );
 }
 
@@ -189,7 +176,7 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
     <button
       type="button"
       onClick={() => onOpenAccount(slot.id)}
-      className="h-full min-h-0 overflow-hidden rounded-md bg-[#0A0A0A]/80 hover:bg-[#0A0A0A] border border-white/[0.06] hover:border-white/[0.14] p-2.5 flex flex-col gap-2 text-left transition-colors cursor-pointer"
+      className="h-full min-h-0 overflow-hidden rounded-md bg-[#070707]/80 hover:bg-[#070707] border border-white/[0.05] hover:border-white/[0.11] p-2 flex flex-col gap-2 text-left transition-colors cursor-pointer"
     >
       <div className="flex items-center gap-2 min-w-0">
         <span
@@ -202,8 +189,8 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         <span className="text-xs font-semibold text-white truncate">{title}</span>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md border border-white/[0.05] bg-[#141414] p-1.5">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[#0A0A0A]/70">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md border border-white/[0.05] bg-[#0E0E0E] p-2">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[#070707]/70">
           {accountReady && account?.trainerSprite ? (
             <img
               src={account.trainerSprite}
@@ -228,8 +215,8 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md bg-[#141414] border border-white/[0.05] p-1.5">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[#0A0A0A]/70">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md bg-[#0E0E0E] border border-white/[0.05] p-2">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[#070707]/70">
           {accountReady && account?.pokemonSprite ? (
             <img
               src={account.pokemonSprite}
@@ -278,7 +265,7 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
       )}
 
       <div className="grid grid-cols-2 gap-2 text-center">
-        <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
+        <div className="min-w-0 rounded bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
           <div
             title={accountReady ? (account?.xpPerHour ?? '—') : '—'}
             className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
@@ -289,7 +276,7 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
             <PokeIdleXpIcon />
           </div>
         </div>
-        <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
+        <div className="min-w-0 rounded bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
           <div
             title={accountReady ? (account?.goldPerHour ?? '—') : '—'}
             className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
@@ -352,15 +339,11 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
 
   return (
     <div className="h-full w-full flex flex-col gap-2 overflow-hidden">
-      <div className="w-full aspect-[6.4/1] shrink-0 overflow-hidden rounded-md border border-white/[0.06] bg-[#141414]">
-        <img src={bannerUrl} alt="Midgard" className="h-full w-full object-cover" />
-      </div>
-
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 shrink-0">
-        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center">
-          <div className="w-full grid grid-cols-2 gap-4">
+        <div className="rounded-md bg-[#0E0E0E] border border-white/[0.05] p-3 flex items-center">
+          <div className="w-full grid grid-cols-2 gap-3">
             <div className="flex flex-col items-center text-center" title="Contas do PokeIdle detectadas">
-              <span className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5">
+              <span className="h-8 w-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1.5">
                 <Icon
                   icon="solar:users-group-rounded-bold-duotone"
                   className="w-[18px] h-[18px] text-emerald-400"
@@ -372,7 +355,7 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
               className="flex flex-col items-center text-center"
               title="Painéis do Multi ainda não detectados"
             >
-              <span className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5">
+              <span className="h-8 w-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1.5">
                 <Icon
                   icon="solar:users-group-rounded-bold-duotone"
                   className="w-[18px] h-[18px] text-white/40"
@@ -383,10 +366,10 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
           </div>
         </div>
 
-        <div className="rounded-md bg-[#141414] border border-white/[0.06] p-4 flex items-center">
-          <div className="w-full grid grid-cols-2 gap-4">
+        <div className="rounded-md bg-[#0E0E0E] border border-white/[0.05] p-3 flex items-center">
+          <div className="w-full grid grid-cols-2 gap-3">
             <div className="flex flex-col items-center text-center">
-              <span className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5">
+              <span className="h-8 w-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1.5">
                 <Icon icon="solar:server-square-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
@@ -397,7 +380,7 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
               </div>
             </div>
             <div className="flex flex-col items-center text-center">
-              <span className="h-8 w-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1.5">
+              <span className="h-8 w-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1.5">
                 <Icon icon="solar:cpu-bolt-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
@@ -411,13 +394,13 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 rounded-md bg-[#141414] border border-white/[0.06] p-4 overflow-hidden">
+      <div className="flex-1 min-h-0 rounded-md bg-[#0E0E0E] border border-white/[0.05] p-2 overflow-hidden">
         {snapshot.slots.length === 0 ? (
           <div className="flex h-full items-center justify-center text-xs text-white/40">
             Nenhuma conta cadastrada ainda.
           </div>
         ) : (
-          <div className="grid h-full min-h-0 auto-rows-fr grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className="grid h-full min-h-0 auto-rows-fr grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
             {accountCards.map((card) => (
               <OverviewAccountCard
                 key={card.key}

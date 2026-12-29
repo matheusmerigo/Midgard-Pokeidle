@@ -66,8 +66,8 @@ export function ConfirmModal({
       }}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
     >
-      <div className="w-full max-w-sm rounded-md bg-[#141414] border border-white/[0.08] shadow-2xl overflow-hidden mg-pop-enter p-5 text-center space-y-2">
-        <div className="mx-auto h-9 w-9 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center mb-1">
+      <div className="w-full max-w-sm rounded-md bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-hidden mg-pop-enter p-5 text-center space-y-2">
+        <div className="mx-auto h-9 w-9 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1">
           {icon === 'iconaut:broom-duotone' ? (
             <BroomIcon className={`w-5 h-5 ${iconClassName}`} />
           ) : (
@@ -82,7 +82,7 @@ export function ConfirmModal({
         <button
           type="button"
           onClick={onClose}
-          className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
+          className="mg-btn-icon h-9 w-9 bg-[#0E0E0E] hover:bg-[#141414]"
         >
           <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
         </button>
@@ -93,7 +93,7 @@ export function ConfirmModal({
             onConfirm();
             onClose();
           }}
-          className="mg-btn-icon h-9 w-9 bg-[#141414] hover:bg-[#1E1E1E]"
+          className="mg-btn-icon h-9 w-9 bg-[#0E0E0E] hover:bg-[#141414]"
         >
           <Icon icon="solar:check-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
         </button>

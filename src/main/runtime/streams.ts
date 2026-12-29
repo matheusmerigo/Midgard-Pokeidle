@@ -13,8 +13,12 @@ import {
   type StreamOptimizationFlags,
 } from '../../shared/streamFlags';
 import type {
+  BonusKind,
   ConnectionAuthStatus,
+  ConnectionPointsStatus,
+  GameBonusStatus,
   LoginPlatform,
+  OfficialStreamChannel,
   PlaybackState,
   Settings,
   Slot,
@@ -27,6 +31,14 @@ import type {
   StreamPlatform,
 } from '../../shared/types';
 import { normalizeStreamUrl } from '../storage/store';
+import {
+  type ChannelReward,
+  closeKickChestIfBlocking,
+  pickBestRewardForBonus,
+  readChannelBalance,
+  readChannelRewards,
+  redeemChannelReward,
+} from './autoBonus';
 import { allowedPopup, platformForHost, streamOrigin } from './origins';
 import { KICK_COLLAPSE_CHAT_SCRIPT, KICK_ECO_CSS, KICK_RESTORE_CHAT_SCRIPT } from './streamCssKick';
 import { TWITCH_COLLAPSE_CHAT_SCRIPT, TWITCH_ECO_CSS, TWITCH_RESTORE_CHAT_SCRIPT } from './streamCssTwitch';
@@ -68,6 +80,7 @@ const STREAM_SAFE_RESOURCE_TYPES = new Set([
 export interface StreamManagerOptions {
   hostWin: BrowserWindow;
   getSlot: (id: string) => Slot | null;
+  getConnections?: () => StreamConnection[];
   getSettings: () => Settings;
   isSlotRunning: (id: string) => boolean;
   getRunningIds: () => Iterable<string>;
@@ -210,11 +223,11 @@ export class StreamManager {
   private readonly syncSeq = new Map<string, number>();
   private syncCounter = 0;
   private readonly liveChannelCache = new Map<
-    StreamPlatform,
+    string,
     { key: string; status: ChannelLiveState; url: string | null; at: number }
   >();
   private readonly liveResolveInflight = new Map<
-    StreamPlatform,
+    string,
     { key: string; promise: Promise<{ status: ChannelLiveState; url: string | null }> }
   >();
   private readonly avatarCache = new Map<string, { url: string | null; at: number }>();
@@ -226,6 +239,23 @@ export class StreamManager {
   >();
   private readonly directLiveInflight = new Map<string, Promise<ChannelLiveState>>();
   private readonly unmutedStreams = new Set<string>();
+  private officialStreams: { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] } = {
+    twitch: [],
+    kick: [],
+  };
+  private gameBonus: GameBonusStatus = {
+    active: { xp: null, capture: null, shiny: null },
+    updatedAt: 0,
+  };
+  private readonly connectionPoints = new Map<string, ConnectionPointsStatus>();
+  private readonly rewardsCache = new Map<string, { rewards: ChannelReward[]; at: number }>();
+  private readonly lastRedeemAttempt = new Map<BonusKind, number>();
+  private readonly lastViewInteractionAt = new Map<string, number>();
+  private chestCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private pointsCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private initialPointsTimer: ReturnType<typeof setTimeout> | null = null;
+  private redeemRunning = false;
+  private pointsCycleRunning = false;
   private connectionsVisible = false;
   private connectionsSlotId: string | null = null;
   private checkTimer: ReturnType<typeof setInterval> | null = null;
@@ -309,14 +339,16 @@ export class StreamManager {
     slotId: string,
     ses: Electron.Session,
     kickCookies: Electron.Cookie[],
+    connectionId?: string,
   ): Promise<string | undefined> {
     const isKickView = (wc?: Electron.WebContents) =>
       wc && !wc.isDestroyed() && streamOrigin(wc.getURL()) === 'kick';
-    let wc = this.loginViews.get(`${slotId}:login:kick`)?.view.webContents;
+    let wc = this.loginViews.get(`${slotId}:login:kick:${connectionId ?? 'default'}`)?.view.webContents;
     if (!isKickView(wc)) {
       wc = undefined;
       for (const entry of this.views.values()) {
-        if (entry.slotId === slotId && entry.platform === 'kick' && isKickView(entry.view.webContents)) {
+        const matchesOwner = connectionId ? entry.connectionId === connectionId : entry.slotId === slotId;
+        if (matchesOwner && entry.platform === 'kick' && isKickView(entry.view.webContents)) {
           wc = entry.view.webContents;
           break;
         }
@@ -472,7 +504,7 @@ export class StreamManager {
       const kickUser = kick
         ? canReuseKickUser
           ? prev?.kickUser
-          : await withAuthDeadline(this.resolveKickUser(slotId, authSes, kickCookies), 6500)
+          : await withAuthDeadline(this.resolveKickUser(slotId, authSes, kickCookies, connectionId), 6500)
         : undefined;
 
       const googleSessionDetected = googleCookies.some(
@@ -751,7 +783,7 @@ export class StreamManager {
         };
       }
       const channels = stream.platform === 'twitch' ? settings.twitchChannels : settings.kickChannels;
-      const cached = this.liveChannelCache.get(stream.platform);
+      const cached = this.liveChannelCache.get(this.channelListCacheKey(stream.platform, channels));
       const hasGlobal = channels.length > 0 && cached?.status !== 'offline';
       return {
         ...common,
@@ -776,6 +808,200 @@ export class StreamManager {
       };
     }
     return out;
+  }
+
+  getConnectionStatusSnapshot(connections: StreamConnection[]): Record<string, StreamItemStatus> {
+    const settings = this.opts.getSettings();
+    const out: Record<string, StreamItemStatus> = {};
+    for (const connection of connections) {
+      const key = `conn:${connection.id}`;
+      const entry = this.views.get(key);
+      const alive = Boolean(entry && !entry.view.webContents.isDestroyed());
+      const watchMode = connection.watchMode ?? 'global';
+      const configuredUrl =
+        watchMode === 'fixed'
+          ? (connection.channels?.[0] ?? '')
+          : watchMode === 'list'
+            ? (connection.channels?.[0] ?? '')
+            : '';
+      const activeUrl = entry?.targetUrl || configuredUrl || undefined;
+      const channel = this.extractChannelLabel(connection.platform, activeUrl);
+      const avatarUrl =
+        this.connectionsVisible && connection.enabled
+          ? this.ensureAvatar(connection.platform, channel)
+          : undefined;
+      const common: Omit<StreamItemStatus, 'state'> = {
+        id: connection.id,
+        platform: connection.platform,
+        url: configuredUrl,
+        activeUrl,
+        channel,
+        avatarUrl,
+        enabled: connection.enabled,
+        connectionId: connection.id,
+      };
+      if (!connection.enabled) {
+        out[connection.id] = { ...common, state: 'off' };
+        continue;
+      }
+      if (alive && entry) {
+        out[connection.id] = {
+          ...common,
+          hasView: true,
+          audioMuted: !this.unmutedStreams.has(entry.key),
+          videoHeight: entry.videoHeight,
+          state: entry.failed ? 'no-channel' : entry.loading ? 'loading' : (entry.playback ?? 'buffering'),
+        };
+        continue;
+      }
+      if (this.crashPaused.has(key)) {
+        out[connection.id] = { ...common, state: 'crash-paused' };
+        continue;
+      }
+      if (watchMode === 'fixed') {
+        const directUrl = connection.channels?.[0];
+        if (!directUrl) {
+          out[connection.id] = { ...common, state: 'no-channel' };
+          continue;
+        }
+        const directSlug = channelKey(connection.platform, directUrl);
+        const directState =
+          directSlug && this.getFlags().liveOnly
+            ? this.directLiveCache.get(`${connection.platform}:${directSlug}`)?.status
+            : undefined;
+        out[connection.id] = { ...common, state: directState === 'offline' ? 'no-channel' : 'loading' };
+        continue;
+      }
+      const officialList = this.officialStreams[connection.platform];
+      if (watchMode === 'global' && officialList.length > 0) {
+        const hasLiveOfficial = officialList.some((c) => c.live && c.pointsActive);
+        out[connection.id] = { ...common, state: hasLiveOfficial ? 'loading' : 'no-channel' };
+        continue;
+      }
+      const list =
+        watchMode === 'list'
+          ? (connection.channels ?? [])
+          : connection.platform === 'twitch'
+            ? settings.twitchChannels
+            : settings.kickChannels;
+      const cached = this.liveChannelCache.get(this.channelListCacheKey(connection.platform, list));
+      const hasLiveCandidate = list.length > 0 && cached?.status !== 'offline';
+      out[connection.id] = { ...common, state: hasLiveCandidate ? 'loading' : 'no-channel' };
+    }
+    return out;
+  }
+
+  getOfficialStreams(): { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] } {
+    return {
+      twitch: [...this.officialStreams.twitch],
+      kick: [...this.officialStreams.kick],
+    };
+  }
+
+  getGameBonus(): GameBonusStatus {
+    return {
+      active: { ...this.gameBonus.active },
+      updatedAt: this.gameBonus.updatedAt,
+      outland: this.gameBonus.outland,
+    };
+  }
+
+  getConnectionPointsSnapshot(): Record<string, ConnectionPointsStatus> {
+    const out: Record<string, ConnectionPointsStatus> = {};
+    for (const [id, status] of this.connectionPoints) {
+      out[id] = { ...status };
+    }
+    return out;
+  }
+
+  updateGameBonus(raw: unknown): void {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const payload = raw as { active?: Record<string, unknown>; outland?: unknown };
+    const rawActive = payload.active;
+    if (!rawActive || typeof rawActive !== 'object' || typeof payload.outland !== 'boolean') return;
+    if (
+      ![rawActive.xp, rawActive.capture, rawActive.shiny].every(
+        (v) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0),
+      )
+    )
+      return;
+    const parseTs = (v: unknown): number | null =>
+      typeof v === 'number' && Number.isFinite(v) && v > Date.now() ? v : null;
+    const next: GameBonusStatus = {
+      active: {
+        xp: parseTs(rawActive.xp),
+        capture: parseTs(rawActive.capture),
+        shiny: parseTs(rawActive.shiny),
+      },
+      updatedAt: Date.now(),
+      outland: payload.outland === true,
+    };
+    const changed =
+      this.gameBonus.updatedAt === 0 ||
+      next.active.xp !== this.gameBonus.active.xp ||
+      next.active.capture !== this.gameBonus.active.capture ||
+      next.active.shiny !== this.gameBonus.active.shiny ||
+      next.outland !== this.gameBonus.outland;
+    this.gameBonus = next;
+    if (changed) {
+      this.opts.onChange();
+      void this.maybeAutoRedeemBonuses();
+    }
+  }
+
+  updateOfficialStreams(raw: unknown): void {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const payload = raw as { twitch?: unknown; kick?: unknown };
+    const cleanList = (items: unknown, platform: StreamPlatform): OfficialStreamChannel[] | null => {
+      if (!Array.isArray(items)) return null;
+      const seen = new Set<string>();
+      const out: OfficialStreamChannel[] = [];
+      for (const item of items.slice(0, 64)) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const slug = String(rec.slug ?? '').trim();
+        if (!slug || !/^[\w-]+$/.test(slug)) continue;
+        const key = slug.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          platform,
+          slug,
+          name:
+            String(rec.name || slug)
+              .trim()
+              .slice(0, 64) || slug,
+          live: rec.live === true,
+          pointsActive: rec.pointsActive === true,
+          viewers:
+            typeof rec.viewers === 'number' && Number.isFinite(rec.viewers) && rec.viewers >= 0
+              ? Math.round(rec.viewers)
+              : undefined,
+        });
+      }
+      out.sort(
+        (a, b) =>
+          Number(b.live) - Number(a.live) ||
+          Number(b.pointsActive) - Number(a.pointsActive) ||
+          (b.viewers ?? 0) - (a.viewers ?? 0),
+      );
+      return out;
+    };
+
+    const nextTwitch = cleanList(payload.twitch, 'twitch');
+    const nextKick = cleanList(payload.kick, 'kick');
+    let changed = false;
+    if (nextTwitch && JSON.stringify(nextTwitch) !== JSON.stringify(this.officialStreams.twitch)) {
+      this.officialStreams.twitch = nextTwitch;
+      changed = true;
+    }
+    if (nextKick && JSON.stringify(nextKick) !== JSON.stringify(this.officialStreams.kick)) {
+      this.officialStreams.kick = nextKick;
+      changed = true;
+    }
+    if (!changed) return;
+    this.opts.onChange();
+    this.syncConnections();
   }
 
   private isHubVisible(): boolean {
@@ -903,6 +1129,55 @@ export class StreamManager {
     return inflight;
   }
 
+  private channelListCacheKey(platform: StreamPlatform, rawList: string[]): string {
+    const list = [...new Set(rawList.map((entry) => normalizeStreamUrl(platform, entry)).filter(Boolean))];
+    return `${platform}:${list.join('|')}`;
+  }
+
+  private async resolveChannelList(
+    platform: StreamPlatform,
+    rawList: string[],
+    currentUrl?: string,
+  ): Promise<string | null> {
+    const list = [...new Set(rawList.map((entry) => normalizeStreamUrl(platform, entry)).filter(Boolean))];
+    if (list.length === 0) return null;
+
+    const fallback = currentUrl && list.includes(currentUrl) ? currentUrl : null;
+    const cacheKey = this.channelListCacheKey(platform, list);
+    const cached = this.liveChannelCache.get(cacheKey);
+    if (cached && cached.key === cacheKey && Date.now() - cached.at < 60_000) {
+      if (cached.status === 'unknown') return fallback;
+      return cached.url;
+    }
+
+    let inflight = this.liveResolveInflight.get(cacheKey);
+    if (!inflight || inflight.key !== cacheKey) {
+      const checks = Promise.all(list.map((candidate) => this.isChannelLive(platform, candidate)));
+      const promise = checks
+        .then((results) => {
+          const url = list[results.indexOf('live')] ?? null;
+          const status: ChannelLiveState = url ? 'live' : results.includes('unknown') ? 'unknown' : 'offline';
+          const latest = this.liveResolveInflight.get(cacheKey);
+          if (latest?.promise === promise) {
+            this.liveChannelCache.set(cacheKey, { key: cacheKey, status, url, at: Date.now() });
+            if (cached?.status !== status) this.opts.onChange();
+          }
+          return { status, url };
+        })
+        .finally(() => {
+          if (this.liveResolveInflight.get(cacheKey)?.promise === promise) {
+            this.liveResolveInflight.delete(cacheKey);
+          }
+        });
+      inflight = { key: cacheKey, promise };
+      this.liveResolveInflight.set(cacheKey, inflight);
+    }
+
+    const resolved = await inflight.promise;
+    if (resolved.status === 'unknown') return fallback;
+    return resolved.url;
+  }
+
   private async resolveStreamUrl(stream: SlotStream, currentUrl?: string): Promise<string | null> {
     if (stream.url) {
       if (!this.getFlags().liveOnly) return stream.url;
@@ -913,45 +1188,38 @@ export class StreamManager {
     }
     const settings = this.opts.getSettings();
     const rawList = stream.platform === 'twitch' ? settings.twitchChannels : settings.kickChannels;
-    const list = [
-      ...new Set(rawList.map((entry) => normalizeStreamUrl(stream.platform, entry)).filter(Boolean)),
-    ];
-    if (list.length === 0) return null;
+    return this.resolveChannelList(stream.platform, rawList, currentUrl);
+  }
 
-    const fallback = currentUrl && list.includes(currentUrl) ? currentUrl : null;
-    const cacheKey = list.join('|');
-    const cached = this.liveChannelCache.get(stream.platform);
-    if (cached && cached.key === cacheKey && Date.now() - cached.at < 60_000) {
-      if (cached.status === 'unknown') return fallback;
-      return cached.url;
+  private async resolveConnectionUrl(
+    connection: StreamConnection,
+    currentUrl?: string,
+  ): Promise<string | null> {
+    const watchMode = connection.watchMode ?? 'global';
+    if (watchMode === 'fixed') {
+      const target = normalizeStreamUrl(connection.platform, connection.channels?.[0] ?? '');
+      if (!target) return null;
+      if (!this.getFlags().liveOnly) return target;
+      const state = await this.probeDirectChannelLive(connection.platform, target);
+      if (state === 'live') return target;
+      if (state === 'unknown') return currentUrl === target ? target : null;
+      return null;
     }
-
-    let inflight = this.liveResolveInflight.get(stream.platform);
-    if (!inflight || inflight.key !== cacheKey) {
-      const checks = Promise.all(list.map((candidate) => this.isChannelLive(stream.platform, candidate)));
-      const promise = checks
-        .then((results) => {
-          const url = list[results.indexOf('live')] ?? null;
-          const status: ChannelLiveState = url ? 'live' : results.includes('unknown') ? 'unknown' : 'offline';
-          const latest = this.liveResolveInflight.get(stream.platform);
-          if (latest?.promise === promise) {
-            this.liveChannelCache.set(stream.platform, { key: cacheKey, status, url, at: Date.now() });
-            if (cached?.status !== status) this.opts.onChange();
-          }
-          return { status, url };
-        })
-        .finally(() => {
-          if (this.liveResolveInflight.get(stream.platform)?.promise === promise) {
-            this.liveResolveInflight.delete(stream.platform);
-          }
-        });
-      inflight = { key: cacheKey, promise };
-      this.liveResolveInflight.set(stream.platform, inflight);
+    if (watchMode === 'list') {
+      return this.resolveChannelList(connection.platform, connection.channels ?? [], currentUrl);
     }
-
-    const resolved = await inflight.promise;
-    if (resolved.status === 'unknown') return fallback;
-    return resolved.url;
+    const official = this.officialStreams[connection.platform];
+    if (official.length > 0) {
+      const eligible = official.filter((c) => c.live && c.pointsActive);
+      if (eligible.length === 0) return null;
+      const currentSlug = currentUrl ? channelKey(connection.platform, currentUrl) : null;
+      const keep = currentSlug ? eligible.find((c) => c.slug.toLowerCase() === currentSlug) : undefined;
+      const picked = keep ?? eligible[0];
+      return picked ? normalizeStreamUrl(connection.platform, picked.slug) : null;
+    }
+    const settings = this.opts.getSettings();
+    const rawList = connection.platform === 'twitch' ? settings.twitchChannels : settings.kickChannels;
+    return this.resolveChannelList(connection.platform, rawList, currentUrl);
   }
 
   private clearCheckTimers(): void {
@@ -962,6 +1230,212 @@ export class StreamManager {
     if (this.jitterCheckTimer) {
       clearTimeout(this.jitterCheckTimer);
       this.jitterCheckTimer = null;
+    }
+    if (this.chestCheckTimer) {
+      clearInterval(this.chestCheckTimer);
+      this.chestCheckTimer = null;
+    }
+    if (this.pointsCheckTimer) {
+      clearInterval(this.pointsCheckTimer);
+      this.pointsCheckTimer = null;
+    }
+    if (this.initialPointsTimer) {
+      clearTimeout(this.initialPointsTimer);
+      this.initialPointsTimer = null;
+    }
+  }
+
+  private ensureAuxiliaryTimers(): void {
+    const hasKick = [...this.views.values()].some((v) => v.platform === 'kick');
+    if (hasKick && !this.chestCheckTimer) {
+      this.chestCheckTimer = setInterval(() => {
+        for (const entry of this.views.values()) {
+          if (entry.platform !== 'kick' || this.redeemRunning || this.isDisplayedInHub(entry)) continue;
+          const wc = entry.view.webContents;
+          if (!wc.isDestroyed()) {
+            void closeKickChestIfBlocking(wc, this.lastViewInteractionAt.get(entry.key) ?? 0);
+          }
+        }
+      }, 5_000);
+    } else if (!hasKick && this.chestCheckTimer) {
+      clearInterval(this.chestCheckTimer);
+      this.chestCheckTimer = null;
+    }
+
+    if (this.views.size > 0 && !this.pointsCheckTimer) {
+      this.pointsCheckTimer = setInterval(() => {
+        void this.refreshConnectionPointsAndAutoRedeem();
+      }, 30_000);
+      if (!this.initialPointsTimer) {
+        this.initialPointsTimer = setTimeout(() => {
+          this.initialPointsTimer = null;
+          void this.refreshConnectionPointsAndAutoRedeem();
+        }, 6_000);
+      }
+    } else if (this.views.size === 0) {
+      if (this.pointsCheckTimer) {
+        clearInterval(this.pointsCheckTimer);
+        this.pointsCheckTimer = null;
+      }
+      if (this.initialPointsTimer) {
+        clearTimeout(this.initialPointsTimer);
+        this.initialPointsTimer = null;
+      }
+    }
+  }
+
+  private async refreshConnectionPointsAndAutoRedeem(): Promise<void> {
+    if (this.pointsCycleRunning) return;
+    this.pointsCycleRunning = true;
+    try {
+      let changed = false;
+      for (const entry of this.views.values()) {
+        if (!entry.connectionId) continue;
+        const wc = entry.view.webContents;
+        if (wc.isDestroyed()) continue;
+        const ch = channelKey(entry.platform, entry.targetUrl);
+        if (!ch || ch !== channelKey(entry.platform, wc.getURL())) continue;
+        const balance = await readChannelBalance(wc, entry.platform);
+        if (
+          balance === null ||
+          wc.isDestroyed() ||
+          this.views.get(entry.key) !== entry ||
+          ch !== channelKey(entry.platform, entry.targetUrl) ||
+          ch !== channelKey(entry.platform, wc.getURL())
+        )
+          continue;
+        const prev = this.connectionPoints.get(entry.connectionId);
+        if (prev?.balance !== balance || prev?.channel !== ch) {
+          this.connectionPoints.set(entry.connectionId, {
+            ...prev,
+            balance,
+            channel: ch,
+            updatedAt: Date.now(),
+          });
+          changed = true;
+        }
+      }
+      if (changed) this.opts.onChange();
+      await this.maybeAutoRedeemBonuses();
+    } finally {
+      this.pointsCycleRunning = false;
+    }
+  }
+
+  private async getCachedRewards(
+    entry: StreamViewEntry,
+    channelSlug: string,
+  ): Promise<ChannelReward[] | null> {
+    const cacheKey = `${entry.connectionId}:${entry.platform}:${channelSlug.toLowerCase()}`;
+    const cached = this.rewardsCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 3_600_000) return cached.rewards;
+    const rewards = await readChannelRewards(entry.view.webContents, entry.platform, channelSlug);
+    if (rewards && this.views.get(entry.key) === entry) {
+      for (const [key, value] of this.rewardsCache) {
+        if (Date.now() - value.at >= 3_600_000) this.rewardsCache.delete(key);
+      }
+      this.rewardsCache.set(cacheKey, { rewards, at: Date.now() });
+    }
+    return rewards;
+  }
+
+  private async maybeAutoRedeemBonuses(): Promise<void> {
+    if (this.redeemRunning) return;
+    this.redeemRunning = true;
+    try {
+      await this.redeemAvailableBonus();
+    } finally {
+      this.redeemRunning = false;
+    }
+  }
+
+  private async redeemAvailableBonus(): Promise<void> {
+    const auto = this.opts.getSettings().autoBonus;
+    if (
+      !auto?.enabled ||
+      this.gameBonus.outland ||
+      !this.gameBonus.updatedAt ||
+      Date.now() - this.gameBonus.updatedAt > 90_000
+    )
+      return;
+
+    const now = Date.now();
+    const kinds: BonusKind[] = ['xp', 'capture', 'shiny'];
+    for (const kind of kinds) {
+      if (!auto.kinds[kind]) continue;
+      const activeUntil = this.gameBonus.active[kind];
+      if (activeUntil !== null && activeUntil > now) continue;
+      const lastAttempt = this.lastRedeemAttempt.get(kind) ?? 0;
+      if (now - lastAttempt < 90_000) continue;
+
+      for (const entry of this.views.values()) {
+        if (!entry.connectionId) continue;
+        const wc = entry.view.webContents;
+        if (wc.isDestroyed()) continue;
+        const channelSlug = channelKey(entry.platform, entry.targetUrl);
+        const isCurrent = () =>
+          this.views.get(entry.key) === entry &&
+          !wc.isDestroyed() &&
+          !entry.loading &&
+          !entry.failed &&
+          channelSlug === channelKey(entry.platform, entry.targetUrl) &&
+          channelSlug === channelKey(entry.platform, wc.getURL());
+        if (!channelSlug || !isCurrent()) continue;
+        const rewards = await this.getCachedRewards(entry, channelSlug);
+        if (!rewards || !isCurrent()) continue;
+        const balance = await readChannelBalance(wc, entry.platform, true);
+        const settings = this.opts.getSettings().autoBonus;
+        if (
+          balance === null ||
+          !isCurrent() ||
+          !settings?.enabled ||
+          !settings.kinds[kind] ||
+          this.gameBonus.outland ||
+          Date.now() - this.gameBonus.updatedAt > 90_000 ||
+          (this.gameBonus.active[kind] ?? 0) > Date.now()
+        )
+          continue;
+        const reward = pickBestRewardForBonus(rewards, kind, balance, settings.minReserve);
+        if (!reward) continue;
+        const ptStatus = this.connectionPoints.get(entry.connectionId);
+
+        this.lastRedeemAttempt.set(kind, now);
+        const res = await redeemChannelReward(wc, entry.platform, reward.title, reward.cost, () => {
+          const current = this.opts.getSettings().autoBonus;
+          return (
+            isCurrent() &&
+            !!current?.enabled &&
+            current.kinds[kind] &&
+            balance - reward.cost >= current.minReserve &&
+            !this.gameBonus.outland &&
+            Date.now() - this.gameBonus.updatedAt <= 90_000 &&
+            (this.gameBonus.active[kind] ?? 0) <= Date.now()
+          );
+        });
+        if (!isCurrent()) return;
+        this.rewardsCache.delete(`${entry.connectionId}:${entry.platform}:${channelSlug.toLowerCase()}`);
+        const observed = await readChannelBalance(wc, entry.platform, true);
+        if (!isCurrent()) return;
+        if (res.ok && observed === balance - reward.cost) {
+          this.connectionPoints.set(entry.connectionId, {
+            balance: observed,
+            channel: channelSlug,
+            updatedAt: Date.now(),
+            lastRedeemedAt: Date.now(),
+            lastRedeemedKind: kind,
+          });
+        } else {
+          this.connectionPoints.set(entry.connectionId, {
+            ...ptStatus,
+            balance: observed ?? balance,
+            channel: channelSlug,
+            updatedAt: Date.now(),
+            lastError: res.reason ?? 'unconfirmed',
+          });
+        }
+        this.opts.onChange();
+        return;
+      }
     }
   }
 
@@ -980,12 +1454,14 @@ export class StreamManager {
   }
 
   ensureCheckTimer(): void {
-    let hasActive = false;
-    for (const id of this.opts.getRunningIds()) {
-      const s = this.opts.getSlot(id);
-      if (s?.streams?.some((st) => st.enabled)) {
-        hasActive = true;
-        break;
+    let hasActive = (this.opts.getConnections?.() ?? []).some((connection) => connection.enabled);
+    if (!hasActive) {
+      for (const id of this.opts.getRunningIds()) {
+        const s = this.opts.getSlot(id);
+        if (s?.streams?.some((st) => st.enabled)) {
+          hasActive = true;
+          break;
+        }
       }
     }
     if (!hasActive) {
@@ -1011,9 +1487,12 @@ export class StreamManager {
   }
 
   syncAll(): void {
+    this.syncConnections();
     for (const id of [...this.opts.getRunningIds()]) {
       this.syncSlot(id);
     }
+    this.ensureCheckTimer();
+    this.ensureAuxiliaryTimers();
   }
 
   private syncStreamRuntimeFlags(entry: StreamViewEntry): void {
@@ -1067,7 +1546,7 @@ export class StreamManager {
           })
           .catch(() => {});
       }
-      if (typeof wc.executeJavaScript === 'function') {
+      if (typeof wc.executeJavaScript === 'function' && !this.opts.getSettings().autoBonus?.enabled) {
         void wc.executeJavaScript(collapseScript, true).catch(() => {});
       }
     } else {
@@ -1131,13 +1610,21 @@ export class StreamManager {
     if (expectedChannel) {
       this.directLiveCache.delete(`${entry.platform}:${expectedChannel}`);
     }
-    this.liveChannelCache.delete(entry.platform);
+    for (const cacheKey of [...this.liveChannelCache.keys()]) {
+      if (cacheKey.startsWith(`${entry.platform}:`)) this.liveChannelCache.delete(cacheKey);
+    }
     this.close(entry.key);
-    this.syncSlot(entry.slotId);
+    if (entry.slotId) this.syncSlot(entry.slotId);
+    else this.syncConnections();
   }
 
-  private createStreamView(slotId: string, stream: SlotStream, url: string): StreamViewEntry {
-    const key = `${slotId}:${stream.id}`;
+  private createStreamView(
+    slotId: string,
+    stream: SlotStream,
+    url: string,
+    customKey?: string,
+  ): StreamViewEntry {
+    const key = customKey ?? `${slotId}:${stream.id}`;
     const partition = this.connectionPartition(slotId, stream.platform, stream.connectionId);
     this.opts.preparePartition(slotId, partition);
     const flags = this.getFlags();
@@ -1161,6 +1648,11 @@ export class StreamManager {
     wc.setBackgroundThrottling(flags.backgroundThrottling);
     wc.setAudioMuted(!this.unmutedStreams.has(key));
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('before-input-event', (_event, input) => {
+      if (input.type === 'mouseDown' || input.type === 'keyDown') {
+        this.lastViewInteractionAt.set(key, Date.now());
+      }
+    });
 
     const wcId = wc.id;
     const entry: StreamViewEntry = {
@@ -1288,18 +1780,27 @@ export class StreamManager {
           `Player de live travou (${reason}); reabrindo em ${Math.round(delay / 1000)}s`,
         );
       }
-      if (this.opts.isSlotRunning(slotId) && !this.opts.hostWin.isDestroyed()) {
-        const timer = setTimeout(() => {
-          this.pendingStartTimers.delete(key);
-          if (!this.opts.hostWin.isDestroyed() && this.opts.isSlotRunning(slotId)) {
-            this.syncSlot(slotId);
-          }
-        }, delay);
-        this.pendingStartTimers.set(key, timer);
+      if (
+        (entry.slotId && this.opts.isSlotRunning(slotId)) ||
+        (!entry.slotId && this.opts.getConnections?.().some((c) => c.id === entry.connectionId && c.enabled))
+      ) {
+        if (!this.opts.hostWin.isDestroyed()) {
+          const timer = setTimeout(() => {
+            this.pendingStartTimers.delete(key);
+            if (this.opts.hostWin.isDestroyed()) return;
+            if (entry.slotId) {
+              if (this.opts.isSlotRunning(slotId)) this.syncSlot(slotId);
+            } else {
+              this.syncConnections();
+            }
+          }, delay);
+          this.pendingStartTimers.set(key, timer);
+        }
       }
     });
 
     this.views.set(key, entry);
+    this.ensureAuxiliaryTimers();
     this.attachToHiddenHost(entry);
     this.opts.onChange();
 
@@ -1352,6 +1853,10 @@ export class StreamManager {
       this.activeHubKey = null;
     }
     this.views.delete(key);
+    this.lastViewInteractionAt.delete(key);
+    if (entry.connectionId && ![...this.views.values()].some((v) => v.connectionId === entry.connectionId))
+      this.connectionPoints.delete(entry.connectionId);
+    this.ensureAuxiliaryTimers();
     if (this.viewByWcId.get(entry.wcId) === entry) {
       this.viewByWcId.delete(entry.wcId);
     }
@@ -1427,7 +1932,15 @@ export class StreamManager {
     const seq = ++this.syncCounter;
     this.syncSeq.set(key, seq);
 
-    if (!stream.enabled || !this.opts.isSlotRunning(slotId) || this.crashPaused.has(key)) {
+    const managedByConnection = Boolean(
+      stream.connectionId && this.opts.getConnections?.().some((c) => c.id === stream.connectionId),
+    );
+    if (
+      managedByConnection ||
+      !stream.enabled ||
+      !this.opts.isSlotRunning(slotId) ||
+      this.crashPaused.has(key)
+    ) {
       this.close(key);
       return;
     }
@@ -1532,6 +2045,98 @@ export class StreamManager {
       void this.refreshAuth(slotId, current.connectionId, current.platform);
     });
     this.drainStarts();
+  }
+
+  private async syncOneConnection(connection: StreamConnection): Promise<void> {
+    const key = `conn:${connection.id}`;
+    const seq = ++this.syncCounter;
+    this.syncSeq.set(key, seq);
+
+    if (!connection.enabled || this.crashPaused.has(key)) {
+      this.close(key);
+      return;
+    }
+
+    const existingBefore = this.views.get(key);
+    const url = await this.resolveConnectionUrl(connection, existingBefore?.targetUrl);
+    if (this.syncSeq.get(key) !== seq) return;
+    if (this.opts.hostWin.isDestroyed() || !url) {
+      this.close(key);
+      return;
+    }
+
+    const latest = this.opts.getConnections?.().find((c) => c.id === connection.id);
+    if (!latest?.enabled) {
+      this.close(key);
+      return;
+    }
+
+    const existing = this.views.get(key);
+    if (existing && !existing.view.webContents.isDestroyed()) {
+      const shouldRetryFailed = existing.failed && Date.now() - existing.failedAt >= STREAM_FAILED_RETRY_MS;
+      if (existing.targetUrl !== url || existing.navigationUrl !== url || shouldRetryFailed) {
+        existing.targetUrl = url;
+        existing.navigationUrl = url;
+        existing.playback = undefined;
+        existing.videoHeight = undefined;
+        existing.failed = false;
+        existing.failedAt = 0;
+        existing.loading = true;
+        void existing.view.webContents.loadURL(url).catch(() => {});
+      }
+      return;
+    }
+
+    const syntheticStream: SlotStream = {
+      id: connection.id,
+      platform: connection.platform,
+      url,
+      enabled: true,
+      connectionId: connection.id,
+    };
+    this.startQueue.set(key, () => {
+      const current = this.opts.getConnections?.().find((c) => c.id === connection.id);
+      if (
+        this.syncSeq.get(key) !== seq ||
+        this.crashPaused.has(key) ||
+        this.opts.hostWin.isDestroyed() ||
+        !current?.enabled
+      ) {
+        return;
+      }
+      this.nextStartAt = Date.now() + STREAM_STAGGER_MS;
+      this.createStreamView('', syntheticStream, url, key);
+      this.opts.onLog?.(
+        'start',
+        current.name,
+        `Live ${current.platform === 'twitch' ? 'Twitch' : 'Kick'} iniciada (${this.extractChannelLabel(current.platform, url) ?? url})`,
+      );
+      void this.refreshAuth('', current.id, current.platform);
+    });
+    this.drainStarts();
+  }
+
+  syncConnections(): void {
+    const connections = this.opts.getConnections?.() ?? [];
+    const desiredKeys = new Set(connections.map((c) => `conn:${c.id}`));
+    for (const key of [...this.unmutedStreams]) {
+      if (key.startsWith('conn:') && !desiredKeys.has(key)) this.unmutedStreams.delete(key);
+    }
+    for (const key of [...this.pendingStartTimers.keys(), ...this.startQueue.keys()]) {
+      if (key.startsWith('conn:') && !desiredKeys.has(key)) this.clearPendingStart(key);
+    }
+    for (const key of [...this.views.keys()]) {
+      if (key.startsWith('conn:') && !desiredKeys.has(key)) this.close(key);
+    }
+    for (const connection of connections) {
+      const key = `conn:${connection.id}`;
+      if (this.crashPaused.has(key)) {
+        this.clearPendingStart(key);
+        continue;
+      }
+      if (this.pendingStartTimers.has(key)) continue;
+      void this.syncOneConnection(connection);
+    }
   }
 
   syncSlot(slotId: string): void {
@@ -1809,10 +2414,13 @@ export class StreamManager {
     selection: StreamHubSelection | null,
     rect: HubRect | null,
   ): void {
+    const resolvedSlotId = slotId || (selection?.kind === 'login' && selection.connectionId ? '__hub__' : '');
+    const needsSlotId =
+      selection?.kind === 'stream' || (selection?.kind === 'login' && !selection.connectionId);
     if (
       !hubWin ||
       hubWin.isDestroyed() ||
-      !slotId ||
+      (needsSlotId && !resolvedSlotId) ||
       !selection ||
       !rect ||
       rect.width < 2 ||
@@ -1824,8 +2432,10 @@ export class StreamManager {
 
     const nextKey =
       selection.kind === 'login'
-        ? `${slotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
-        : this.playerKey(slotId, selection.streamId);
+        ? `${resolvedSlotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
+        : selection.kind === 'connection'
+          ? `conn:${selection.connectionId}`
+          : this.playerKey(resolvedSlotId, selection.streamId);
     const nextIsLogin = selection.kind === 'login';
     const bounds = {
       x: Math.round(rect.x),
@@ -1857,7 +2467,11 @@ export class StreamManager {
     this.activeHubBoundsKey = nextBoundsKey;
 
     if (selection.kind === 'login') {
-      const loginEntry = this.getOrCreateLoginView(slotId, selection.platform, selection.connectionId);
+      const loginEntry = this.getOrCreateLoginView(
+        resolvedSlotId,
+        selection.platform,
+        selection.connectionId,
+      );
       this.detachViewFromParents(loginEntry.view);
       hubWin.contentView.addChildView(loginEntry.view);
       loginEntry.view.setBounds(bounds);
@@ -1880,11 +2494,14 @@ export class StreamManager {
   }
 
   controlHubView(slotId: string, selection: StreamHubSelection, action: StreamHubControlAction): void {
+    const resolvedSlotId = slotId || (selection.kind === 'login' && selection.connectionId ? '__hub__' : '');
     const key =
       selection.kind === 'login'
-        ? `${slotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
-        : this.playerKey(slotId, selection.streamId);
-    const streamEntry = selection.kind === 'stream' ? this.views.get(key) : undefined;
+        ? `${resolvedSlotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
+        : selection.kind === 'connection'
+          ? `conn:${selection.connectionId}`
+          : this.playerKey(resolvedSlotId, selection.streamId);
+    const streamEntry = selection.kind !== 'login' ? this.views.get(key) : undefined;
     const view = selection.kind === 'login' ? this.loginViews.get(key)?.view : streamEntry?.view;
     const wc = view?.webContents;
     if (!view || !wc || wc.isDestroyed()) return;

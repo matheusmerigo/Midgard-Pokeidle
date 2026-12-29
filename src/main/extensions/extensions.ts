@@ -198,6 +198,7 @@ function runExtractionWorker(crxPath: string, stageDir: string, expectedExtId: s
 
 type InstalledExtension = { id: string; name: string; path: string };
 const installations = new Map<string, Promise<InstalledExtension>>();
+const extensionLocks = new Map<string, Promise<unknown>>();
 const swappingPaths = new Set<string>();
 const WEBSTORE_DIR_RE = /^[a-p]{32}$/;
 
@@ -266,10 +267,16 @@ export async function installChromeWebStoreExtension(
   const targetDir = path.resolve(extensionsRootDir, extId);
   const pending = installations.get(targetDir);
   if (pending) return pending;
-  const task = installExtension(extId, targetDir, preferredName).finally(() =>
-    installations.delete(targetDir),
-  );
+  const prevLock = extensionLocks.get(targetDir);
+  const task = (async () => {
+    if (prevLock) await prevLock.catch(() => {});
+    return installExtension(extId, targetDir, preferredName);
+  })().finally(() => {
+    installations.delete(targetDir);
+    if (extensionLocks.get(targetDir) === task) extensionLocks.delete(targetDir);
+  });
   installations.set(targetDir, task);
+  extensionLocks.set(targetDir, task);
   return task;
 }
 
@@ -296,62 +303,68 @@ export async function updateChromeWebStoreExtension(
   const extId = managedWebStoreId(extensionPath, extensionsRootDir);
   if (!extId) throw new Error('A atualização só está disponível para extensões instaladas pela loja.');
   const currentPath = path.resolve(extensionPath);
-  await recoverWebStoreExtensionPath(currentPath, extensionsRootDir);
-  if (!(await fs.promises.lstat(currentPath)).isDirectory()) throw new Error('Pasta da extensão inválida.');
-  const currentVersion = installedVersion(currentPath);
-  const backupDir = path.join(extensionsRootDir, `.backup-${extId}`);
   const lockKey = path.resolve(extensionsRootDir, extId);
-  const pending = installations.get(lockKey);
-  if (pending) await pending;
+  const prevLock = extensionLocks.get(lockKey);
+  const task = (async (): Promise<InstalledExtension & { updated: boolean; version: string }> => {
+    if (prevLock) await prevLock.catch(() => {});
+    await recoverWebStoreExtensionPath(currentPath, extensionsRootDir);
+    if (!(await fs.promises.lstat(currentPath)).isDirectory()) throw new Error('Pasta da extensão inválida.');
+    const currentVersion = installedVersion(currentPath);
+    const backupDir = path.join(extensionsRootDir, `.backup-${extId}`);
 
-  const chromeVersion = process.versions.chrome || '130.0.0.0';
-  const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
-  const temp = await fs.promises.mkdtemp(path.join(extensionsRootDir, `.tmp-${extId}-`));
-  const stageDir = path.join(temp, 'unpacked');
-  try {
-    await downloadCrxToFile(crxUrl, path.join(temp, 'download.crx'));
-    await runExtractionWorker(path.join(temp, 'download.crx'), stageDir, extId);
-    const version = installedVersion(stageDir);
-    if (compareExtensionVersions(version, currentVersion) <= 0) {
+    const chromeVersion = process.versions.chrome || '130.0.0.0';
+    const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
+    const temp = await fs.promises.mkdtemp(path.join(extensionsRootDir, `.tmp-${extId}-`));
+    const stageDir = path.join(temp, 'unpacked');
+    try {
+      await downloadCrxToFile(crxUrl, path.join(temp, 'download.crx'));
+      await runExtractionWorker(path.join(temp, 'download.crx'), stageDir, extId);
+      const version = installedVersion(stageDir);
+      if (compareExtensionVersions(version, currentVersion) <= 0) {
+        return {
+          id: extId,
+          name: readManifestName(currentPath, extId),
+          path: currentPath,
+          version: currentVersion,
+          updated: false,
+        };
+      }
+      if (fs.existsSync(backupDir)) {
+        await fs.promises.rm(backupDir, { recursive: true, force: true });
+      }
+      swappingPaths.add(currentPath);
+      try {
+        await hooks.unload();
+        await fs.promises.rename(currentPath, backupDir);
+        await fs.promises.rename(stageDir, currentPath);
+        await hooks.load();
+        await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(console.error);
+      } catch (error) {
+        await hooks.unload();
+        if (fs.existsSync(backupDir)) {
+          if (fs.existsSync(currentPath)) await fs.promises.rename(currentPath, stageDir);
+          await fs.promises.rename(backupDir, currentPath);
+        }
+        await hooks.load();
+        throw error;
+      } finally {
+        swappingPaths.delete(currentPath);
+      }
       return {
         id: extId,
         name: readManifestName(currentPath, extId),
         path: currentPath,
-        version: currentVersion,
-        updated: false,
+        version,
+        updated: true,
       };
-    }
-    if (fs.existsSync(backupDir)) {
-      await fs.promises.rm(backupDir, { recursive: true, force: true });
-    }
-    swappingPaths.add(currentPath);
-    try {
-      await hooks.unload();
-      await fs.promises.rename(currentPath, backupDir);
-      await fs.promises.rename(stageDir, currentPath);
-      await hooks.load();
-      await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(console.error);
-    } catch (error) {
-      await hooks.unload();
-      if (fs.existsSync(backupDir)) {
-        if (fs.existsSync(currentPath)) await fs.promises.rename(currentPath, stageDir);
-        await fs.promises.rename(backupDir, currentPath);
-      }
-      await hooks.load();
-      throw error;
     } finally {
-      swappingPaths.delete(currentPath);
+      await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 3 }).catch(console.error);
     }
-    return {
-      id: extId,
-      name: readManifestName(currentPath, extId),
-      path: currentPath,
-      version,
-      updated: true,
-    };
-  } finally {
-    await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 3 }).catch(console.error);
-  }
+  })().finally(() => {
+    if (extensionLocks.get(lockKey) === task) extensionLocks.delete(lockKey);
+  });
+  extensionLocks.set(lockKey, task);
+  return task;
 }
 
 async function installExtension(

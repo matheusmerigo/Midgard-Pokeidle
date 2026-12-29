@@ -50,11 +50,11 @@ function ResourceItemRow({
   return (
     <div
       title={item.path}
-      className="flex items-center justify-between gap-2.5 rounded-md bg-[#141414] border border-white/[0.06] px-2.5 py-2"
+      className="flex items-center justify-between gap-2 rounded-md bg-[#0E0E0E] border border-white/[0.05] p-2"
     >
       <div className="flex items-center gap-2.5 min-w-0">
         {kind === 'extension' && (
-          <div className="w-8 h-8 rounded-md bg-[#1A1A1A] border border-white/[0.08] flex items-center justify-center shrink-0 overflow-hidden">
+          <div className="w-8 h-8 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0 overflow-hidden">
             {meta?.icon ? (
               <img src={meta.icon} alt={displayName} className="w-6 h-6 object-contain" />
             ) : (
@@ -328,11 +328,11 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm }: ExtensionsMo
   };
 
   return (
-    <div className="h-full w-full overflow-hidden rounded-md bg-[#101010] border border-white/[0.06] p-2">
+    <div className="h-full w-full overflow-hidden rounded-md bg-[#070707] border border-white/[0.05] p-2">
       <div className="h-full w-full">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 h-full min-h-0">
-          <section className="min-h-0 overflow-y-auto flex flex-col gap-2">
-            <div className="flex-1 min-h-0 rounded-md border border-white/[0.06] bg-[#141414] p-3.5 space-y-2.5">
+        <div className="flex flex-col lg:flex-row gap-2 h-full min-h-0">
+          <section className="w-full lg:w-72 shrink-0 min-h-0 overflow-y-auto flex flex-col gap-2">
+            <div className="flex-1 min-h-0 rounded-md border border-white/[0.05] bg-[#0E0E0E] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400">
                   <Icon icon="solar:widget-plus-bold-duotone" className="w-3.5 h-3.5" />
@@ -385,7 +385,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm }: ExtensionsMo
                 </div>
               )}
             </div>
-            <div className="flex-1 min-h-0 rounded-md border border-white/[0.06] bg-[#141414] p-3.5 space-y-2.5">
+            <div className="flex-1 min-h-0 rounded-md border border-white/[0.05] bg-[#0E0E0E] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-400">
                   <Icon icon="solar:code-square-bold-duotone" className="w-3.5 h-3.5" />
@@ -433,7 +433,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm }: ExtensionsMo
             </div>
           </section>
 
-          <section className="rounded-md border border-white/[0.06] bg-[#141414] p-3.5 space-y-3 overflow-y-auto">
+          <section className="flex-1 min-w-0 rounded-md border border-white/[0.05] bg-[#0E0E0E] p-3.5 space-y-2.5 overflow-y-auto">
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -446,17 +446,17 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm }: ExtensionsMo
                   }
                 }}
                 placeholder="Nome, link ou ID da extensão"
-                className="min-w-0 flex-1 rounded-md bg-[#0A0A0A] border border-white/[0.08] px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
+                className="min-w-0 flex-1 rounded-md bg-[#070707] border border-white/[0.07] px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
               />
               <button
                 type="button"
                 onClick={() => void handleSearch()}
-                disabled={searching || !query.trim()}
+                disabled={searching}
                 className="mg-btn-icon"
                 aria-label="Buscar"
               >
                 <Icon
-                  icon={searching ? 'solar:refresh-bold-duotone' : 'solar:magnifer-bold-duotone'}
+                  icon={searching ? 'solar:refresh-bold-duotone' : 'solar:telescope-bold-duotone'}
                   className={`w-[18px] h-[18px] text-sky-400 ${searching ? 'animate-spin' : ''}`}
                 />
               </button>
@@ -465,7 +465,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm }: ExtensionsMo
               <p className="text-xs text-white/40">Nenhuma extensão encontrada.</p>
             )}
             {!query.trim() && (
-              <div className="-mt-1.5 flex min-h-[52px] items-center gap-2.5 rounded-md border border-amber-400/15 bg-amber-400/[0.035] px-2.5 py-2">
+              <div className="flex items-center gap-2 rounded-md border border-amber-400/15 bg-amber-400/[0.035] p-2">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-amber-400/15 bg-[#19170D]">
                   {huntIcon ? (
                     <img src={huntIcon} alt="" className="h-6 w-6 object-contain" />
@@ -500,7 +500,7 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm }: ExtensionsMo
               </div>
             )}
             {searchResults.length > 0 && (
-              <div className="rounded-md bg-[#0A0A0A] border border-white/[0.06] p-3 space-y-2">
+              <div className="rounded-md bg-[#070707] border border-white/[0.05] p-3 space-y-2">
                 <div className="space-y-2">
                   {searchResults.map((item) => {
                     const alreadyAdded = extensions.some((ext) => {
@@ -511,13 +511,13 @@ export function ExtensionsModal({ slot, onSave, onRequestConfirm }: ExtensionsMo
                     return (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-3 rounded-md bg-[#0A0A0A] border border-white/[0.06] px-3 py-2.5"
+                        className="flex items-center justify-between gap-2 rounded-md bg-[#070707] border border-white/[0.05] p-2"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           {item.iconUrl ? (
                             <img src={item.iconUrl} alt="" className="w-8 h-8 rounded-md shrink-0" />
                           ) : (
-                            <span className="w-8 h-8 rounded-md bg-[#1A1A1A] flex items-center justify-center">
+                            <span className="w-8 h-8 rounded-md bg-[#141414] flex items-center justify-center">
                               <Icon
                                 icon="solar:widget-plus-bold-duotone"
                                 className="w-4 h-4 text-amber-400"

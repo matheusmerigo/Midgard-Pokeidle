@@ -11,14 +11,17 @@ import {
   session,
   type WebContents,
   WebContentsView,
+  webFrameMain,
 } from 'electron';
 import { isGameReadyForEco, isPokeIdleUrl, normalizeGameReadiness } from '../../shared/gameReadiness';
+import { OFFICIAL_STREAMS_WS_TAP } from '../../shared/gameStreamTap';
 import type {
   ActivityLogItem,
   ConnectionAuthStatus,
   EcoSnapshotChanges,
   EcoSnapshotFrame,
   LayoutRect,
+  OfficialStreamChannel,
   Settings,
   Slot,
   SlotGameReadiness,
@@ -28,6 +31,7 @@ import type {
   StreamConnection,
   StreamHubControlAction,
   StreamHubSelection,
+  StreamItemStatus,
   StreamPlatform,
   ViewMode,
 } from '../../shared/types';
@@ -261,6 +265,7 @@ interface SlotsOptions {
   win: BrowserWindow;
   userDataDir?: string;
   getSlot: (id: string) => Slot | null;
+  getConnections?: () => StreamConnection[];
   getSettings: () => Settings;
   getViewMode: () => ViewMode;
   isMuted: (slot: Slot) => boolean;
@@ -325,6 +330,7 @@ export class Slots {
     this.streams = new StreamManager({
       hostWin: this.win,
       getSlot: this.getSlot,
+      getConnections: opts.getConnections,
       getSettings: this.getSettings,
       isSlotRunning: (id) => this.runtimes.has(id),
       getRunningIds: () => [...this.runtimes.keys()],
@@ -351,6 +357,34 @@ export class Slots {
 
   getStreamStatus(allSlots: Slot[]): Record<string, SlotStreamStatus> {
     return this.streams.getStatusSnapshot(allSlots);
+  }
+
+  getConnectionStatusSnapshot(connections: StreamConnection[]): Record<string, StreamItemStatus> {
+    return this.streams.getConnectionStatusSnapshot(connections);
+  }
+
+  getOfficialStreams(): { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] } {
+    return this.streams.getOfficialStreams();
+  }
+
+  getGameBonus() {
+    return this.streams.getGameBonus();
+  }
+
+  getConnectionPointsSnapshot() {
+    return this.streams.getConnectionPointsSnapshot();
+  }
+
+  handleOfficialStreams(sender: WebContents, data: unknown): void {
+    const url = typeof sender.getURL === 'function' ? sender.getURL() : '';
+    if (!this.findSlotIdByWebContents(sender) || !isPokeIdleUrl(url)) return;
+    this.streams.updateOfficialStreams(data);
+  }
+
+  handleGameBonus(sender: WebContents, data: unknown): void {
+    const url = typeof sender.getURL === 'function' ? sender.getURL() : '';
+    if (!this.findSlotIdByWebContents(sender) || !isPokeIdleUrl(url)) return;
+    this.streams.updateGameBonus(data);
   }
 
   getConnectionAuthSnapshot(connections: StreamConnection[]): Record<string, ConnectionAuthStatus> {
@@ -581,6 +615,17 @@ export class Slots {
     this.preparedPartitions.add(partition);
 
     const ses = session.fromPartition(partition);
+    if (
+      slotId &&
+      typeof ses.registerPreloadScript === 'function' &&
+      !ses.getPreloadScripts?.().some((script) => script.id === 'midgard-game-frame')
+    ) {
+      ses.registerPreloadScript({
+        id: 'midgard-game-frame',
+        type: 'frame',
+        filePath: path.resolve(__dirname, '../preload/game.js'),
+      });
+    }
     const getSlotOrigin = (): string => {
       const slot = this.getSlot(slotId);
       if (!slot) return '';
@@ -909,6 +954,13 @@ export class Slots {
       if (this.runtimes.get(id) === rt && !wc.isDestroyed()) this.applyZoom(id);
     };
     wc.on('did-navigate', syncZoom);
+    wc.on('did-frame-navigate', (_event, url, _httpCode, _statusText, isMainFrame, processId, routingId) => {
+      if (this.runtimes.get(id) !== rt || wc.isDestroyed()) return;
+      if (!isMainFrame && isPokeIdleUrl(url)) {
+        const frame = webFrameMain.fromId(processId, routingId);
+        if (frame) void frame.executeJavaScript(OFFICIAL_STREAMS_WS_TAP).catch(() => {});
+      }
+    });
     wc.on('dom-ready', () => {
       if (this.runtimes.get(id) !== rt || wc.isDestroyed()) return;
       this.applyZoom(id);
@@ -1294,7 +1346,7 @@ export class Slots {
         return;
       }
       this.setPhase(id, rt, 'reloading');
-      wc.reload();
+      wc.reloadIgnoringCache();
       if (slot) this.onLog('reload', slot.name, reason);
     }
   }
@@ -1761,7 +1813,7 @@ export class Slots {
       !rt.loading &&
       Boolean(this.liveWc(rt));
     const wc = this.liveWc(rt);
-    if (!wc) return;
+    if (!wc || !current()) return;
 
     rt.ecoState = 'restoring';
     rt.visible = true;

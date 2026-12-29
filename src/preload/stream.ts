@@ -215,7 +215,7 @@ function tickStreamHelpers(): void {
     if (reloadBtn && tryReloadErroredPlayer()) return;
 
     const chest = document.querySelector<HTMLButtonElement>(
-      'button[aria-label*="Claim Bonus" i], button[aria-label*="Resgatar" i], .claimable-bonus__icon',
+      'button[aria-label*="Claim Bonus" i], button[aria-label="Resgatar bônus" i], .claimable-bonus__icon',
     );
     if (chest) {
       const btn = chest.closest('button') ?? chest;
