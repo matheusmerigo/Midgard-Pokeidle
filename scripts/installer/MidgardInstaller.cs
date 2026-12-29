@@ -171,7 +171,6 @@ namespace MidgardInstaller
         private readonly Border _donePanel;
 
         private readonly TextBlock _dirText;
-        private readonly TextBlock _progressStatus;
         private readonly Border _progressFill;
         private readonly TextBlock _doneTitle;
         private readonly TextBlock _doneSubtitle;
@@ -386,27 +385,24 @@ namespace MidgardInstaller
             var progressStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             progressStack.Children.Add(new TextBlock
             {
-                Text = "Instalando o Midgard...",
+                Text = "Instalando Midgard...",
                 Foreground = Brushes.White,
                 FontSize = 17,
-                FontWeight = FontWeights.SemiBold
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 18)
             });
-            _progressStatus = new TextBlock
-            {
-                Text = "Extraindo arquivos e configurando atalhos...",
-                Foreground = BrushFromHex("#A1A1AA"),
-                FontSize = 12.5,
-                Margin = new Thickness(0, 6, 0, 18)
-            };
-            progressStack.Children.Add(_progressStatus);
 
             var track = new Border
             {
                 Background = BrushFromHex("#070707"),
-                BorderBrush = BrushFromHex("#1F1F1F"),
+                BorderBrush = BrushFromHex("#202020"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(5),
                 Height = 10,
+                Width = 420,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 ClipToBounds = true
             };
             _progressFill = new Border
@@ -429,7 +425,9 @@ namespace MidgardInstaller
                 Text = "Midgard instalado com sucesso",
                 Foreground = Brushes.White,
                 FontSize = 18,
-                FontWeight = FontWeights.SemiBold
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center
             };
             _doneSubtitle = new TextBlock
             {
@@ -437,7 +435,9 @@ namespace MidgardInstaller
                 Foreground = BrushFromHex("#A1A1AA"),
                 FontSize = 12.5,
                 Margin = new Thickness(0, 6, 0, 0),
-                TextWrapping = TextWrapping.Wrap
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center
             };
             doneStack.Children.Add(_doneTitle);
             doneStack.Children.Add(_doneSubtitle);
@@ -592,7 +592,7 @@ namespace MidgardInstaller
             var anim = new DoubleAnimation
             {
                 From = 40,
-                To = 440,
+                To = 420,
                 Duration = TimeSpan.FromSeconds(_preview ? 2.2 : 12),
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
             };
