@@ -1,3 +1,5 @@
+<img src="https://capsule-render.vercel.app/api?type=waving&height=110&section=header&color=0:070707,50:18181b,100:070707" width="100%" alt="Midgard Banner" />
+
 <div align="center">
 
 <img src="./.github/assets/avatar.png" width="88" height="88" alt="Midgard" />
@@ -91,3 +93,5 @@ Consulte o histórico completo de mudanças em [CHANGELOG.md](./CHANGELOG.md).
 Distribuído sob a licença [MIT](./LICENSE) · [Abrir Issue](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)
 
 </div>
+
+<img src="https://capsule-render.vercel.app/api?type=waving&height=80&section=footer&color=0:070707,50:18181b,100:070707" width="100%" alt="Midgard Footer" />
