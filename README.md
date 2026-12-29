@@ -1,42 +1,57 @@
+<div align="center">
+
+<img src="./.github/assets/avatar.png" width="88" height="88" alt="Midgard · PokeIdle" />
+
 # Midgard · PokeIdle
 
-Hub desktop multi-conta para **PokeIdle** com foco em baixo consumo de CPU/GPU, sessões isoladas e integração nativa com Twitch e Kick.
+Hub desktop multi-conta para **PokeIdle** com baixo consumo de CPU/GPU, sessões isoladas e integração nativa com **Twitch** e **Kick**.
 
-> **Versão atual:** `v0.2.0` · Veja todas as novidades em [CHANGELOG.md](./CHANGELOG.md)
+[![Versão](https://img.shields.io/badge/versão-v0.2.0-10b981?style=flat-square)](./CHANGELOG.md)
+[![Plataforma](https://img.shields.io/badge/plataforma-Windows%20x64-0ea5e9?style=flat-square)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest)
+[![Licença](https://img.shields.io/badge/licença-MIT-neutral?style=flat-square)](./LICENSE)
+
+[Download](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) · [Changelog](./CHANGELOG.md) · [Suporte](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)
+
+</div>
 
 ---
 
 ## Download
 
-| Plataforma | Pacote | Download |
+| Plataforma | Pacote | Link |
 | --- | --- | --- |
-| Windows x64 | Instalador (`.exe`) | [Última Release](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) |
+| Windows x64 | Instalador (`.exe`) | [Baixar última release](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) |
+
+> [!NOTE]
+> Se o **Windows SmartScreen** exibir aviso na primeira execução (executável sem certificado pago), clique em **Mais informações** → **Executar assim mesmo** e confira o hash `SHA-256` na página da release.
 
 ---
 
 ## Recursos
 
-- **Sessões Isoladas por Conta** — cookies, logins, extensões e configurações independentes em cada janela.
-- **Modo Eco Inteligente** — limita quadros em segundo plano (30 FPS visível / 15 FPS oculto), congela a renderização com snapshots automáticos após inatividade e mantém o jogo rodando sem travar o servidor.
-- **Conexões & Stream Hub (Twitch / Kick)** — gerencie contas separadas por plataforma, reordene por arrastar e soltar e escolha entre canais **Recomendados** ou **Salvos**.
-- **Renovação Automática de Bônus** — lê o saldo de pontos e resgata automaticamente **+15% XP**, **Captura** e **Shiny Boost** quando expiram no jogo, respeitando uma reserva mínima configurável e fechando a gaveta do baú da Kick quando necessário.
-- **Workspace em Grade ou Foco** — organize múltiplas contas com zoom independente, grupos e controle rápido pela bandeja do sistema.
-- **Estabilidade & Memória** — Memory Guard, reconexão automática e limpeza de cache preservando seus logins.
+| Recurso | Descrição |
+| --- | --- |
+| **Sessões Isoladas** | Cookies, logins, extensões e configurações independentes por conta. |
+| **Modo Eco** | Limita FPS em segundo plano (`30 FPS` visível / `15 FPS` oculto) com snapshots automáticos sem pausar o jogo. |
+| **Stream Hub** | Conexões Twitch e Kick separadas, reordenação por arrastar e soltar e modos **Recomendados** / **Salvos**. |
+| **Bônus Automático** | Lê saldo e resgata **+15% XP**, **Captura** e **Shiny Boost** respeitando reserva mínima e fechando a gaveta da Kick. |
+| **Workspace** | Layout em Grade ou Foco com zoom independente, grupos e menu rápido na bandeja. |
+| **Estabilidade** | Memory Guard, reconexão automática e limpeza de cache preservando seus logins. |
+
+<details>
+<summary><strong>Novidades da v0.2.0</strong></summary>
+
+- Renovação automática de bônus (Twitch e Kick) com reserva mínima configurável e ícones oficiais do PokeIdle.
+- Novo painel de Conexões com Twitch/Kick separados, drag-and-drop e listas **Recomendados** / **Salvos**.
+- Tema escuro refinado, degradê sutil de foco e transições leves.
+- Correções de estabilidade no ciclo de vida, Modo Eco e isolamento de sessões.
+
+</details>
 
 ---
 
-## Segurança
+<div align="center">
 
-Caso o Windows SmartScreen exiba aviso na primeira execução (executável sem certificado pago), clique em **Mais informações** → **Executar assim mesmo** e confira o hash `SHA-256` publicado na página da release.
+Distribuído sob a licença [MIT](./LICENSE) · [Reportar bug ou sugestão](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)
 
----
-
-## Suporte
-
-Encontrou algum bug ou tem uma sugestão? Abra uma issue em [Issues](https://github.com/matheusmerigo/Midgard-Pokeidle/issues).
-
----
-
-## Licença
-
-Distribuído sob a licença [MIT](./LICENSE).
+</div>
