@@ -1,6 +1,6 @@
 {
-  "name": "midgard",
-  "productName": "Midgard",
+  "name": "pokeidle-hub",
+  "productName": "PokeIdle Hub",
   "version": "0.2.0",
   "description": "Multi-account economical idle game hub for Windows, macOS, and Linux",
   "main": "dist-electron/main/main.js",
@@ -24,8 +24,8 @@
     "dist": "npm run typecheck && npm test && npm run build && npm run build:bytecode && electron-builder --publish never && node scripts/build-installer.mjs"
   },
   "build": {
-    "appId": "com.midgard.multiidle",
-    "productName": "Midgard",
+    "appId": "com.pokeidle.hub",
+    "productName": "PokeIdle Hub",
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
@@ -40,7 +40,7 @@
       {
         "provider": "github",
         "owner": "matheusmerigo",
-        "repo": "Midgard-Pokeidle"
+        "repo": "pokeidle-hub"
       }
     ],
     "win": {
@@ -59,7 +59,7 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Midgard",
+      "shortcutName": "PokeIdle Hub",
       "installerLanguages": [
         "pt_BR"
       ],
