@@ -206,8 +206,7 @@ if (
 
 if (shouldInit && (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle.io'))) {
   let lastOfficialStreamsPayload = '';
-  let lastGameBonusPayload = '';
-  let lastBonusSentAt = 0;
+  const lastBonuses = new WeakMap<Window, { payload: string; sentAt: number }>();
   window.addEventListener('message', (event) => {
     if (event.origin !== window.location.origin) return;
     const msg = event.data as { __midgardOfficialStreams?: unknown; __midgardGameBonus?: unknown } | null;
@@ -220,11 +219,29 @@ if (shouldInit && (location.hostname === 'pokeidle.io' || location.hostname.ends
       }
     }
     if (msg.__midgardGameBonus && typeof msg.__midgardGameBonus === 'object') {
-      const serialized = JSON.stringify(msg.__midgardGameBonus);
-      if (serialized && (serialized !== lastGameBonusPayload || Date.now() - lastBonusSentAt >= 30_000)) {
-        lastGameBonusPayload = serialized;
-        lastBonusSentAt = Date.now();
-        ipcRenderer.send('midgard:gameBonus', msg.__midgardGameBonus);
+      if (!isTopFrame || !event.source) return;
+      let source: Window = window;
+      let account = 0;
+      let occupied = 1;
+      if (location.pathname.replace(/\/$/, '') === '/multi') {
+        const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe')].filter((frame) => {
+          const url = URL.parse(frame.src, location.href);
+          return url?.origin === location.origin && url.pathname.replace(/\/$/, '') === '/app';
+        });
+        const frame = frames.find((item) => item.contentWindow === event.source);
+        if (!frame?.contentWindow) return;
+        source = frame.contentWindow;
+        const index = Number(URL.parse(frame.src, location.href)?.searchParams.get('conta'));
+        account = Number.isInteger(index) && index >= 1 && index <= 4 ? index : frames.indexOf(frame) + 1;
+        occupied = readGameReadiness()?.occupied ?? 0;
+        if (!occupied || occupied > 4 || account > 4) return;
+      } else if (event.source !== window) return;
+      const bonus = { ...msg.__midgardGameBonus, account, occupied };
+      const serialized = JSON.stringify(bonus);
+      const last = lastBonuses.get(source);
+      if (serialized !== last?.payload || Date.now() - last.sentAt >= 30_000) {
+        lastBonuses.set(source, { payload: serialized, sentAt: Date.now() });
+        ipcRenderer.send('midgard:gameBonus', bonus);
       }
     }
   });

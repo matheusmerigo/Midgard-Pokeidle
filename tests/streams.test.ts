@@ -3,14 +3,19 @@ import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { allowedPopup, streamOrigin } from '../src/main/runtime/origins';
-import { MetricsLogger, summarizeStreamMetricsLog } from '../src/main/storage/metricsLogger';
+import { MetricsLogger, processMemoryMB, summarizeStreamMetricsLog } from '../src/main/storage/metricsLogger';
 import { DEFAULT_STREAM_FLAGS } from '../src/shared/streamFlags';
 
 const electronMock = `
   import { EventEmitter } from 'node:events';
-  export const session = {};
-  export const app = { getPath: () => '' };
+  export const session = {}, dialog = {};
+  export const ipcMain = Object.assign(new EventEmitter(), {
+    handlers: new Map(),
+    handle(name, handler) { this.handlers.set(name, handler); }
+  });
+  export const app = { getPath: () => '', getVersion: () => 'test', isPackaged: true };
   export const nativeImage = {}, net = {}, powerMonitor = {}, utilityProcess = {}, webFrameMain = { fromId: () => null };
   export const screen = { getDisplayMatching: () => ({ scaleFactor: 1 }) };
   export class BrowserWindow {}
@@ -837,6 +842,37 @@ test('liveOnly flag skips offline channels, closes views on raid/offline, and ba
   assert.equal(probeCalls, beforeBackoffCalls + 1);
 });
 
+test('A queued connection follows channel changes before creating the player', async (t) => {
+  const { manager } = setup(t, []);
+  const connection = {
+    id: 'cid',
+    platform: 'kick' as const,
+    name: 'Kick',
+    enabled: true,
+    watchMode: 'fixed' as const,
+    channels: ['alpha'],
+  };
+  manager.opts.getConnections = () => [connection];
+  manager.nextStartAt = Date.now() + 5000;
+  manager.syncConnections();
+  await nextTurn();
+  assert.equal(manager.startQueue.size, 1);
+  connection.channels[0] = 'bravo';
+  manager.nextStartAt = 0;
+  clearTimeout(manager.startTimer);
+  manager.startTimer = null;
+  manager.drainStarts();
+  await nextTurn();
+  assert.equal(manager.views.get('conn:cid')?.targetUrl, 'https://kick.com/bravo');
+  assert.equal(manager.views.size, 1);
+});
+
+test('Memory Guard keeps private allocations visible after working set trimming', () => {
+  assert.equal(processMemoryMB({ workingSetSize: 128 * 1024, privateBytes: 1500 * 1024 }), 1500);
+  assert.equal(processMemoryMB({ workingSetSize: 128 * 1024, privateBytes: 0 }), 128);
+  assert.equal(processMemoryMB({ workingSetSize: 128 * 1024 }), 128);
+});
+
 test('MetricsLogger records streamViews, gameViews and GPU breakdown per active flag set', () => {
   const lines: string[] = [];
   const logger = new MetricsLogger('unused');
@@ -1059,4 +1095,112 @@ test('redemption skips visible players and reads unavailable rewards once per cy
   await manager.maybeAutoRedeemBonuses();
   assert.equal(reads, 1);
   manager.views.delete(entry.key);
+});
+
+test('Eco drops an old capture after timeout and runtime replacement', async (t) => {
+  const { slots, capture } = ecoHost(t);
+  const old = slots.runtimes.get('a');
+  const late = Promise.withResolvers();
+  capture.mock.mockImplementationOnce(() => late.promise);
+  const first = slots.captureViewImage('a', old);
+  t.mock.timers.tick(2100);
+  assert.equal(await first, false);
+  const next = { ...old };
+  slots.runtimes.set('a', next);
+  const second = slots.captureViewImage('a', next);
+  late.resolve(ecoImage(90));
+  assert.equal(await second, true);
+  assert.equal(capture.mock.callCount(), 2);
+  assert.equal(slots.snapshots.get('a').dataUrl, 'data:image/png;base64,tA==');
+});
+
+test('late channel checks cannot refill closed caches and rotation stays bounded', async (t) => {
+  const { manager } = setup(t, []);
+  const late = Promise.withResolvers();
+  manager.isChannelLive = () => late.promise;
+  const pending = manager.probeDirectChannelLive('kick', 'https://kick.com/demo');
+  manager.closeAll();
+  late.resolve('live');
+  await pending;
+  assert.equal(manager.directLiveCache.size, 0);
+  manager.isChannelLive = async () => 'offline';
+  for (let i = 0; i < 500; i++) {
+    await manager.probeDirectChannelLive('kick', `https://kick.com/a${i}`);
+    await manager.resolveChannelList('kick', [`a${i}`]);
+  }
+  assert.equal(manager.directLiveCache.size, 256);
+  assert.equal(manager.liveChannelCache.size, 256);
+});
+
+test('Multi waits for all accounts and preserves other active bonuses and Outland', (t) => {
+  const { manager } = setup(t, []);
+  const empty = { active: { xp: null, capture: null, shiny: null }, outland: false };
+  const until = Date.now() + 500000;
+  manager.updateGameBonus({ ...empty, account: 1, occupied: 2 }, 'a');
+  assert.equal(manager.getGameBonus().updatedAt, 0);
+  manager.updateGameBonus(empty, 'b');
+  assert.equal(manager.getGameBonus().updatedAt, 0);
+  manager.updateGameBonus(
+    { ...empty, account: 2, occupied: 2, active: { ...empty.active, xp: until }, outland: true },
+    'a',
+  );
+  manager.updateGameBonus({ ...empty, account: 1, occupied: 2 }, 'a');
+  assert.equal(manager.getGameBonus().active.xp, until);
+  assert.equal(manager.getGameBonus().outland, true);
+  manager.clearGameBonus('a');
+  assert.equal(manager.getGameBonus().active.xp, null);
+  manager.clearGameBonus('b');
+  assert.equal(manager.getGameBonus().updatedAt, 0);
+});
+
+test('IPC preserves running slots on failed import and releases the last connection on removal', async (t) => {
+  const { manager } = setup(t, []);
+  const { registerIpc } = await import('../src/main/ipc/registerIpc');
+  const { ipcMain, dialog } = await import('electron');
+  const connection = { id: 'cid', enabled: true, platform: 'kick', watchMode: 'fixed', channels: ['demo'] };
+  const config = { connections: [connection], slots: [] };
+  manager.opts.getConnections = () => config.connections;
+  const slots = createSlots();
+  slots.streams = manager;
+  const sender = { mainFrame: { url: pathToFileURL(`${globalThis.__dirname}/../../dist/index.html`).href } };
+  const store = {
+    get: () => config,
+    update: (fn) => fn(config),
+    validateBackup: () => config,
+    applyBackup: () => {
+      throw Error('save failed');
+    },
+  };
+  const beforeStop = t.mock.method(slots, 'stopAll');
+  registerIpc({
+    getSlots: () => slots,
+    getStore: () => store,
+    getMainWindow: () => ({ isDestroyed: () => false, webContents: sender }),
+    pushState() {},
+    clearAllPendingStarts() {},
+  });
+  const invoke = (name, ...args) =>
+    ipcMain.handlers.get(`midgard:${name}`)({ sender, senderFrame: sender.mainFrame }, ...args);
+  dialog.showOpenDialog = async () => ({ filePaths: ['package.json'] });
+  assert.equal((await invoke('importConfig')).error, 'save failed');
+  assert.equal(beforeStop.mock.callCount(), 0);
+  manager.crashPaused.add('conn:cid');
+  invoke('updateStreamConnection', 'cid', { enabled: false });
+  invoke('updateStreamConnection', 'cid', { enabled: true });
+  await nextTurn();
+  assert.ok(manager.views.has('conn:cid'));
+  const release = t.mock.fn();
+  session.fromPartition = () => ({
+    webRequest: { onBeforeRequest: release },
+    setPermissionRequestHandler() {},
+    setPermissionCheckHandler() {},
+    clearStorageData: async () => {},
+  });
+  slots.preparedPartitions.add('persist:midgard-stream-cid');
+  invoke('removeStreamConnection', 'cid');
+  assert.equal(release.mock.callCount(), 1);
+  assert.equal(manager.views.size, 0);
+  assert.equal(manager.checkTimer, null);
+  assert.equal(manager.pointsCheckTimer, null);
+  assert.equal(manager.cookieWatchers.has('persist:midgard-stream-cid'), false);
 });

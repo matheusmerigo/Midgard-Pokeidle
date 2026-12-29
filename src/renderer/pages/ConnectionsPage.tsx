@@ -255,7 +255,7 @@ export function ConnectionsPage({
       : false;
 
   useEffect(() => {
-    if (!snapshot || selection?.kind !== 'login') return;
+    if (selection?.kind !== 'login') return;
     const authenticated = selection.connectionId
       ? loginConnectionAuthenticated
       : selection.platform === 'google'
@@ -266,25 +266,18 @@ export function ConnectionsPage({
     if (!authenticated) return;
     const timer = setTimeout(() => setSelection(null), 600);
     return () => clearTimeout(timer);
-  }, [
-    googleLoggedIn,
-    kickLoggedIn,
-    loginConnectionAuthenticated,
-    selection,
-    setSelection,
-    snapshot,
-    twitchLoggedIn,
-  ]);
+  }, [googleLoggedIn, kickLoggedIn, loginConnectionAuthenticated, selection, setSelection, twitchLoggedIn]);
 
   const loginUsername =
     selection?.kind === 'login' && selection.connectionId
       ? snapshot?.connectionAuth[selection.connectionId]?.username
       : undefined;
 
+  const hasDefaultName = /^(Twitch|Kick) \d+$/.test(activeConnection?.name ?? '');
   useEffect(() => {
-    if (selection?.kind !== 'login' || !selection.connectionId || !loginUsername) return;
+    if (!hasDefaultName || selection?.kind !== 'login' || !selection.connectionId || !loginUsername) return;
     void hubBridge.renameStreamConnection(selection.connectionId, `@${loginUsername.replace(/^@/, '')}`);
-  }, [hubBridge, loginUsername, selection]);
+  }, [hasDefaultName, hubBridge, loginUsername, selection]);
 
   if (!snapshot) {
     return (

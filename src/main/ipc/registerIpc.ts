@@ -56,8 +56,8 @@ function validSelection(
 ): boolean {
   if (selection?.kind === 'login') {
     if (!['google', 'kick', 'twitch'].includes(selection.platform)) return false;
-    if (slot) return true;
-    return Boolean(selection.connectionId && connections.some((c) => c.id === selection.connectionId));
+    if (!selection.connectionId) return Boolean(slot);
+    return connections.some((c) => c.id === selection.connectionId && c.platform === selection.platform);
   }
   if (selection?.kind === 'connection') {
     return Boolean(selection.connectionId && connections.some((c) => c.id === selection.connectionId));
@@ -695,15 +695,18 @@ export function registerIpc(ctx: IpcContext): void {
       const affectedSlots = cfg.slots.filter((slot) =>
         slot.streams?.some((stream) => stream.connectionId === connectionId),
       );
-      ctx.getSlots()?.removeStreamConnection(connectionId);
       ctx.getStore().update((next) => {
         next.connections = (next.connections ?? []).filter((item) => item.id !== connectionId);
         for (const slot of next.slots) {
           for (const stream of slot.streams ?? []) {
-            if (stream.connectionId === connectionId) delete stream.connectionId;
+            if (stream.connectionId === connectionId) {
+              stream.enabled = false;
+              delete stream.connectionId;
+            }
           }
         }
       });
+      ctx.getSlots()?.removeStreamConnection(connectionId);
       for (const slot of affectedSlots) ctx.getSlots()?.syncStream(slot.id);
       void session
         .fromPartition(`persist:midgard-stream-${connectionId.replace(/[^a-zA-Z0-9_-]/g, '_')}`)
@@ -1114,6 +1117,7 @@ export function registerIpc(ctx: IpcContext): void {
       const prevSlotIds = store.get().slots.map((s) => s.id);
       const replacedSlots =
         typeof parsed === 'object' && parsed !== null && 'slots' in parsed && Array.isArray(parsed.slots);
+      const summary = store.applyBackup(validated);
       ctx.clearAllPendingStarts();
       slots.stopAll();
       for (const oldId of prevSlotIds) {
@@ -1123,8 +1127,7 @@ export function registerIpc(ctx: IpcContext): void {
           slots.clearSlotStreamAuth(oldId);
         }
       }
-      const summary = store.applyBackup(validated);
-      await slots.refreshConnectionsAuth(store.get().connections ?? []);
+      slots.refreshConnectionsAuth(store.get().connections ?? []);
       slots.syncAllStreams();
       ctx.syncCacheTrimTimer();
       ctx.syncAutoReloadTimer();

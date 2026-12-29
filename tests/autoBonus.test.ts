@@ -10,6 +10,7 @@ import {
   readChannelBalance,
   redeemChannelReward,
 } from '../src/main/runtime/autoBonus';
+import { OFFICIAL_STREAMS_WS_TAP } from '../src/shared/gameStreamTap';
 
 function reward(overrides: Partial<ChannelReward> = {}): ChannelReward {
   return {
@@ -104,4 +105,24 @@ test('redemption rechecks authorization before confirming and propagates missing
   const changed = await redeemChannelReward(wc, 'kick', 'Boost XP', 300, () => true, 1100);
   assert.equal(changed.reason, 'balance-changed');
   assert.equal(calls.length, 1);
+});
+
+test('partial WebSocket updates cannot clear a complete game bonus', () => {
+  const messages: unknown[] = [];
+  let receive!: (event: { data: string }) => void;
+  const window = {
+    location: { origin: 'https://pokeidle.io' },
+    postMessage: (message: unknown) => messages.push(message),
+    WebSocket: class {
+      addEventListener(_name: string, listener: typeof receive) {
+        receive = listener;
+      }
+    },
+  };
+  runInNewContext(OFFICIAL_STREAMS_WS_TAP, { window });
+  new window.WebSocket();
+  const eu = { bonusXp: { partes: [{ id: 'xp', ate: Date.now() + 60000 }] }, emOutland: true };
+  const loja = { boosts: {} };
+  for (const estado of [{ eu, loja }, { loja }, { eu }]) receive({ data: JSON.stringify({ estado }) });
+  assert.equal(messages.length, 1);
 });

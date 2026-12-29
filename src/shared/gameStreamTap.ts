@@ -56,7 +56,7 @@ export const OFFICIAL_STREAMS_WS_TAP = `(() => {
         else if (/xp/i.test(id)) mark('xp', ate);
       }
     }
-    if (!Array.isArray(partes) && (!boosts || typeof boosts !== 'object')) return null;
+    if (!Array.isArray(partes) || !boosts || typeof boosts !== 'object' || Array.isArray(boosts)) return null;
     return { active, outland: Boolean(eu?.emOutland || eu?.outland) };
   };
   const handleMsg = (data) => {

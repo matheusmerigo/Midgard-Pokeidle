@@ -233,6 +233,7 @@ interface RuntimeEntry {
   boundsKey: string;
   layoutGeneration: number;
   warmTimer: ReturnType<typeof setTimeout> | null;
+  captureInFlight?: { key: string; promise: Promise<NativeImage | null> };
   ecoPauseTimer?: ReturnType<typeof setTimeout>;
   gameReadinessTimer?: ReturnType<typeof setTimeout>;
   gameReadiness: SlotGameReadiness | null;
@@ -308,7 +309,6 @@ export class Slots {
   private overviewPageActive = false;
   private readonly loadedExtensions = new Map<string, Map<string, string>>();
   private readonly extensionSyncLocks = new Map<string, Promise<void>>();
-  private readonly captureInFlight = new Map<string, Promise<NativeImage>>();
   private hostVisible = true;
   private restoreGeneration = 0;
   private layoutScale = 0;
@@ -384,8 +384,9 @@ export class Slots {
 
   handleGameBonus(sender: WebContents, data: unknown): void {
     const url = typeof sender.getURL === 'function' ? sender.getURL() : '';
-    if (!this.findSlotIdByWebContents(sender) || !isPokeIdleUrl(url)) return;
-    this.streams.updateGameBonus(data);
+    const id = this.findSlotIdByWebContents(sender);
+    if (!id || !isPokeIdleUrl(url)) return;
+    this.streams.updateGameBonus(data, id);
   }
 
   getConnectionAuthSnapshot(connections: StreamConnection[]): Record<string, ConnectionAuthStatus> {
@@ -406,16 +407,20 @@ export class Slots {
 
   disposeSlotSession(id: string): void {
     if (this.runtimes.has(id)) return;
-    const partition = partitionOf(id);
+    this.disposePartition(partitionOf(id));
+  }
+
+  private disposePartition(partition: string): void {
+    if (!this.preparedPartitions.delete(partition)) return;
     const ses = session.fromPartition(partition);
     ses.webRequest.onBeforeRequest(null);
     ses.setPermissionRequestHandler(null);
     ses.setPermissionCheckHandler(null);
-    this.preparedPartitions.delete(partition);
   }
 
   removeStreamConnection(connectionId: string): void {
-    this.streams.removeConnection(connectionId);
+    const partition = this.streams.removeConnection(connectionId);
+    this.disposePartition(partition);
   }
 
   resetStreamCrashState(slotId: string, streamId?: string): void {
@@ -931,6 +936,8 @@ export class Slots {
 
     wc.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
+      delete rt.captureInFlight;
+      this.streams.clearGameBonus(id);
       this.clearGameReadiness(rt);
       rt.ecoReadinessActive = false;
       if (rt.warmTimer) clearTimeout(rt.warmTimer);
@@ -973,7 +980,7 @@ export class Slots {
     wc.on('dom-ready', () => {
       if (this.runtimes.get(id) !== rt || wc.isDestroyed()) return;
       this.applyZoom(id);
-      if (wc.getURL().toLowerCase().includes('pokeidle')) {
+      if (isPokeIdleUrl(wc.getURL())) {
         void wc.insertCSS(POKEIDLE_DARK_BG_CSS).catch(() => {});
       }
       this.injectScripts(id, rt, wc);
@@ -1153,6 +1160,7 @@ export class Slots {
     this.reloadQueue.length = 0;
     for (const id of [...this.runtimes.keys()]) this.stop(id);
     this.streams.closeAll();
+    for (const partition of this.preparedPartitions) this.disposePartition(partition);
   }
 
   syncAllStreams(): void {
@@ -1671,21 +1679,16 @@ export class Slots {
     try {
       const bounds = rt.view.getBounds();
       if (bounds.width < 2 || bounds.height < 2) return false;
-      let nativeCapture = this.captureInFlight.get(id);
-      if (!nativeCapture) {
-        nativeCapture =
+      const key = [generation, ecoGeneration, layout, mode].join(':');
+      if (rt.captureInFlight?.key !== key) {
+        const capture =
           mode === 'minimize' ? wc.capturePage(undefined, { stayHidden: true }) : wc.capturePage();
-        this.captureInFlight.set(id, nativeCapture);
-        void nativeCapture.then(
-          () => {
-            if (this.captureInFlight.get(id) === nativeCapture) this.captureInFlight.delete(id);
-          },
-          () => {
-            if (this.captureInFlight.get(id) === nativeCapture) this.captureInFlight.delete(id);
-          },
-        );
+        const pending = withCaptureDeadline(capture, 2_000).finally(() => {
+          if (rt.captureInFlight?.promise === pending) delete rt.captureInFlight;
+        });
+        rt.captureInFlight = { key, promise: pending };
       }
-      const img = await withCaptureDeadline(nativeCapture, 2_000);
+      const img = await rt.captureInFlight.promise;
       if (
         !img ||
         this.runtimes.get(id) !== rt ||

@@ -14,7 +14,7 @@ import {
 } from '../shared/types';
 import { registerIpc } from './ipc/registerIpc';
 import { partitionOf, type Slots } from './runtime/slots';
-import { MetricsLogger } from './storage/metricsLogger';
+import { MetricsLogger, processMemoryMB } from './storage/metricsLogger';
 import { newId, Store } from './storage/store';
 import { initUpdater } from './updater';
 import { openConnectionsWindow } from './windows/connectionsWindow';
@@ -366,11 +366,7 @@ function pollMetrics(): void {
 
   for (const proc of metrics) {
     const cpu = Number(proc.cpu.percentCPUUsage.toFixed(1));
-    const memKB =
-      proc.memory.privateBytes && proc.memory.privateBytes > 0
-        ? Math.min(proc.memory.workingSetSize, proc.memory.privateBytes)
-        : proc.memory.workingSetSize;
-    const memMB = Math.round(memKB / 1024);
+    const memMB = processMemoryMB(proc.memory);
     appCpu += cpu;
     appMem += memMB;
     byPid.set(proc.pid, { cpu, memMB });
@@ -390,13 +386,18 @@ function pollMetrics(): void {
   const slotMetrics: Record<string, SlotMetrics> = {};
   for (const [slotId, pid] of slotPids) {
     const m = byPid.get(pid);
-    if (!m) continue;
+    if (!m) {
+      memoryGuardHits.delete(slotId);
+      continue;
+    }
     const shareCount = pidShareCount.get(pid) ?? 1;
     const slotCpu = Number((m.cpu / shareCount).toFixed(1));
     const slotMemMB = Math.round(m.memMB / shareCount);
     slots.updateMetrics(slotId, slotCpu, slotMemMB);
     slotMetrics[slotId] = { cpuPercent: slotCpu, memoryMB: slotMemMB };
-    if (guardLimit > 0 && !slots.isLoading(slotId) && !slots.isWarming(slotId)) {
+    if (guardLimit <= 0 || slots.isLoading(slotId) || slots.isWarming(slotId)) {
+      memoryGuardHits.delete(slotId);
+    } else {
       if (slotMemMB <= guardLimit) {
         memoryGuardHits.delete(slotId);
         if (slotMemMB <= recoveryLimit) {

@@ -40,6 +40,11 @@ export interface StreamFlagSummary {
   avgTotalCpu: number;
 }
 
+export function processMemoryMB(memory: MetricsProcessSample['memory']): number {
+  const kb = memory.privateBytes && memory.privateBytes > 0 ? memory.privateBytes : memory.workingSetSize;
+  return Math.round(kb / 1024);
+}
+
 function emptyBucket(): MetricsBucket {
   return { count: 0, cpu: 0, workingSetMB: 0, privateMB: 0 };
 }
@@ -47,8 +52,7 @@ function emptyBucket(): MetricsBucket {
 function addSampleToBucket(bucket: MetricsBucket, proc: MetricsProcessSample): void {
   const cpu = Number((proc.cpu?.percentCPUUsage ?? 0).toFixed(1));
   const workingSetMB = Math.round((proc.memory?.workingSetSize ?? 0) / 1024);
-  const privateKB = proc.memory?.privateBytes ?? proc.memory?.workingSetSize ?? 0;
-  const privateMB = Math.round(privateKB / 1024);
+  const privateMB = processMemoryMB(proc.memory);
   bucket.count += 1;
   bucket.cpu = Number((bucket.cpu + cpu).toFixed(1));
   bucket.workingSetMB += workingSetMB;
@@ -162,8 +166,7 @@ export class MetricsLogger {
 
     for (const proc of metrics) {
       const cpu = Number((proc.cpu?.percentCPUUsage ?? 0).toFixed(1));
-      const memKB = proc.memory?.privateBytes ?? proc.memory?.workingSetSize ?? 0;
-      const memMB = Math.round(memKB / 1024);
+      const memMB = processMemoryMB(proc.memory);
       totalCpu += cpu;
       totalMB += memMB;
 

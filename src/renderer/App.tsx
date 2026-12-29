@@ -73,6 +73,7 @@ export function App() {
       .catch(() => {});
     return () => {
       acceptInitial = false;
+      hostFocusEventSeen = true;
       offState();
       offMetrics();
       offSnaps();

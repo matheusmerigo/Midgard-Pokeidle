@@ -170,8 +170,20 @@ const STREAM_CRASH_BACKOFF_MS = [5_000, 15_000, 45_000] as const;
 const STREAM_CRASH_WINDOW_MS = 180_000;
 const STREAM_CRASH_MAX_IN_WINDOW = 5;
 const AVATAR_CACHE_MAX = 100;
+const CHANNEL_CACHE_MAX = 256;
+const BONUS_TTL_MS = 90_000;
+
 const AVATAR_TTL_MS = 6 * 60 * 60_000;
 const AVATAR_FAIL_TTL_MS = 5 * 60_000;
+
+function cacheChannel<T>(cache: Map<string, T>, key: string, value: T): void {
+  cache.delete(key);
+  if (cache.size >= CHANNEL_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
 
 async function withAuthDeadline<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -213,6 +225,7 @@ export class StreamManager {
   private readonly pendingStartTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly crashTimestamps = new Map<string, number[]>();
   private readonly crashPaused = new Set<string>();
+  private authBatch = 0;
   private readonly authCache = new Map<string, AuthInfo>();
   private readonly googleProfileCache = new Map<
     string,
@@ -245,6 +258,10 @@ export class StreamManager {
     twitch: [],
     kick: [],
   };
+  private readonly bonusSources = new Map<
+    string,
+    { occupied: number; accounts: Map<number, GameBonusStatus> }
+  >();
   private gameBonus: GameBonusStatus = {
     active: { xp: null, capture: null, shiny: null },
     updatedAt: 0,
@@ -569,8 +586,16 @@ export class StreamManager {
     this.cookieRefreshTimers.delete(partition);
   }
 
-  removeConnection(connectionId: string): void {
-    const partition = `persist:midgard-stream-${connectionId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  removeConnection(connectionId: string): string {
+    const partition = this.connectionPartition('', undefined, connectionId);
+    const playerKey = `conn:${connectionId}`;
+    this.close(playerKey);
+    this.resetCrashState('conn', connectionId);
+    this.unmutedStreams.delete(playerKey);
+    this.connectionPoints.delete(connectionId);
+    for (const key of this.rewardsCache.keys()) {
+      if (key.startsWith(`${connectionId}:`)) this.rewardsCache.delete(key);
+    }
     for (const [key, entry] of this.views) {
       if (entry.connectionId === connectionId) this.close(key);
     }
@@ -579,6 +604,8 @@ export class StreamManager {
     }
     this.clearAuthPartition(partition);
     this.destroyHiddenHostIfIdle();
+    this.ensureCheckTimer();
+    return partition;
   }
 
   resetCrashState(slotId: string, streamId?: string): void {
@@ -703,11 +730,14 @@ export class StreamManager {
   }
 
   refreshConnectionsAuth(connections: StreamConnection[]): void {
+    const batch = ++this.authBatch;
     let index = 0;
     const worker = async () => {
-      while (index < connections.length) {
+      while (batch === this.authBatch && index < connections.length) {
         const connection = connections[index++];
         if (!connection) return;
+        if (this.opts.getConnections && !this.opts.getConnections().some((c) => c.id === connection.id))
+          continue;
         await this.refreshAuth('', connection.id, connection.platform).catch(() => {});
       }
     };
@@ -916,9 +946,64 @@ export class StreamManager {
     return out;
   }
 
-  updateGameBonus(raw: unknown): void {
+  clearGameBonus(slotId: string): void {
+    if (this.bonusSources.delete(slotId)) this.mergeGameBonuses(false);
+  }
+
+  private mergeGameBonuses(allowRedeem: boolean): void {
+    const next: GameBonusStatus = {
+      active: { xp: null, capture: null, shiny: null },
+      updatedAt: 0,
+      outland: false,
+    };
+    const now = Date.now();
+    let complete = true;
+    for (const { accounts, occupied } of this.bonusSources.values()) {
+      let fresh = 0;
+      for (const source of accounts.values()) {
+        if (now - source.updatedAt > BONUS_TTL_MS) continue;
+        fresh++;
+        next.updatedAt = next.updatedAt ? Math.min(next.updatedAt, source.updatedAt) : source.updatedAt;
+        next.outland ||= source.outland;
+        for (const kind of ['xp', 'capture', 'shiny'] as const) {
+          const until = source.active[kind];
+          if (until && until > now && until > (next.active[kind] ?? 0)) next.active[kind] = until;
+        }
+      }
+      if (fresh !== occupied) complete = false;
+    }
+    if (!complete) next.updatedAt = 0;
+    const changed =
+      Boolean(this.gameBonus.updatedAt) !== Boolean(next.updatedAt) ||
+      next.active.xp !== this.gameBonus.active.xp ||
+      next.active.capture !== this.gameBonus.active.capture ||
+      next.active.shiny !== this.gameBonus.active.shiny ||
+      next.outland !== this.gameBonus.outland;
+    this.gameBonus = next;
+    if (changed) {
+      this.opts.onChange();
+      if (allowRedeem && next.updatedAt) void this.maybeAutoRedeemBonuses();
+    }
+  }
+
+  updateGameBonus(raw: unknown, slotId = ''): void {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
-    const payload = raw as { active?: Record<string, unknown>; outland?: unknown };
+    const payload = raw as {
+      active?: Record<string, unknown>;
+      outland?: unknown;
+      account?: number;
+      occupied?: number;
+    };
+    const { account = 0, occupied = 1 } = payload;
+    if (
+      !Number.isInteger(account) ||
+      account < 0 ||
+      account > 4 ||
+      !Number.isInteger(occupied) ||
+      occupied < 1 ||
+      occupied > 4
+    )
+      return;
     const rawActive = payload.active;
     if (!rawActive || typeof rawActive !== 'object' || typeof payload.outland !== 'boolean') return;
     if (
@@ -938,17 +1023,11 @@ export class StreamManager {
       updatedAt: Date.now(),
       outland: payload.outland === true,
     };
-    const changed =
-      this.gameBonus.updatedAt === 0 ||
-      next.active.xp !== this.gameBonus.active.xp ||
-      next.active.capture !== this.gameBonus.active.capture ||
-      next.active.shiny !== this.gameBonus.active.shiny ||
-      next.outland !== this.gameBonus.outland;
-    this.gameBonus = next;
-    if (changed) {
-      this.opts.onChange();
-      void this.maybeAutoRedeemBonuses();
-    }
+    const previous = this.bonusSources.get(slotId);
+    const accounts = previous?.occupied === occupied ? previous.accounts : new Map<number, GameBonusStatus>();
+    this.bonusSources.set(slotId, { occupied, accounts });
+    accounts.set(account, next);
+    this.mergeGameBonuses(true);
   }
 
   updateOfficialStreams(raw: unknown): void {
@@ -1097,12 +1176,13 @@ export class StreamManager {
     if (!inflight) {
       inflight = this.isChannelLive(platform, url)
         .then((status) => {
+          if (this.directLiveInflight.get(cacheKey) !== inflight) return status;
           const prevFailures = this.directLiveCache.get(cacheKey)?.failures ?? 0;
           const jitter = 0.8 + Math.random() * 0.4;
           if (status === 'unknown') {
             const failures = prevFailures + 1;
             const backoffMs = Math.round(Math.min(300_000, 15_000 * 2 ** (failures - 1)) * jitter);
-            this.directLiveCache.set(cacheKey, {
+            cacheChannel(this.directLiveCache, cacheKey, {
               status,
               checkedAt: Date.now(),
               failures,
@@ -1110,7 +1190,7 @@ export class StreamManager {
             });
           } else {
             const ttlMs = Math.round(50_000 * jitter);
-            this.directLiveCache.set(cacheKey, {
+            cacheChannel(this.directLiveCache, cacheKey, {
               status,
               checkedAt: Date.now(),
               failures: 0,
@@ -1161,7 +1241,7 @@ export class StreamManager {
           const status: ChannelLiveState = url ? 'live' : results.includes('unknown') ? 'unknown' : 'offline';
           const latest = this.liveResolveInflight.get(cacheKey);
           if (latest?.promise === promise) {
-            this.liveChannelCache.set(cacheKey, { key: cacheKey, status, url, at: Date.now() });
+            cacheChannel(this.liveChannelCache, cacheKey, { key: cacheKey, status, url, at: Date.now() });
             if (cached?.status !== status) this.opts.onChange();
           }
           return { status, url };
@@ -1336,7 +1416,7 @@ export class StreamManager {
       for (const [key, value] of this.rewardsCache) {
         if (Date.now() - value.at >= 3_600_000) this.rewardsCache.delete(key);
       }
-      this.rewardsCache.set(cacheKey, { rewards, at: Date.now() });
+      cacheChannel(this.rewardsCache, cacheKey, { rewards, at: Date.now() });
     }
     return rewards;
   }
@@ -1357,7 +1437,7 @@ export class StreamManager {
       !auto?.enabled ||
       this.gameBonus.outland ||
       !this.gameBonus.updatedAt ||
-      Date.now() - this.gameBonus.updatedAt > 90_000
+      Date.now() - this.gameBonus.updatedAt > BONUS_TTL_MS
     )
       return;
 
@@ -1401,7 +1481,8 @@ export class StreamManager {
           !settings?.enabled ||
           !settings.kinds[kind] ||
           this.gameBonus.outland ||
-          Date.now() - this.gameBonus.updatedAt > 90_000 ||
+          !this.gameBonus.updatedAt ||
+          Date.now() - this.gameBonus.updatedAt > BONUS_TTL_MS ||
           (this.gameBonus.active[kind] ?? 0) > Date.now()
         )
           continue;
@@ -1423,7 +1504,8 @@ export class StreamManager {
               current.kinds[kind] &&
               balance - reward.cost >= current.minReserve &&
               !this.gameBonus.outland &&
-              Date.now() - this.gameBonus.updatedAt <= 90_000 &&
+              this.gameBonus.updatedAt > 0 &&
+              Date.now() - this.gameBonus.updatedAt <= BONUS_TTL_MS &&
               (this.gameBonus.active[kind] ?? 0) <= Date.now()
             );
           },
@@ -1889,6 +1971,7 @@ export class StreamManager {
   }
 
   closeSlot(slotId: string): void {
+    this.clearGameBonus(slotId);
     for (const key of [...this.unmutedStreams]) {
       if (key.startsWith(`${slotId}:`)) this.unmutedStreams.delete(key);
     }
@@ -1914,12 +1997,21 @@ export class StreamManager {
   }
 
   closeAll(): void {
-    this.clearCheckTimers();
+    this.authBatch++;
+    this.bonusSources.clear();
+    this.gameBonus = { active: { xp: null, capture: null, shiny: null }, updatedAt: 0 };
     for (const key of [...this.pendingStartTimers.keys(), ...this.startQueue.keys()])
       this.clearPendingStart(key);
     for (const key of [...this.views.keys()]) this.close(key);
     for (const loginKey of [...this.loginViews.keys()]) this.destroyLoginView(loginKey);
+    this.clearCheckTimers();
     this.nextStartAt = 0;
+    this.rewardsCache.clear();
+    this.lastViewInteractionAt.clear();
+    this.connectionPoints.clear();
+    this.avatarCache.clear();
+    this.googleProfileCache.clear();
+    this.officialStreams = { twitch: [], kick: [] };
     this.liveResolveInflight.clear();
     this.liveChannelCache.clear();
     this.directLiveInflight.clear();
@@ -2065,6 +2157,9 @@ export class StreamManager {
   }
 
   private async syncOneConnection(connection: StreamConnection): Promise<void> {
+    const targetKey = (item: StreamConnection) =>
+      JSON.stringify([item.platform, item.watchMode ?? 'global', item.channels]);
+    const requestedTarget = targetKey(connection);
     const key = `conn:${connection.id}`;
     const seq = ++this.syncCounter;
     this.syncSeq.set(key, seq);
@@ -2087,6 +2182,7 @@ export class StreamManager {
       this.close(key);
       return;
     }
+    if (targetKey(latest) !== requestedTarget) return this.syncOneConnection(latest);
 
     const existing = this.views.get(key);
     if (existing && !existing.view.webContents.isDestroyed()) {
@@ -2121,6 +2217,10 @@ export class StreamManager {
       ) {
         return;
       }
+      if (targetKey(current) !== requestedTarget) {
+        void this.syncOneConnection(current);
+        return;
+      }
       this.nextStartAt = Date.now() + STREAM_STAGGER_MS;
       this.createStreamView('', syntheticStream, url, key);
       this.opts.onLog?.(
@@ -2147,6 +2247,11 @@ export class StreamManager {
     }
     for (const connection of connections) {
       const key = `conn:${connection.id}`;
+      if (!connection.enabled) {
+        this.resetCrashState('conn', connection.id);
+        this.close(key);
+        continue;
+      }
       if (this.crashPaused.has(key)) {
         this.clearPendingStart(key);
         continue;
@@ -2159,6 +2264,12 @@ export class StreamManager {
   syncSlot(slotId: string): void {
     const slot = this.opts.getSlot(slotId);
     const desiredIds = new Set((slot?.streams ?? []).map((s) => `${slotId}:${s.id}`));
+    for (const key of this.crashTimestamps.keys()) {
+      if (key.startsWith(`${slotId}:`) && !desiredIds.has(key)) {
+        this.crashTimestamps.delete(key);
+        this.crashPaused.delete(key);
+      }
+    }
     for (const key of [...this.unmutedStreams]) {
       if (key.startsWith(`${slotId}:`) && !desiredIds.has(key)) this.unmutedStreams.delete(key);
     }
@@ -2363,7 +2474,7 @@ export class StreamManager {
         })()`,
         true,
       )) as { email?: string | null; name?: string | null; avatarUrl?: string | null } | null;
-      if (!profile) return;
+      if (!profile || wc.isDestroyed()) return;
       const nextProfile = {
         email:
           typeof profile.email === 'string' && profile.email.includes('@')
