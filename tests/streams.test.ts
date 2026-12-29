@@ -1027,3 +1027,36 @@ test('bonus updates and points polling share one redemption cycle', async (t) =>
   finish();
   await cycle;
 });
+
+test('redemption skips visible players and reads unavailable rewards once per cycle', async (t) => {
+  const { manager } = setup(t, []);
+  const url = 'https://kick.com/demo';
+  const entry = {
+    key: 'conn:c1',
+    connectionId: 'c1',
+    platform: 'kick',
+    targetUrl: url,
+    view: { webContents: { isDestroyed: () => false, getURL: () => url } },
+  };
+  manager.views.set(entry.key, entry);
+  manager.opts.getSettings = () => ({
+    autoBonus: { enabled: true, kinds: { xp: true, capture: true, shiny: true }, minReserve: 0 },
+  });
+  manager.gameBonus = {
+    updatedAt: Date.now(),
+    outland: false,
+    active: { xp: null, capture: null, shiny: null },
+  };
+  let reads = 0;
+  manager.getCachedRewards = async () => {
+    reads++;
+    return null;
+  };
+  manager.isDisplayedInHub = () => true;
+  await manager.maybeAutoRedeemBonuses();
+  assert.equal(reads, 0);
+  manager.isDisplayedInHub = () => false;
+  await manager.maybeAutoRedeemBonuses();
+  assert.equal(reads, 1);
+  manager.views.delete(entry.key);
+});

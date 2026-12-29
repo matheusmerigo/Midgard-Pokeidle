@@ -8,7 +8,7 @@ const UNIT_MULTIPLIERS: Record<string, number> = {
   t: 1e12,
 };
 
-function parseLocalizedNumber(raw: string): number | undefined {
+export function parseLocalizedNumber(raw: string): number | undefined {
   let normalized = raw;
   const commaIndex = raw.lastIndexOf(',');
   const dotIndex = raw.lastIndexOf('.');
@@ -30,6 +30,9 @@ function parseLocalizedNumber(raw: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+const integerFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const compactFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+
 function formatCompactNumber(value: number): string {
   const magnitude = Math.abs(value);
   const units = [
@@ -39,17 +42,15 @@ function formatCompactNumber(value: number): string {
     { threshold: 1e3, suffix: 'K' },
   ];
   const unit = units.find(({ threshold }) => magnitude >= threshold);
-  if (!unit) return new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 }).format(value);
+  if (!unit) return integerFormat.format(value);
 
-  const scaled = value / unit.threshold;
-  const hasFraction = Math.abs(scaled % 1) > Number.EPSILON;
-  return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: hasFraction ? 1 : 0 }).format(scaled)}${unit.suffix}`;
+  return `${compactFormat.format(value / unit.threshold)}${unit.suffix}`;
 }
 
 export function formatCompactMetric(value?: string): string {
   if (!value?.trim()) return '—';
 
-  return value.replace(/(\d[\d.,]*)(?:\s*(mil|mi|bi|[kmbt]))?/gi, (match, raw: string, unit?: string) => {
+  return value.replace(/(\d[\d.,]*)(?:\s*(mil|mi|bi|[kmbt])\b)?/gi, (match, raw: string, unit?: string) => {
     const parsed = parseLocalizedNumber(raw);
     if (parsed === undefined) return match;
     const multiplier = unit ? (UNIT_MULTIPLIERS[unit.toLowerCase()] ?? 1) : 1;

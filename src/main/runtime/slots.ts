@@ -15,6 +15,7 @@ import {
 } from 'electron';
 import { isGameReadyForEco, isPokeIdleUrl, normalizeGameReadiness } from '../../shared/gameReadiness';
 import { OFFICIAL_STREAMS_WS_TAP } from '../../shared/gameStreamTap';
+import { isSameOverview } from '../../shared/overview';
 import type {
   ActivityLogItem,
   ConnectionAuthStatus,
@@ -556,7 +557,7 @@ export class Slots {
     accounts.sort((a, b) => a.index - b.index);
     const next: SlotOverviewInfo = { isMulti: value.isMulti === true, accounts };
     const previous = this.overviewData.get(slotId);
-    if (previous && JSON.stringify(previous) === JSON.stringify(next)) return;
+    if (previous && isSameOverview(previous, next)) return;
     this.overviewData.set(slotId, next);
     this.onChange();
   }
@@ -945,6 +946,12 @@ export class Slots {
         clearTimeout(rt.unresponsiveTimer);
         rt.unresponsiveTimer = null;
       }
+      if (rt.ecoPauseTimer) {
+        clearTimeout(rt.ecoPauseTimer);
+        rt.ecoPauseTimer = undefined;
+      }
+      rt.ecoGeneration++;
+      rt.ecoState = 'live';
       rt.warming = true;
       rt.ecoCssKey = null;
       rt.ecoCssApplied = false;

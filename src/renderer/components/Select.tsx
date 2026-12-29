@@ -58,7 +58,7 @@ export function Select<T extends string = string>({
         className={
           icon
             ? 'mg-btn-icon'
-            : 'w-full h-8 px-3 rounded-lg bg-[#141414] border border-white/[0.07] text-xs font-medium text-white/85 hover:text-white hover:bg-[#1A1A1A] flex items-center justify-between gap-2 transition-colors cursor-pointer'
+            : 'w-full h-8 px-3 rounded-lg bg-[#1A1A1A] border border-white/[0.09] text-xs font-medium text-white/85 hover:text-white hover:bg-[#222222] hover:border-white/[0.15] flex items-center justify-between gap-2 transition-colors cursor-pointer'
         }
       >
         {icon ? (
@@ -76,7 +76,7 @@ export function Select<T extends string = string>({
 
       {open && (
         <div
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 min-w-full w-max max-w-56 max-h-48 overflow-y-auto z-50 rounded-xl bg-[#0E0E0E] border border-white/[0.07] shadow-2xl shadow-black/60 p-1 space-y-0.5 mg-pop-enter`}
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 min-w-full w-max max-w-56 max-h-48 overflow-y-auto z-50 rounded-xl bg-[#121212] border border-white/[0.09] shadow-2xl shadow-black/60 p-1 space-y-0.5 mg-pop-enter`}
         >
           {options.map((opt) => {
             const active = opt.value === value;
@@ -91,7 +91,7 @@ export function Select<T extends string = string>({
                 className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#1A1A1A] text-white font-medium'
-                    : 'text-white/70 hover:text-white hover:bg-[#141414]'
+                    : 'text-white/70 hover:text-white hover:bg-[#1E1E1E]'
                 }`}
               >
                 <span className="truncate">{opt.label}</span>

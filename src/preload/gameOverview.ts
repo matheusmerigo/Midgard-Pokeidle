@@ -8,6 +8,18 @@ function digits(raw: string | null | undefined): number | undefined {
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
+function findFirstMatchingText(root: HTMLElement, pattern: RegExp): string | undefined {
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const candidate = node.textContent?.trim() ?? '';
+    if (pattern.test(candidate)) return candidate.slice(0, 28);
+    node = walker.nextNode();
+  }
+  return undefined;
+}
+
 function readRates(doc: Document): {
   xpPerHour?: string;
   goldPerHour?: string;
@@ -39,27 +51,13 @@ function readRates(doc: Document): {
 
     let value: string | undefined;
     if (isCaptures || isKills) {
-      for (const child of card.querySelectorAll<HTMLElement>('*')) {
-        if (child.children.length !== 0) continue;
-        const candidate = child.textContent?.trim() ?? '';
-        if (/^\d[\d.,]*$/.test(candidate)) {
-          value = candidate.slice(0, 28);
-          break;
-        }
-      }
+      value = findFirstMatchingText(card, /^\d[\d.,]*(?:\s*(?:mil|mi|bi|[kmbt])\b)?(?:\s*\/h)?$/i);
       if (!value) {
-        const match = text.match(/(?:capturas|abates)\s*(\d[\d.,]*)/i);
+        const match = text.match(/(?:capturas|abates)\s*(\d[\d.,]*(?:\s*(?:mil|mi|bi|[kmbt])\b)?)/i);
         value = match?.[1]?.trim().slice(0, 28);
       }
     } else {
-      for (const child of card.querySelectorAll<HTMLElement>('*')) {
-        if (child.children.length !== 0) continue;
-        const candidate = child.textContent?.trim() ?? '';
-        if (/\/h\b/i.test(candidate)) {
-          value = candidate.slice(0, 28);
-          break;
-        }
-      }
+      value = findFirstMatchingText(card, /\/h\b/i);
       if (!value) {
         const match = text.match(/([0-9][0-9.,\s]*(?:mil|mi|bi|k|m|b)?\s*\/h)/i);
         value = match?.[1]?.trim().slice(0, 28);
@@ -90,7 +88,7 @@ function readCanvasSprite(
   }
   try {
     const data = canvas.toDataURL('image/png');
-    if (data.length >= 200 && data.length <= 48_000) {
+    if (data.length >= 200 && data.length <= 16_000) {
       spriteCache.set(canvas, { identity, data, capturedAt: Date.now() });
       return data;
     }
@@ -100,15 +98,26 @@ function readCanvasSprite(
   return cached?.identity === identity ? cached.data : undefined;
 }
 
+function readNameWithoutLevel(element: HTMLElement | null | undefined): string {
+  if (!element) return '';
+  let text = '';
+  for (const child of element.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      text += child.textContent ?? '';
+    } else if (child.nodeType === Node.ELEMENT_NODE && !(child as Element).classList.contains('pl-lv')) {
+      text += child.textContent ?? '';
+    }
+  }
+  return text.trim();
+}
+
 function readGameAccount(doc: Document | null, index: number): SlotGameAccountInfo {
   if (!doc) return { index, loading: true };
 
   const card = doc.getElementById('ativo-card');
   const nameElement = card?.querySelector<HTMLElement>('.ativo-nome');
   const levelText = nameElement?.querySelector<HTMLElement>('.pl-lv')?.textContent ?? '';
-  const nameCopy = nameElement?.cloneNode(true) as HTMLElement | undefined;
-  nameCopy?.querySelector('.pl-lv')?.remove();
-  const rawName = (nameCopy?.textContent ?? '').trim();
+  const rawName = readNameWithoutLevel(nameElement);
   const pokemonName = rawName ? rawName.slice(0, 48) : undefined;
   const levelMatch = levelText.match(/(?:nv|lvl?)\s*(\d+)/i);
   const pokemonLevel = levelMatch?.[1] ? Number(levelMatch[1]) : undefined;
@@ -137,7 +146,9 @@ function readGameAccount(doc: Document | null, index: number): SlotGameAccountIn
   const trainerXpText = doc.getElementById('tr-xp-txt')?.textContent?.trim().slice(0, 24);
   const trainerXpTooltip = xpBar?.parentElement?.title.trim().slice(0, 140);
   const xpFromStyle = Number.parseFloat(xpBar?.style.width ?? '');
-  const xpFromText = Number.parseFloat((trainerXpText ?? '').replace(',', '.'));
+  const xpFromText = /^\s*\d+(?:[.,]\d+)?\s*%/.test(trainerXpText ?? '')
+    ? Number.parseFloat((trainerXpText ?? '').replace(',', '.'))
+    : Number.NaN;
   const xpValue = Number.isFinite(xpFromStyle) ? xpFromStyle : xpFromText;
   const xpPercent = Number.isFinite(xpValue)
     ? Math.max(0, Math.min(100, Math.round(xpValue * 100) / 100))
@@ -244,10 +255,14 @@ export function readOverviewTelemetry(): SlotOverviewInfo | null {
 export function readGameReadiness(): SlotGameReadiness | null {
   const pathname = location.pathname.replace(/\/$/, '');
   if (pathname === '/multi') {
-    const knownCards = document.querySelectorAll<HTMLElement>('section.mt-vaga');
-    if (knownCards.length === 0) return { state: 'unknown', occupied: 0, ready: 0 };
+    const knownCards = [...document.querySelectorAll<HTMLElement>('section.mt-vaga')];
+    if (knownCards.length === 0) {
+      emptyMultiSince = 0;
+      return { state: 'unknown', occupied: 0, ready: 0 };
+    }
 
-    const cardStatuses = [...document.querySelectorAll<HTMLElement>('section.mt-vaga.usada')]
+    const cardStatuses = knownCards
+      .filter((card) => card.classList.contains('usada'))
       .slice(0, 4)
       .map((card) => card.querySelector<HTMLElement>('header.mt-cabeca .mt-onde')?.textContent?.trim() ?? '');
     const occupiedStatuses = cardStatuses.filter((status) => !isEmptyPokeIdleCardStatus(status));

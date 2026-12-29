@@ -1,5 +1,6 @@
 import { ipcRenderer, webFrame } from 'electron';
 import { OFFICIAL_STREAMS_WS_TAP } from '../shared/gameStreamTap';
+import { isSameOverview } from '../shared/overview';
 import { readGameReadiness, readOverviewTelemetry } from './gameOverview';
 
 let lastPing = 0;
@@ -86,13 +87,12 @@ if (
   else window.addEventListener?.('DOMContentLoaded', startReadyObserver, { once: true });
 
   let overviewTimer: ReturnType<typeof setInterval> | null = null;
-  let lastOverviewPayload = '';
+  let lastOverviewPayload: ReturnType<typeof readOverviewTelemetry> = null;
   const sendOverview = () => {
     const payload = readOverviewTelemetry();
     if (!payload) return;
-    const serialized = JSON.stringify(payload);
-    if (serialized === lastOverviewPayload) return;
-    lastOverviewPayload = serialized;
+    if (lastOverviewPayload && isSameOverview(lastOverviewPayload, payload)) return;
+    lastOverviewPayload = payload;
     ipcRenderer.send('midgard:overviewTelemetry', payload);
   };
   ipcRenderer.on('midgard:overviewActive', (_event, active: boolean) => {
@@ -103,7 +103,7 @@ if (
     }
     if (overviewTimer) clearInterval(overviewTimer);
     overviewTimer = null;
-    lastOverviewPayload = '';
+    lastOverviewPayload = null;
   });
 
   let readinessTimer: ReturnType<typeof setInterval> | null = null;

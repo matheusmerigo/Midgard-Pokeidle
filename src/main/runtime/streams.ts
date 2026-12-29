@@ -33,11 +33,13 @@ import type {
 import { normalizeStreamUrl } from '../storage/store';
 import {
   type ChannelReward,
+  classifyBonusReward,
   closeKickChestIfBlocking,
   pickBestRewardForBonus,
   readChannelBalance,
   readChannelRewards,
   redeemChannelReward,
+  USER_INTERACTION_GRACE_MS,
 } from './autoBonus';
 import { allowedPopup, platformForHost, streamOrigin } from './origins';
 import { KICK_COLLAPSE_CHAT_SCRIPT, KICK_ECO_CSS, KICK_RESTORE_CHAT_SCRIPT } from './streamCssKick';
@@ -1330,7 +1332,7 @@ export class StreamManager {
     const cached = this.rewardsCache.get(cacheKey);
     if (cached && Date.now() - cached.at < 3_600_000) return cached.rewards;
     const rewards = await readChannelRewards(entry.view.webContents, entry.platform, channelSlug);
-    if (rewards && this.views.get(entry.key) === entry) {
+    if (rewards?.length && this.views.get(entry.key) === entry) {
       for (const [key, value] of this.rewardsCache) {
         if (Date.now() - value.at >= 3_600_000) this.rewardsCache.delete(key);
       }
@@ -1360,6 +1362,7 @@ export class StreamManager {
       return;
 
     const now = Date.now();
+    const unavailable = new Set<StreamViewEntry>();
     const kinds: BonusKind[] = ['xp', 'capture', 'shiny'];
     for (const kind of kinds) {
       if (!auto.kinds[kind]) continue;
@@ -1369,7 +1372,7 @@ export class StreamManager {
       if (now - lastAttempt < 90_000) continue;
 
       for (const entry of this.views.values()) {
-        if (!entry.connectionId) continue;
+        if (!entry.connectionId || unavailable.has(entry)) continue;
         const wc = entry.view.webContents;
         if (wc.isDestroyed()) continue;
         const channelSlug = channelKey(entry.platform, entry.targetUrl);
@@ -1378,11 +1381,18 @@ export class StreamManager {
           !wc.isDestroyed() &&
           !entry.loading &&
           !entry.failed &&
+          !this.isDisplayedInHub(entry) &&
+          Date.now() - (this.lastViewInteractionAt.get(entry.key) ?? -Infinity) >=
+            USER_INTERACTION_GRACE_MS &&
           channelSlug === channelKey(entry.platform, entry.targetUrl) &&
           channelSlug === channelKey(entry.platform, wc.getURL());
         if (!channelSlug || !isCurrent()) continue;
         const rewards = await this.getCachedRewards(entry, channelSlug);
-        if (!rewards || !isCurrent()) continue;
+        if (!rewards?.length) {
+          unavailable.add(entry);
+          continue;
+        }
+        if (!isCurrent() || !rewards.some((reward) => classifyBonusReward(reward.title) === kind)) continue;
         const balance = await readChannelBalance(wc, entry.platform, true);
         const settings = this.opts.getSettings().autoBonus;
         if (
@@ -1399,19 +1409,26 @@ export class StreamManager {
         if (!reward) continue;
         const ptStatus = this.connectionPoints.get(entry.connectionId);
 
-        this.lastRedeemAttempt.set(kind, now);
-        const res = await redeemChannelReward(wc, entry.platform, reward.title, reward.cost, () => {
-          const current = this.opts.getSettings().autoBonus;
-          return (
-            isCurrent() &&
-            !!current?.enabled &&
-            current.kinds[kind] &&
-            balance - reward.cost >= current.minReserve &&
-            !this.gameBonus.outland &&
-            Date.now() - this.gameBonus.updatedAt <= 90_000 &&
-            (this.gameBonus.active[kind] ?? 0) <= Date.now()
-          );
-        });
+        this.lastRedeemAttempt.set(kind, Date.now());
+        const res = await redeemChannelReward(
+          wc,
+          entry.platform,
+          reward.title,
+          reward.cost,
+          () => {
+            const current = this.opts.getSettings().autoBonus;
+            return (
+              isCurrent() &&
+              !!current?.enabled &&
+              current.kinds[kind] &&
+              balance - reward.cost >= current.minReserve &&
+              !this.gameBonus.outland &&
+              Date.now() - this.gameBonus.updatedAt <= 90_000 &&
+              (this.gameBonus.active[kind] ?? 0) <= Date.now()
+            );
+          },
+          balance,
+        );
         if (!isCurrent()) return;
         this.rewardsCache.delete(`${entry.connectionId}:${entry.platform}:${channelSlug.toLowerCase()}`);
         const observed = await readChannelBalance(wc, entry.platform, true);

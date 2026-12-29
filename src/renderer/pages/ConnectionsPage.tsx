@@ -134,9 +134,9 @@ export function ConnectionsPage({
   const fallbackId = snapshot?.slots[0]?.id;
   useEffect(() => {
     if (!snapshot || effectiveSlotId) return;
-    setSelection(null);
+    if (selection?.kind === 'stream') setSelection(null);
     if (fallbackId) setSlotId(fallbackId);
-  }, [snapshot, effectiveSlotId, fallbackId, setSelection]);
+  }, [snapshot, effectiveSlotId, fallbackId, selection?.kind, setSelection]);
   const streamStatus = effectiveSlotId ? snapshot?.streamStatus[effectiveSlotId] : undefined;
   const connections = snapshot?.connections ?? [];
   const connectionStatusMap = snapshot?.connectionStatus ?? {};
@@ -383,13 +383,13 @@ export function ConnectionsPage({
             return (
               <div
                 key={section.platform}
-                className="flex-1 min-h-0 rounded-xl border border-white/[0.05] bg-[#0E0E0E] p-3.5 flex flex-col gap-2.5"
+                className="flex-1 min-h-0 rounded-xl border border-white/[0.08] bg-[#121212] p-3.5 flex flex-col gap-2.5"
               >
-                <div className="flex items-center justify-between gap-2 shrink-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] p-2">
+                <div className="flex items-center justify-between gap-2 shrink-0 rounded-lg bg-[#121212] border border-white/[0.08] p-2">
                   <span
                     className={`inline-flex items-center gap-2 text-xs font-medium ${section.accentClass}`}
                   >
-                    <span className="w-8 h-8 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                    <span className="w-8 h-8 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
                       <Icon icon={section.icon} className="w-4 h-4" />
                     </span>
                     {section.title}
@@ -498,10 +498,10 @@ export function ConnectionsPage({
                                   setDraggedConnection(null);
                                   setDropIndex(null);
                                 }}
-                                className={`group/row flex items-center justify-between gap-2 rounded-lg border bg-[#0E0E0E] p-2 transition-all duration-150 ${
+                                className={`group/row flex items-center justify-between gap-2 rounded-lg border bg-[#121212] p-2 transition-all duration-150 ${
                                   isSelectedCard
                                     ? 'border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
-                                    : 'border-white/[0.05] hover:border-white/[0.11]'
+                                    : 'border-white/[0.08] hover:border-white/[0.15]'
                                 } ${isDragging ? 'opacity-40' : ''}`}
                               >
                                 <div className="text-white/25 group-hover/row:text-white/55 cursor-grab active:cursor-grabbing shrink-0">
@@ -509,7 +509,7 @@ export function ConnectionsPage({
                                 </div>
                                 {isEditing ? (
                                   <div className="min-w-0 flex-1 flex items-center gap-2.5">
-                                    <span className="w-8 h-8 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                                    <span className="w-8 h-8 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
                                       <Icon
                                         icon={section.icon}
                                         className={`w-4 h-4 ${section.accentClass}`}
@@ -543,7 +543,7 @@ export function ConnectionsPage({
                                     }}
                                     className="min-w-0 flex-1 flex items-center gap-2.5 text-left cursor-pointer"
                                   >
-                                    <span className="relative w-8 h-8 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                                    <span className="relative w-8 h-8 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
                                       <Icon
                                         icon={section.icon}
                                         className={`w-4 h-4 ${section.accentClass}`}
@@ -675,10 +675,10 @@ export function ConnectionsPage({
                 });
               };
               return (
-                <div className="shrink-0 rounded-xl border border-white/[0.05] bg-[#0E0E0E] p-3.5 flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between gap-2 shrink-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] p-2">
+                <div className="shrink-0 rounded-xl border border-white/[0.08] bg-[#121212] p-3.5 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2 shrink-0 rounded-lg bg-[#121212] border border-white/[0.08] p-2">
                     <span className="inline-flex items-center gap-2 text-xs font-medium text-amber-400">
-                      <span className="w-8 h-8 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                      <span className="w-8 h-8 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
                         <Icon icon="solar:bolt-bold-duotone" className="w-4 h-4" />
                       </span>
                       Bônus
@@ -719,10 +719,10 @@ export function ConnectionsPage({
                           onClick={() =>
                             updateAutoBonus({ kinds: { ...autoBonus.kinds, [item.id]: !active } })
                           }
-                          className={`group h-8 rounded-lg border flex items-center justify-center transition-all cursor-pointer active:bg-[#141414] active:border-white/[0.11] ${
+                          className={`group h-8 rounded-lg border flex items-center justify-center transition-all cursor-pointer active:bg-[#1A1A1A] active:border-white/[0.11] ${
                             active
-                              ? 'bg-[#141414] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
-                              : 'bg-[#141414] border-white/[0.07] hover:border-white/[0.11]'
+                              ? 'bg-[#1A1A1A] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
+                              : 'bg-[#1A1A1A] border-white/[0.09] hover:border-white/[0.15]'
                           }`}
                         >
                           <img
@@ -747,7 +747,7 @@ export function ConnectionsPage({
                       onChange={(e) =>
                         updateAutoBonus({ minReserve: Math.max(0, Number(e.target.value) || 0) })
                       }
-                      className="w-24 h-8 rounded-lg bg-[#070707] border border-white/[0.07] px-2 text-xs text-white text-center tabular-nums focus:outline-none focus:border-white/[0.11]"
+                      className="w-24 h-8 rounded-lg bg-[#070707] border border-white/[0.09] px-2 text-xs text-white text-center tabular-nums focus:outline-none focus:border-white/[0.11]"
                     />
                   </div>
                 </div>
@@ -756,17 +756,17 @@ export function ConnectionsPage({
         </aside>
 
         {/* Right Stage */}
-        <section className="flex-1 min-w-0 rounded-xl bg-[#0E0E0E] border border-white/[0.05] flex flex-col overflow-hidden">
+        <section className="flex-1 min-w-0 rounded-xl bg-[#121212] border border-white/[0.08] flex flex-col overflow-hidden">
           {selection ? (
             <>
-              <div className="h-9 px-2.5 border-b border-white/[0.05] flex items-center justify-between gap-2 shrink-0">
+              <div className="h-9 px-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() =>
                       void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'back')
                     }
-                    className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:alt-arrow-left-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
@@ -775,7 +775,7 @@ export function ConnectionsPage({
                     onClick={() =>
                       void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'reload')
                     }
-                    className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:restart-bold-duotone" className="w-3.5 h-3.5 text-sky-400" />
                   </button>
@@ -784,13 +784,13 @@ export function ConnectionsPage({
                     onClick={() =>
                       void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'home')
                     }
-                    className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:home-2-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <div className="flex-1 min-w-0 h-6 rounded bg-[#070707] border border-white/[0.05] px-2.5 flex items-center gap-2 text-xs">
+                <div className="flex-1 min-w-0 h-6 rounded bg-[#070707] border border-white/[0.08] px-2.5 flex items-center gap-2 text-xs">
                   {selection.kind === 'login' && selection.platform === 'google' ? (
                     <GoogleIcon colored className="w-3.5 h-3.5 shrink-0" />
                   ) : (
@@ -835,7 +835,7 @@ export function ConnectionsPage({
                       onClick={() =>
                         void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'toggle-audio')
                       }
-                      className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                      className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                     >
                       <Icon
                         icon={
@@ -857,7 +857,7 @@ export function ConnectionsPage({
                         setConfigConnectionId(selection.connectionId);
                         setSelection(null);
                       }}
-                      className="h-6 px-2 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-[11px] text-white/75 hover:text-white flex items-center gap-1 cursor-pointer"
+                      className="h-6 px-2 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-[11px] text-white/75 hover:text-white flex items-center gap-1 cursor-pointer"
                     >
                       <Icon icon="solar:settings-bold-duotone" className="w-3 h-3 text-sky-400" />
                       <span>Canais</span>
@@ -866,7 +866,7 @@ export function ConnectionsPage({
                   <button
                     type="button"
                     onClick={() => setSelection(null)}
-                    className="h-6 w-6 rounded bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
                   >
                     <Icon icon="solar:close-bold-duotone" className="w-3.5 h-3.5" />
                   </button>
@@ -883,9 +883,9 @@ export function ConnectionsPage({
               const official = snapshot?.officialStreams?.[configConnection.platform] ?? [];
               return (
                 <div key={configConnection.id} className="flex flex-1 min-h-0 flex-col mg-tab-enter">
-                  <div className="flex items-center justify-between gap-3 p-3.5 border-b border-white/[0.05] shrink-0">
+                  <div className="flex items-center justify-between gap-3 p-3.5 border-b border-white/[0.08] shrink-0">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+                      <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
                         <Icon
                           icon={configConnection.platform === 'twitch' ? 'ri:twitch-fill' : 'ri:kick-fill'}
                           className={`h-5 w-5 ${configConnection.platform === 'twitch' ? 'text-purple-400' : 'text-emerald-400'}`}
@@ -917,7 +917,7 @@ export function ConnectionsPage({
                           onClick={() =>
                             setSelection({ kind: 'connection', connectionId: configConnection.id })
                           }
-                          className="h-8 px-3 rounded-lg bg-[#141414] border border-white/[0.07] hover:border-white/[0.11] active:bg-[#1A1A1A] text-xs text-emerald-400 flex items-center gap-1.5 cursor-pointer"
+                          className="h-8 px-3 rounded-lg bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] active:bg-[#222222] text-xs text-emerald-400 flex items-center gap-1.5 cursor-pointer"
                         >
                           <Icon icon="solar:play-bold-duotone" className="w-3.5 h-3.5" />
                           <span>Assistir</span>
@@ -965,10 +965,10 @@ export function ConnectionsPage({
                                 watchMode: opt.id,
                               })
                             }
-                            className={`h-8 rounded-lg border flex items-center justify-center transition-all cursor-pointer active:bg-[#141414] active:border-white/[0.11] ${
+                            className={`h-8 rounded-lg border flex items-center justify-center transition-all cursor-pointer active:bg-[#1A1A1A] active:border-white/[0.11] ${
                               selected
-                                ? 'bg-[#141414] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] text-white'
-                                : 'bg-[#141414] border-white/[0.07] text-white/50 hover:text-white'
+                                ? 'bg-[#1A1A1A] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] text-white'
+                                : 'bg-[#1A1A1A] border-white/[0.09] text-white/50 hover:text-white'
                             }`}
                           >
                             <Icon icon={opt.icon} className="w-[18px] h-[18px]" />
@@ -983,7 +983,7 @@ export function ConnectionsPage({
                         className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden mg-tab-enter"
                       >
                         {official.length === 0 ? (
-                          <div className="flex-1 min-h-0 rounded-xl bg-[#070707] border border-white/[0.05] flex items-center justify-center p-6">
+                          <div className="flex-1 min-h-0 rounded-xl bg-[#070707] border border-white/[0.08] flex items-center justify-center p-6">
                             <p className="text-xs text-white/40 text-center">
                               Abra ou mantenha uma conta PokeIdle rodando para carregar os canais oficiais ao
                               vivo.
@@ -995,7 +995,7 @@ export function ConnectionsPage({
                               {official.map((ch) => (
                                 <div
                                   key={`${ch.platform}:${ch.slug}`}
-                                  className="flex items-center justify-between gap-2 rounded-lg bg-[#0E0E0E] border border-white/[0.05] p-2 text-xs hover:border-white/[0.11] transition-colors"
+                                  className="flex items-center justify-between gap-2 rounded-lg bg-[#121212] border border-white/[0.08] p-2 text-xs hover:border-white/[0.15] transition-colors"
                                 >
                                   <div className="flex items-center gap-2.5 min-w-0">
                                     <span
@@ -1069,7 +1069,7 @@ export function ConnectionsPage({
                             value={configChannelInput}
                             onChange={(event) => setConfigChannelInput(event.target.value)}
                             placeholder="Nome ou link do canal"
-                            className="min-w-0 flex-1 rounded-lg bg-[#070707] border border-white/[0.07] px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
+                            className="min-w-0 flex-1 rounded-lg bg-[#070707] border border-white/[0.09] px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
                           />
                           <button
                             type="submit"
@@ -1085,7 +1085,7 @@ export function ConnectionsPage({
                         </form>
 
                         {channels.length === 0 ? (
-                          <div className="flex-1 min-h-0 rounded-xl bg-[#070707] border border-white/[0.05] flex items-center justify-center p-6">
+                          <div className="flex-1 min-h-0 rounded-xl bg-[#070707] border border-white/[0.08] flex items-center justify-center p-6">
                             <p className="text-xs text-white/40 text-center">
                               Nenhum canal salvo ainda. Adicione acima ou mova um canal de Recomendados.
                             </p>
@@ -1103,7 +1103,7 @@ export function ConnectionsPage({
                                   <div
                                     key={ch}
                                     title={ch}
-                                    className="flex items-center gap-2 rounded-lg bg-[#0E0E0E] border border-white/[0.05] p-2 text-xs hover:border-white/[0.11] transition-colors"
+                                    className="flex items-center gap-2 rounded-lg bg-[#121212] border border-white/[0.08] p-2 text-xs hover:border-white/[0.15] transition-colors"
                                   >
                                     <span
                                       className={`h-2 w-2 rounded-full shrink-0 ${
@@ -1200,8 +1200,8 @@ export function ConnectionsPage({
           }}
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
         >
-          <div className="w-full max-w-sm rounded-xl bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-hidden mg-pop-enter p-3">
-            <div className="mx-auto h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-3">
+          <div className="w-full max-w-sm rounded-xl bg-[#121212] border border-white/[0.09] shadow-2xl overflow-hidden mg-pop-enter p-3">
+            <div className="mx-auto h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center mb-3">
               <Icon icon="solar:users-group-rounded-bold-duotone" className="w-5 h-5 text-white/75" />
             </div>
             <div
@@ -1227,8 +1227,8 @@ export function ConnectionsPage({
                     }}
                     className={`h-12 rounded-lg border px-3 flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-95 ${
                       active
-                        ? 'bg-[#141414] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] text-white'
-                        : 'bg-[#141414] border-white/[0.05] text-white/70 hover:border-white/[0.11] hover:text-white'
+                        ? 'bg-[#1A1A1A] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] text-white'
+                        : 'bg-[#1A1A1A] border-white/[0.08] text-white/70 hover:border-white/[0.15] hover:text-white'
                     }`}
                   >
                     <span className="text-xs font-medium truncate">{s.name}</span>
@@ -1245,7 +1245,7 @@ export function ConnectionsPage({
           <button
             type="button"
             onClick={() => setAccountPickerOpen(false)}
-            className="mg-btn-icon h-9 w-9 bg-[#0E0E0E] hover:bg-[#141414] mg-pop-enter"
+            className="mg-btn-icon h-9 w-9 bg-[#1A1A1A] hover:bg-[#222222] mg-pop-enter"
           >
             <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
           </button>

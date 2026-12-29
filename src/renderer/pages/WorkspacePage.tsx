@@ -7,7 +7,7 @@ import { useSlotMetrics } from '../state/metricsStore';
 function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
   const slotMetric = useSlotMetrics(slotId) ?? fallback;
   return (
-    <div className="mg-slot-metrics inline-flex items-center gap-1.5 rounded bg-[#141414] border border-white/[0.07] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
+    <div className="mg-slot-metrics inline-flex items-center gap-1.5 rounded bg-[#1A1A1A] border border-white/[0.09] px-1.5 h-[22px] text-[10px] text-white/70 tabular-nums mr-0.5">
       <span className="inline-flex items-center gap-1">
         <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3 h-3 shrink-0 text-emerald-400" />
         <span className="text-white/90 font-medium w-[30px] text-right">
@@ -127,8 +127,8 @@ export function WorkspacePage({
       <div
         key={slot.id}
         data-slot-card={slot.id}
-        className={`mg-slot-card h-full w-full min-h-0 min-w-0 rounded-xl bg-[#0E0E0E] border flex flex-col overflow-hidden transition-colors duration-150 ${
-          rt?.focused ? 'border-white/[0.11]' : 'border-white/[0.05]'
+        className={`mg-slot-card h-full w-full min-h-0 min-w-0 rounded-xl bg-[#121212] border flex flex-col overflow-hidden transition-colors duration-150 ${
+          rt?.focused ? 'border-white/[0.11]' : 'border-white/[0.08]'
         }`}
       >
         <div
@@ -143,14 +143,14 @@ export function WorkspacePage({
             aria-label={`Focar ${slot.name}`}
             disabled={!running}
             onClick={() => void window.midgard.focusSlot(slot.id)}
-            className="flex min-w-0 flex-1 items-center gap-1 text-left disabled:cursor-default"
+            className="flex min-w-0 flex-1 items-center gap-1 text-left cursor-pointer disabled:cursor-default"
           >
             <span
               className={`h-1.5 w-1.5 rounded-full shrink-0 ${running ? 'bg-emerald-400' : 'bg-white/25'} ${rt?.focused ? 'shadow-[0_0_5px_rgba(255,255,255,0.28)]' : ''}`}
             />
             <span
-              className="relative h-5 min-w-0 shrink-0 flex items-center"
-              style={{ width: `${Math.min(Math.max(slot.name.length + 1, 6), 24)}ch` }}
+              className="relative h-5 min-w-0 flex items-center"
+              style={{ maxWidth: `${Math.min(Math.max(slot.name.length + 1, 6), 24)}ch` }}
             >
               <span
                 className={`w-full truncate font-medium transition-colors duration-150 ${
@@ -172,7 +172,7 @@ export function WorkspacePage({
                 event.stopPropagation();
                 onEditSlot(slot);
               }}
-              className="h-[22px] w-[22px] rounded-md bg-[#141414] border border-white/[0.07] text-amber-400 hover:border-white/[0.11] flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.09] text-amber-400 hover:bg-[#222222] hover:border-white/[0.15] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:pen-bold-duotone" className="w-3.5 h-3.5" />
             </button>
@@ -184,7 +184,7 @@ export function WorkspacePage({
                   [zoomKey]: Number((currentZoom - 0.1).toFixed(2)),
                 })
               }
-              className="h-[22px] w-[22px] rounded-md bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:magnifier-zoom-out-line-duotone" className="w-3.5 h-3.5" />
             </button>
@@ -196,7 +196,7 @@ export function WorkspacePage({
                   [zoomKey]: Number((currentZoom + 0.1).toFixed(2)),
                 })
               }
-              className="h-[22px] w-[22px] rounded-md bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <Icon icon="solar:magnifier-zoom-in-line-duotone" className="w-3.5 h-3.5" />
             </button>
@@ -210,7 +210,7 @@ export function WorkspacePage({
                   onConfirm: () => void window.midgard.toggleSlotRunning(slot.id),
                 })
               }
-              className="h-[22px] w-[22px] rounded-md bg-[#141414] border border-white/[0.07] hover:bg-[#1A1A1A] flex items-center justify-center transition-colors cursor-pointer"
+              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] flex items-center justify-center transition-colors cursor-pointer"
             >
               {running ? (
                 <Icon icon="solar:power-bold-duotone" className="w-3.5 h-3.5 text-rose-400" />
@@ -283,7 +283,7 @@ export function WorkspacePage({
   return (
     <div ref={stageRef} className="h-full w-full flex flex-col overflow-hidden">
       {groupSlots.length === 0 ? (
-        <div className="h-full rounded-xl border border-dashed border-white/[0.07] flex flex-col items-center justify-center text-center gap-3 p-6">
+        <div className="h-full rounded-xl border border-dashed border-white/[0.09] flex flex-col items-center justify-center text-center gap-3 p-6">
           <p className="text-sm text-white/60">Nenhuma janela configurada.</p>
           <button type="button" onClick={onAddAccount} className="mg-btn-icon">
             <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />

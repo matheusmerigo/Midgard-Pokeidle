@@ -153,7 +153,10 @@ export function App() {
         />
 
         <main className="flex-1 min-w-0 overflow-hidden">
-          <div key={snapshot.ui.activePage} className="h-full w-full mg-page-enter">
+          <div
+            key={snapshot.ui.activePage}
+            className={`h-full w-full ${snapshot.ui.activePage === 'workspace' || snapshot.ui.activePage === 'streams' ? '' : 'mg-page-enter'}`}
+          >
             {snapshot.ui.activePage === 'overview' && (
               <OverviewPage snapshot={snapshot} onOpenAccount={openAccountInWorkspace} />
             )}

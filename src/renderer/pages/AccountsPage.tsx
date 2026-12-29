@@ -8,7 +8,7 @@ import { getConnectionsIconClass, hasSlotConnection } from '../state/streamHelpe
 function SlotMetricsBadge({ slotId, fallback }: { slotId: string; fallback: SlotMetrics }) {
   const slotMetric = useSlotMetrics(slotId) ?? fallback;
   return (
-    <div className="hidden sm:inline-flex items-center gap-2 rounded-lg bg-[#141414] border border-white/[0.07] px-2.5 h-7 text-xs text-white/70 tabular-nums shrink-0">
+    <div className="hidden sm:inline-flex items-center gap-2 rounded-lg bg-[#1A1A1A] border border-white/[0.09] px-2.5 h-7 text-xs text-white/70 tabular-nums shrink-0">
       <span className="inline-flex items-center gap-1.5">
         <Icon icon="solar:cpu-bolt-bold-duotone" className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
         <strong className="text-white font-medium w-[34px] text-right">
@@ -88,7 +88,7 @@ export function AccountsPage({
         }}
       >
         {groupSlots.length === 0 ? (
-          <div className="rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-10 text-center text-xs text-white/45">
+          <div className="rounded-xl bg-[#121212] border border-white/[0.08] p-10 text-center text-xs text-white/45">
             Nenhuma conta neste grupo. Clique em <strong>Nova conta</strong> para adicionar.
           </div>
         ) : (
@@ -122,7 +122,7 @@ export function AccountsPage({
                       setDraggedId(null);
                       setDropIndex(null);
                     }}
-                    className={`group/row rounded-lg bg-[#0E0E0E] border border-white/[0.05] p-3.5 flex flex-wrap items-center justify-between gap-3 transition-opacity ${
+                    className={`group/row rounded-lg bg-[#121212] border border-white/[0.08] p-3.5 flex flex-wrap items-center justify-between gap-3 transition-opacity ${
                       isDragging ? 'opacity-40' : ''
                     }`}
                   >
@@ -248,7 +248,7 @@ export function AccountsPage({
           }}
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
         >
-          <div className="rounded-xl bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-hidden mg-pop-enter p-3 space-y-2.5">
+          <div className="rounded-xl bg-[#121212] border border-white/[0.09] shadow-2xl overflow-hidden mg-pop-enter p-3 space-y-2.5">
             <div className="text-center text-xs font-medium text-white/85 truncate px-1">{menuSlot.name}</div>
 
             <div className="grid grid-cols-5 gap-2">
@@ -347,7 +347,7 @@ export function AccountsPage({
           <button
             type="button"
             onClick={() => setMenuSlotId(null)}
-            className="mg-btn-icon h-9 w-9 bg-[#0E0E0E] hover:bg-[#141414] mg-pop-enter"
+            className="mg-btn-icon h-9 w-9 bg-[#1A1A1A] hover:bg-[#222222] mg-pop-enter"
           >
             <Icon icon="solar:close-bold-duotone" className="w-[18px] h-[18px] text-rose-400" />
           </button>

@@ -160,7 +160,7 @@
 @layer base {
   :root {
     --mg-bg: #070707;
-    --mg-surface: #0e0e0e;
+    --mg-surface: #121212;
     --mg-text: #ffffff;
   }
 
@@ -212,7 +212,7 @@
     inset: 0;
     pointer-events: none;
     z-index: -1;
-    background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px);
     background-size: 22px 22px;
     -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 85%);
     mask-image: linear-gradient(to bottom, #000 0%, transparent 85%);
@@ -222,8 +222,8 @@
     height: 2rem;
     padding: 0 0.75rem;
     border-radius: 0.5rem;
-    background-color: #141414;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    background-color: #1a1a1a;
+    border: 1px solid rgba(255, 255, 255, 0.09);
     color: rgba(255, 255, 255, 0.8);
     font-size: 0.75rem;
     font-weight: 500;
@@ -238,17 +238,12 @@
     cursor: pointer;
   }
 
-  .mg-btn:hover {
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.11);
-  }
-
   .mg-btn-icon {
     height: 2rem;
     width: 2rem;
     border-radius: 0.5rem;
-    background-color: #141414;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    background-color: #1a1a1a;
+    border: 1px solid rgba(255, 255, 255, 0.09);
     color: rgba(255, 255, 255, 0.75);
     display: inline-flex;
     align-items: center;
@@ -261,26 +256,28 @@
     cursor: pointer;
   }
 
-  .mg-btn:active,
-  .mg-btn-icon:active {
-    background-color: #1a1a1a;
-    border-color: rgba(255, 255, 255, 0.11);
-    transform: scale(0.96);
-  }
-
-  .mg-btn-icon:hover {
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.11);
-  }
-
   .mg-btn-icon:disabled,
   .mg-btn:disabled {
     opacity: 0.35;
     cursor: default;
   }
 
+  .mg-btn:hover:not(:disabled),
+  .mg-btn-icon:hover:not(:disabled) {
+    background-color: #222222;
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.15);
+  }
+
+  .mg-btn:active:not(:disabled),
+  .mg-btn-icon:active:not(:disabled) {
+    background-color: #222222;
+    border-color: rgba(255, 255, 255, 0.15);
+    transform: scale(0.96);
+  }
+
   .mg-btn-active {
-    background-color: #141414;
+    background-color: #1a1a1a;
     background-image: linear-gradient(
       to right,
       rgba(255, 255, 255, 0.02),

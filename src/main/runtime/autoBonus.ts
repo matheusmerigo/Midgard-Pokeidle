@@ -13,7 +13,7 @@ export interface ChannelReward {
   bitsOnly: boolean;
 }
 
-const USER_INTERACTION_GRACE_MS = 120_000;
+export const USER_INTERACTION_GRACE_MS = 120_000;
 
 export function parsePointsNumber(raw: string | null | undefined): number | null {
   const text = String(raw || '')
@@ -51,17 +51,16 @@ export function pickBestRewardForBonus(
   minReserve: number,
   now = Date.now(),
 ): ChannelReward | null {
-  const candidates = rewards
-    .filter((reward) => {
-      if (classifyBonusReward(reward.title) !== kind) return false;
-      if (!reward.enabled || reward.paused || reward.outOfStock) return false;
-      if (reward.requiresInput || reward.subOnly || reward.bitsOnly) return false;
-      if (reward.cooldownUntil > now) return false;
-      if (!Number.isFinite(reward.cost) || reward.cost <= 0) return false;
-      return balance >= reward.cost + Math.max(0, minReserve);
-    })
-    .sort((a, b) => a.cost - b.cost);
-  return candidates[0] ?? null;
+  let best: ChannelReward | null = null;
+  for (const reward of rewards) {
+    if (!reward.enabled || reward.paused || reward.outOfStock) continue;
+    if (reward.requiresInput || reward.subOnly || reward.bitsOnly) continue;
+    if (!Number.isFinite(reward.cooldownUntil) || reward.cooldownUntil > now) continue;
+    if (!Number.isSafeInteger(reward.cost) || reward.cost <= 0) continue;
+    if (best && reward.cost >= best.cost) continue;
+    if (classifyBonusReward(reward.title) === kind) best = reward;
+  }
+  return best && balance >= best.cost + Math.max(0, minReserve) ? best : null;
 }
 
 const READ_POINTS_SCRIPT = `(platform) => {
@@ -259,9 +258,14 @@ export async function redeemChannelReward(
   rewardTitle: string,
   cost: number,
   canProceed: () => boolean,
+  expectedBalance: number,
 ): Promise<{ ok: boolean; reason?: string }> {
   try {
     for (const stage of ['open', 'confirm']) {
+      if (stage === 'confirm' && !canProceed()) return { ok: false, reason: 'state-changed' };
+      if (stage === 'confirm' && (await readChannelBalance(wc, platform, true)) !== expectedBalance) {
+        return { ok: false, reason: 'balance-changed' };
+      }
       if (wc.isDestroyed() || !canProceed()) return { ok: false, reason: 'state-changed' };
       const args = [platform, rewardTitle, cost, stage].map((value) => JSON.stringify(value)).join(',');
       const result = await wc.executeJavaScript(`(${REDEEM_REWARD_SCRIPT})(${args})`);

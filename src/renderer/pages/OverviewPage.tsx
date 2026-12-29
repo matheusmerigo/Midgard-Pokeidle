@@ -1,5 +1,6 @@
 import { Icon } from '@iconify/react';
-import { formatCompactMetric } from '../../shared/formatCompact';
+import { memo, useMemo } from 'react';
+import { formatCompactMetric, parseLocalizedNumber } from '../../shared/formatCompact';
 import type { AppSnapshot, Slot, SlotGameAccountInfo, SlotRuntime } from '../../shared/types';
 import { useTotalMetrics } from '../state/metricsStore';
 
@@ -8,7 +9,7 @@ function TotalMetricValue({ kind }: { kind: 'ram' | 'cpu' }) {
   return <>{kind === 'ram' ? metrics.totalMemoryMB : metrics.totalCpu.toFixed(1)}</>;
 }
 
-function PokeIdleXpBar({
+const PokeIdleXpBar = memo(function PokeIdleXpBar({
   value,
   text,
   tooltip,
@@ -37,7 +38,7 @@ function PokeIdleXpBar({
       </span>
     </div>
   );
-}
+});
 
 interface OverviewPageProps {
   snapshot: AppSnapshot;
@@ -91,9 +92,7 @@ function qualityTier(value: number): number {
 
 function parseQuality(detail: string): number | undefined {
   const value = detail.match(/^Q\s*([\d.,]+)$/i)?.[1];
-  if (!value) return undefined;
-  const parsed = Number(value.replace(/\./g, '').replace(',', '.'));
-  return Number.isFinite(parsed) ? parsed : undefined;
+  return value ? parseLocalizedNumber(value) : undefined;
 }
 
 function tierFromCuts(value: number, cuts: number[]): number {
@@ -144,7 +143,13 @@ function isCompleteOverviewAccount(account: SlotGameAccountInfo): boolean {
   );
 }
 
-function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }: OverviewAccountCardProps) {
+const OverviewAccountCard = memo(function OverviewAccountCard({
+  slot,
+  runtime,
+  account,
+  isMulti,
+  onOpenAccount,
+}: OverviewAccountCardProps) {
   const running = Boolean(runtime);
   const accountReady = Boolean(account && !account.loading);
   const title = (
@@ -154,16 +159,18 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
     </>
   );
   const profilePlates = accountReady ? pokemonProfilePlates(account) : [];
-  const pokemonXpPercentText =
-    accountReady && typeof account?.pokemonXpPercent === 'number' && Number.isFinite(account.pokemonXpPercent)
-      ? `${account.pokemonXpPercent.toFixed(2).replace('.', ',')}%`
-      : undefined;
+  const metrics = [
+    { label: 'XP', value: accountReady ? account?.xpPerHour : undefined },
+    { label: 'Lucro', value: accountReady ? account?.goldPerHour : undefined },
+    { label: 'Abates', value: accountReady ? account?.killsPerHour : undefined },
+    { label: 'Capturas', value: accountReady ? account?.capturesPerHour : undefined },
+  ];
 
   return (
     <button
       type="button"
       onClick={() => onOpenAccount(slot.id)}
-      className="w-full overflow-hidden rounded-xl bg-[#070707]/80 hover:bg-[#070707] border border-white/[0.05] hover:border-white/[0.11] p-2 flex flex-col gap-1.5 text-left transition-colors cursor-pointer"
+      className="w-full overflow-hidden rounded-xl bg-[#121212] hover:bg-[#161616] border border-white/[0.08] hover:border-white/[0.15] p-2 flex flex-col gap-1.5 text-left transition-colors cursor-pointer"
     >
       <div className="flex items-center gap-2 min-w-0">
         <span
@@ -176,8 +183,8 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         <span className="text-xs font-semibold text-white truncate">{title}</span>
       </div>
 
-      <div className="flex min-w-0 flex-col items-center gap-1 rounded-lg border border-white/[0.05] bg-[#0E0E0E] p-2">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#070707]/70">
+      <div className="flex min-w-0 flex-col items-center gap-1 rounded-lg border border-white/[0.09] bg-[#1A1A1A] p-2">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#121212]">
           {accountReady && account?.trainerSprite ? (
             <img
               src={account.trainerSprite}
@@ -202,8 +209,8 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-col items-center gap-1 rounded-lg bg-[#0E0E0E] border border-white/[0.05] p-2">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#070707]/70">
+      <div className="flex min-w-0 flex-col items-center gap-1 rounded-lg bg-[#1A1A1A] border border-white/[0.09] p-2">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#121212]">
           {accountReady && account?.pokemonSprite ? (
             <img
               src={account.pokemonSprite}
@@ -227,7 +234,6 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         <div className="w-full min-w-0 px-1">
           <PokeIdleXpBar
             value={accountReady ? account?.pokemonXpPercent : undefined}
-            text={pokemonXpPercentText}
             tooltip={accountReady ? account?.pokemonXpText : undefined}
             label="XP do Pokémon"
           />
@@ -253,99 +259,74 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
       )}
 
       <div className="grid grid-cols-2 gap-1.5 text-center">
-        <div className="min-w-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
+        {metrics.map((metric) => (
           <div
-            title={accountReady ? (account?.xpPerHour ?? '—') : '—'}
-            className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
+            key={metric.label}
+            className="min-w-0 rounded-lg bg-[#1A1A1A] border border-white/[0.09] px-2 py-1.5"
           >
-            {formatCompactMetric(accountReady ? account?.xpPerHour : undefined)}
+            <div
+              title={metric.value ?? '—'}
+              className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
+            >
+              {formatCompactMetric(metric.value)}
+            </div>
+            <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">
+              {metric.label}
+            </div>
           </div>
-          <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">XP</div>
-        </div>
-        <div className="min-w-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
-          <div
-            title={accountReady ? (account?.goldPerHour ?? '—') : '—'}
-            className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
-          >
-            {formatCompactMetric(accountReady ? account?.goldPerHour : undefined)}
-          </div>
-          <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">Lucro</div>
-        </div>
-        <div className="min-w-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
-          <div
-            title={accountReady ? (account?.killsPerHour ?? '—') : '—'}
-            className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
-          >
-            {formatCompactMetric(accountReady ? account?.killsPerHour : undefined)}
-          </div>
-          <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">Abates</div>
-        </div>
-        <div className="min-w-0 rounded-lg bg-[#0E0E0E] border border-white/[0.05] px-2 py-1.5">
-          <div
-            title={accountReady ? (account?.capturesPerHour ?? '—') : '—'}
-            className="min-w-0 truncate text-xs font-semibold text-white tabular-nums"
-          >
-            {formatCompactMetric(accountReady ? account?.capturesPerHour : undefined)}
-          </div>
-          <div className="text-[10px] font-medium uppercase tracking-wider text-white/45">Capturas</div>
-        </div>
+        ))}
       </div>
     </button>
   );
-}
+});
 
 export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
-  const detectedGameAccounts = snapshot.slots.reduce(
-    (total, slot) =>
-      total + (snapshot.overview[slot.id]?.accounts.filter(isCompleteOverviewAccount).length ?? 0),
-    0,
-  );
-  const expectedGameAccounts = snapshot.slots.reduce((total, slot) => {
-    const overview = snapshot.overview[slot.id];
-    return total + (overview ? (overview.isMulti ? 4 : 1) : 0);
-  }, 0);
-  const undetectedGameAccounts = Math.max(expectedGameAccounts - detectedGameAccounts, 0);
-  const accountCards = snapshot.slots.flatMap<{
-    key: string;
-    slot: Slot;
-    runtime: SlotRuntime | undefined;
-    account?: SlotGameAccountInfo;
-    isMulti: boolean;
-  }>((slot) => {
-    const runtime = snapshot.runtime[slot.id];
-    const overview = snapshot.overview[slot.id];
-    const accounts = overview?.accounts.filter(isCompleteOverviewAccount) ?? [];
+  const { detectedGameAccounts, undetectedGameAccounts, accountCards } = useMemo(() => {
+    let detected = 0;
+    let expected = 0;
+    const cards: {
+      key: string;
+      slot: Slot;
+      runtime: SlotRuntime | undefined;
+      account?: SlotGameAccountInfo;
+      isMulti: boolean;
+    }[] = [];
 
-    if (overview?.isMulti) {
-      return accounts.map((account) => ({
-        key: `${slot.id}:${account.index}`,
-        slot,
-        runtime,
-        account,
-        isMulti: true,
-      }));
+    for (const slot of snapshot.slots) {
+      const runtime = snapshot.runtime[slot.id];
+      const overview = snapshot.overview[slot.id];
+      const accounts = overview?.accounts.filter(isCompleteOverviewAccount) ?? [];
+      detected += accounts.length;
+      if (overview) expected += overview.isMulti ? 4 : 1;
+
+      if (accounts.length > 0) {
+        const isMulti = Boolean(overview?.isMulti);
+        for (const account of accounts) {
+          cards.push({
+            key: `${slot.id}:${account.index}`,
+            slot,
+            runtime,
+            account,
+            isMulti,
+          });
+        }
+      }
     }
 
-    if (accounts.length > 0) {
-      return accounts.map((account) => ({
-        key: `${slot.id}:${account.index}`,
-        slot,
-        runtime,
-        account,
-        isMulti: false,
-      }));
-    }
-
-    return [];
-  });
+    return {
+      detectedGameAccounts: detected,
+      undetectedGameAccounts: Math.max(expected - detected, 0),
+      accountCards: cards,
+    };
+  }, [snapshot.slots, snapshot.runtime, snapshot.overview]);
 
   return (
     <div className="h-full w-full flex flex-col gap-2 overflow-hidden">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 shrink-0">
-        <div className="rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-3 flex items-center">
+        <div className="rounded-xl bg-[#121212] border border-white/[0.08] p-3 flex items-center">
           <div className="w-full grid grid-cols-2 gap-3">
             <div className="flex flex-col items-center text-center" title="Contas do PokeIdle detectadas">
-              <span className="h-8 w-8 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1.5">
+              <span className="h-8 w-8 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center mb-1.5">
                 <Icon
                   icon="solar:users-group-rounded-bold-duotone"
                   className="w-[18px] h-[18px] text-emerald-400"
@@ -357,7 +338,7 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
               className="flex flex-col items-center text-center"
               title="Painéis do Multi ainda não detectados"
             >
-              <span className="h-8 w-8 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1.5">
+              <span className="h-8 w-8 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center mb-1.5">
                 <Icon
                   icon="solar:users-group-rounded-bold-duotone"
                   className="w-[18px] h-[18px] text-white/40"
@@ -368,10 +349,10 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-3 flex items-center">
+        <div className="rounded-xl bg-[#121212] border border-white/[0.08] p-3 flex items-center">
           <div className="w-full grid grid-cols-2 gap-3">
             <div className="flex flex-col items-center text-center">
-              <span className="h-8 w-8 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1.5">
+              <span className="h-8 w-8 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center mb-1.5">
                 <Icon icon="solar:server-square-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
@@ -382,7 +363,7 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
               </div>
             </div>
             <div className="flex flex-col items-center text-center">
-              <span className="h-8 w-8 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1.5">
+              <span className="h-8 w-8 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center mb-1.5">
                 <Icon icon="solar:cpu-bolt-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
               </span>
               <div className="relative inline-block text-xl font-semibold text-white tabular-nums">
@@ -396,10 +377,14 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-2 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto">
         {snapshot.slots.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-xs text-white/40">
+          <div className="flex h-full items-center justify-center rounded-xl bg-[#121212] border border-white/[0.08] text-xs text-white/40">
             Nenhuma conta cadastrada ainda.
+          </div>
+        ) : accountCards.length === 0 ? (
+          <div className="flex h-full items-center justify-center rounded-xl bg-[#121212] border border-white/[0.08] text-xs text-white/40">
+            Nenhuma conta do PokeIdle detectada no momento.
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 items-start">

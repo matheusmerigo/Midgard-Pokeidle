@@ -84,19 +84,24 @@ test('redemption rechecks authorization before confirming and propagates missing
   const wc = {
     isDestroyed: () => false,
     executeJavaScript: (script: string) => {
+      if (script.includes('community-points-summary') && !script.includes('rewardTitle')) return '1000';
       calls.push(script);
       return calls.length === 1 ? { ok: true } : { ok: false, reason: 'confirmation-missing' };
     },
   } as unknown as WebContents;
   assert.equal(
-    (await redeemChannelReward(wc, 'kick', 'Boost XP', 300, () => !calls.length)).reason,
+    (await redeemChannelReward(wc, 'kick', 'Boost XP', 300, () => !calls.length, 1000)).reason,
     'state-changed',
   );
   assert.equal(calls.length, 1);
   calls.length = 0;
   assert.equal(
-    (await redeemChannelReward(wc, 'kick', 'Boost XP', 300, () => true)).reason,
+    (await redeemChannelReward(wc, 'kick', 'Boost XP', 300, () => true, 1000)).reason,
     'confirmation-missing',
   );
   assert.equal(calls.length, 2);
+  calls.length = 0;
+  const changed = await redeemChannelReward(wc, 'kick', 'Boost XP', 300, () => true, 1100);
+  assert.equal(changed.reason, 'balance-changed');
+  assert.equal(calls.length, 1);
 });

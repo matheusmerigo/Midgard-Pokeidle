@@ -91,9 +91,9 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
     <div className="h-full overflow-y-auto pr-0.5 grid grid-cols-1 xl:grid-cols-2 gap-3 auto-rows-max">
       {/* Row 1: Numeric resource & maintenance timers */}
       <div className="contents">
-        <div className="rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-4 flex items-center justify-between gap-4">
+        <div className="rounded-xl bg-[#121212] border border-white/[0.08] p-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:server-square-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
             </div>
             <div className="min-w-0">
@@ -126,7 +126,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
                   memoryGuardMB: Math.max(0, Number(e.target.value) || 0),
                 })
               }
-              className="w-16 h-8 rounded-lg bg-[#070707] border border-white/[0.07] px-2 text-xs text-white text-center tabular-nums focus:outline-none"
+              className="w-16 h-8 rounded-lg bg-[#070707] border border-white/[0.09] px-2 text-xs text-white text-center tabular-nums focus:outline-none"
             />
             <button
               type="button"
@@ -142,9 +142,9 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-4 flex items-center justify-between gap-3">
+        <div className="rounded-xl bg-[#121212] border border-white/[0.08] p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:restart-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
             </div>
             <div className="min-w-0">
@@ -177,7 +177,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
                   autoReloadMinutes: Math.max(0, Number(e.target.value) || 0),
                 })
               }
-              className="w-16 h-8 rounded-lg bg-[#070707] border border-white/[0.07] px-2 text-xs text-white text-center tabular-nums focus:outline-none"
+              className="w-16 h-8 rounded-lg bg-[#070707] border border-white/[0.09] px-2 text-xs text-white text-center tabular-nums focus:outline-none"
             />
             <button
               type="button"
@@ -195,7 +195,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
 
         <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:broom-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
             </div>
             <div className="min-w-0">
@@ -219,7 +219,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
               step={30}
               value={settings.autoCacheCleanMinutes ?? 0}
               onChange={(e) => setCacheCleanMinutes(Number(e.target.value))}
-              className="w-16 h-8 rounded-lg bg-[#070707] border border-white/[0.07] px-2 text-xs text-white text-center tabular-nums focus:outline-none"
+              className="w-16 h-8 rounded-lg bg-[#070707] border border-white/[0.09] px-2 text-xs text-white text-center tabular-nums focus:outline-none"
             />
             <button
               type="button"
@@ -236,7 +236,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
       <div className="contents">
         <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:minimize-square-3-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
             </div>
             <div className="min-w-0">
@@ -253,7 +253,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
 
         <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:rocket-2-bold-duotone" className="hidden" />
             </div>
             <div className="min-w-0">
@@ -273,9 +273,9 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
 
       {/* Row 3: Stability & power */}
       <div className="contents">
-        <div className="rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-4 flex items-center justify-between gap-4">
+        <div className="rounded-xl bg-[#121212] border border-white/[0.08] p-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:wi-fi-cog-bold-duotone" className="w-[18px] h-[18px] text-amber-400" />
             </div>
             <div className="min-w-0">
@@ -294,7 +294,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
 
         <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:moon-sleep-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
             </div>
             <div className="min-w-0">
@@ -316,7 +316,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
       <div className="contents">
         <div className="hidden">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:folder-with-files-bold-duotone" className="w-[18px] h-[18px] text-sky-400" />
             </div>
             <div className="min-w-0">
@@ -343,7 +343,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
                 if (res.error) setBackupMessage({ kind: 'error', text: res.error });
                 else setBackupMessage({ kind: 'ok', text: 'Backup exportado com sucesso.' });
               }}
-              className="h-8 px-3 rounded-lg bg-[#141414] border border-white/[0.07] hover:border-white/[0.11] active:bg-[#1A1A1A] text-xs font-medium text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-8 px-3 rounded-lg bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] active:bg-[#222222] text-xs font-medium text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Icon icon="solar:download-minimalistic-bold-duotone" className="w-4 h-4 text-emerald-400" />
               Exportar
@@ -362,7 +362,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
                   });
                 }
               }}
-              className="h-8 px-3 rounded-lg bg-[#141414] border border-white/[0.07] hover:border-white/[0.11] active:bg-[#1A1A1A] text-xs font-medium text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-8 px-3 rounded-lg bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] active:bg-[#222222] text-xs font-medium text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Icon icon="solar:folder-with-files-bold-duotone" className="w-4 h-4 text-sky-400" />
               Importar
@@ -370,9 +370,9 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#0E0E0E] border border-white/[0.05] p-4 flex items-center justify-between gap-4">
+        <div className="rounded-xl bg-[#121212] border border-white/[0.08] p-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
               <Icon icon="solar:cloud-download-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
             </div>
             <div className="min-w-0">
@@ -404,7 +404,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
               <button
                 type="button"
                 onClick={() => void window.midgard.downloadUpdate()}
-                className="h-8 px-3 rounded-lg bg-[#141414] border border-white/[0.07] hover:border-white/[0.11] active:bg-[#1A1A1A] text-xs font-medium text-emerald-400 flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="h-8 px-3 rounded-lg bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] active:bg-[#222222] text-xs font-medium text-emerald-400 flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Icon icon="solar:download-minimalistic-bold-duotone" className="w-4 h-4" />
                 Baixar
@@ -413,7 +413,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
               <button
                 type="button"
                 onClick={() => void window.midgard.installUpdate()}
-                className="h-8 px-3 rounded-lg bg-[#141414] border border-white/[0.07] hover:border-white/[0.11] active:bg-[#1A1A1A] text-xs font-medium text-emerald-400 flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="h-8 px-3 rounded-lg bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] active:bg-[#222222] text-xs font-medium text-emerald-400 flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Icon icon="solar:restart-bold-duotone" className="w-4 h-4" />
                 Reiniciar e atualizar
@@ -440,7 +440,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
       {/* Row 5: Stream channels (full width) */}
       <div className="hidden">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center shrink-0">
+          <div className="h-9 w-9 rounded-lg bg-[#1A1A1A] border border-white/[0.09] flex items-center justify-center shrink-0">
             <Icon
               icon="solar:clapperboard-play-bold-duotone"
               className="w-[18px] h-[18px] text-fuchsia-400"
@@ -456,7 +456,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="rounded-xl bg-[#070707] border border-white/[0.05] p-3 space-y-1.5">
+          <div className="rounded-xl bg-[#070707] border border-white/[0.08] p-3 space-y-1.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-purple-400">
               <Icon icon="ri:twitch-fill" className="w-3.5 h-3.5" />
               Twitch
@@ -468,11 +468,11 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
               onBlur={() => saveChannels('twitchChannels', twitchText)}
               onKeyDown={(e) => e.key === 'Enter' && saveChannels('twitchChannels', twitchText)}
               placeholder="canal1, canal2, canal3..."
-              className="w-full rounded-lg bg-[#0E0E0E] border border-white/[0.07] px-3 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
+              className="w-full rounded-lg bg-[#121212] border border-white/[0.09] px-3 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
             />
           </div>
 
-          <div className="rounded-xl bg-[#070707] border border-white/[0.05] p-3 space-y-1.5">
+          <div className="rounded-xl bg-[#070707] border border-white/[0.08] p-3 space-y-1.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
               <Icon icon="ri:kick-fill" className="w-3.5 h-3.5" />
               Kick
@@ -484,7 +484,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
               onBlur={() => saveChannels('kickChannels', kickText)}
               onKeyDown={(e) => e.key === 'Enter' && saveChannels('kickChannels', kickText)}
               placeholder="canal1, canal2, canal3..."
-              className="w-full rounded-lg bg-[#0E0E0E] border border-white/[0.07] px-3 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
+              className="w-full rounded-lg bg-[#121212] border border-white/[0.09] px-3 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/[0.11]"
             />
           </div>
         </div>
