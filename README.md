@@ -6,11 +6,12 @@
 
 Hub desktop multi-conta para **PokeIdle** com baixo consumo de CPU/GPU, sessões isoladas e integração nativa com **Twitch** e **Kick**.
 
-[![Versão](https://img.shields.io/badge/versão-v0.2.0-10b981?style=flat-square)](./CHANGELOG.md)
-[![Plataforma](https://img.shields.io/badge/plataforma-Windows%20x64-0ea5e9?style=flat-square)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest)
-[![Licença](https://img.shields.io/badge/licença-MIT-neutral?style=flat-square)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/matheusmerigo/Midgard-Pokeidle?style=flat-square&label=release&color=10b981)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/matheusmerigo/Midgard-Pokeidle/total?style=flat-square&label=downloads&color=0ea5e9)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases)
+[![Licença](https://img.shields.io/github/license/matheusmerigo/Midgard-Pokeidle?style=flat-square&label=licença&color=27272a)](./LICENSE)
+[![Última atualização](https://img.shields.io/github/last-commit/matheusmerigo/Midgard-Pokeidle?style=flat-square&label=atualizado&color=27272a)](https://github.com/matheusmerigo/Midgard-Pokeidle/commits/main)
 
-[Download](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) · [Changelog](./CHANGELOG.md) · [Suporte](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)
+[Baixar Instalador](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) · [Changelog](./CHANGELOG.md) · [Reportar Bug](https://github.com/matheusmerigo/Midgard-Pokeidle/issues/new)
 
 </div>
 
@@ -18,12 +19,23 @@ Hub desktop multi-conta para **PokeIdle** com baixo consumo de CPU/GPU, sessões
 
 ## Download
 
-| Plataforma | Pacote | Link |
-| --- | --- | --- |
-| Windows x64 | Instalador (`.exe`) | [Baixar última release](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) |
+| Plataforma | Pacote | Versão alvo | Link |
+| --- | --- | --- | --- |
+| Windows x64 | Instalador (`.exe`) | `v0.2.0` | [Última Release](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) |
 
 > [!NOTE]
-> Se o **Windows SmartScreen** exibir aviso na primeira execução (executável sem certificado pago), clique em **Mais informações** → **Executar assim mesmo** e confira o hash `SHA-256` na página da release.
+> Como o executável ainda não possui certificado pago, o **Windows SmartScreen** pode exibir um aviso na primeira execução. Clique em <kbd>Mais informações</kbd> → <kbd>Executar assim mesmo</kbd>.
+
+<details>
+<summary><strong>Como verificar a integridade do instalador (SHA-256)</strong></summary>
+
+No PowerShell, rode o comando abaixo na pasta do arquivo baixado e compare com o hash publicado na página da release:
+
+```powershell
+Get-FileHash .\Midgard-Setup-*.exe -Algorithm SHA256
+```
+
+</details>
 
 ---
 
@@ -34,9 +46,26 @@ Hub desktop multi-conta para **PokeIdle** com baixo consumo de CPU/GPU, sessões
 | **Sessões Isoladas** | Cookies, logins, extensões e configurações independentes por conta. |
 | **Modo Eco** | Limita FPS em segundo plano (`30 FPS` visível / `15 FPS` oculto) com snapshots automáticos sem pausar o jogo. |
 | **Stream Hub** | Conexões Twitch e Kick separadas, reordenação por arrastar e soltar e modos **Recomendados** / **Salvos**. |
-| **Bônus Automático** | Lê saldo e resgata **+15% XP**, **Captura** e **Shiny Boost** respeitando reserva mínima e fechando a gaveta da Kick. |
-| **Workspace** | Layout em Grade ou Foco com zoom independente, grupos e menu rápido na bandeja. |
+| **Bônus Automático** | Lê saldo e resgata **+15% XP**, **Captura** e **Shiny Boost** respeitando reserva mínima e fechando a gaveta da Kick com <kbd>Esc</kbd>. |
+| **Workspace** | Layout em Grade ou Foco com zoom independente, grupos e menu rápido na bandeja do sistema. |
 | **Estabilidade** | Memory Guard, reconexão automática e limpeza de cache preservando seus logins. |
+
+> [!TIP]
+> Configure a **Reserva mínima** na aba de Conexões para impedir que o resgate automático gaste pontos abaixo do limite definido.
+
+---
+
+## Fluxo do Hub
+
+```mermaid
+flowchart LR
+  G["Contas PokeIdle (Sessões Isoladas)"] -->|"Monitora bônus ativo"| B["Renovação Automática"]
+  S["Stream Hub (Twitch / Kick)"] -->|"Lê saldo de pontos"| B
+  B -->|"Resgata +15% XP / Captura / Shiny"| S
+  G -->|"Sem foco / Minimizado"| E["Modo Eco (Snapshot + 15 FPS)"]
+```
+
+---
 
 <details>
 <summary><strong>Novidades da v0.2.0</strong></summary>
@@ -48,10 +77,17 @@ Hub desktop multi-conta para **PokeIdle** com baixo consumo de CPU/GPU, sessões
 
 </details>
 
+<details>
+<summary><strong>Versões anteriores</strong></summary>
+
+Consulte o histórico completo de mudanças em [CHANGELOG.md](./CHANGELOG.md).
+
+</details>
+
 ---
 
 <div align="center">
 
-Distribuído sob a licença [MIT](./LICENSE) · [Reportar bug ou sugestão](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)
+Distribuído sob a licença [MIT](./LICENSE) · [Abrir Issue](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)
 
 </div>
