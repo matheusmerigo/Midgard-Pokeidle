@@ -14,33 +14,30 @@ Hub desktop multi-conta para **PokeIdle** com baixo consumo de recursos, sessõe
 
 [Download](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) · [Changelog](./CHANGELOG.md) · [Suporte](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)
 
-</div>
-
 ---
 
 ## Download
 
 | Plataforma | Pacote | Link |
-| --- | --- | --- |
+| :---: | :---: | :---: |
 | Windows x64 | Instalador (`.exe`) | [Baixar última versão](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) |
 
-> [!NOTE]
 > Se o **Windows SmartScreen** exibir aviso na primeira execução, clique em <kbd>Mais informações</kbd> → <kbd>Executar assim mesmo</kbd>.
 
 ---
 
 ## Recursos
 
-- **Sessões Isoladas:** cookies, logins e extensões independentes por conta.
-- **Modo Eco:** reduz o uso de CPU/GPU em segundo plano com snapshots automáticos sem pausar o jogo.
-- **Stream Hub:** suporte a Twitch e Kick com listas **Recomendados** e **Salvos** e reordenação por arrastar e soltar.
-- **Bônus Automático:** lê pontos e resgata **+15% XP**, **Captura** e **Shiny Boost** respeitando reserva mínima.
-- **Workspace:** modo Grade ou Foco, zoom independente e controle rápido pela bandeja do sistema.
-- **Estabilidade:** Memory Guard, reconexão automática e limpeza de cache preservando seus logins.
+| Recurso | Descrição |
+| :---: | :--- |
+| **Sessões Isoladas** | Cookies, logins e extensões independentes por conta. |
+| **Modo Eco** | Reduz o uso de CPU/GPU em segundo plano com snapshots automáticos sem pausar o jogo. |
+| **Stream Hub** | Suporte a Twitch e Kick com listas **Recomendados** e **Salvos** e arrastar e soltar. |
+| **Bônus Automático** | Lê pontos e resgata **+15% XP**, **Captura** e **Shiny Boost** respeitando reserva mínima. |
+| **Workspace** | Modo Grade ou Foco, zoom independente e controle rápido pela bandeja do sistema. |
+| **Estabilidade** | Memory Guard, reconexão automática e limpeza de cache preservando seus logins. |
 
 ---
-
-<div align="center">
 
 Licença [MIT](./LICENSE) · [Reportar bug ou sugestão](https://github.com/matheusmerigo/Midgard-Pokeidle/issues)
 
