@@ -87,7 +87,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-medium text-white truncate">Limite de memória</div>
-              <div className="text-xs text-white/45 truncate">Recarrega a conta ao exceder o limite.</div>
+              <div className="text-xs text-white/45 truncate">Reinicia a conta quando o uso de memória ultrapassa o limite definido.</div>
             </div>
           </div>
 
@@ -136,7 +136,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-medium text-white truncate">Reinício automático</div>
-              <div className="text-xs text-white/45 truncate">Reinicia contas em intervalos definidos.</div>
+              <div className="text-xs text-white/45 truncate">Reinicia as contas em sequência no intervalo configurado.</div>
             </div>
           </div>
 
@@ -265,7 +265,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-medium text-white">Reconexão automática</div>
-              <div className="text-xs text-white/45 truncate">Reconecta após falhas de rede.</div>
+              <div className="text-xs text-white/45 truncate">Restaura a conexão das contas após uma falha de rede.</div>
             </div>
           </div>
           <SettingToggleButton
@@ -377,7 +377,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
                     {updateStatus.message || 'Falha ao verificar atualizações.'}
                   </span>
                 )}
-                {updateStatus.status === 'idle' && 'Verifica novas versões do Midgard.'}
+                {updateStatus.status === 'idle' && 'Consulta a versão mais recente do Midgard no GitHub.'}
               </div>
             </div>
           </div>

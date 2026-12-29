@@ -1,6 +1,6 @@
 import { Icon } from '@iconify/react';
 import { useLayoutEffect, useRef } from 'react';
-import type { AppSnapshot, LayoutRect, Slot, SlotMetrics } from '../../shared/types';
+import type { AppSnapshot, EcoSnapshotFrame, LayoutRect, Slot, SlotMetrics } from '../../shared/types';
 import type { ConfirmRequest } from '../modals/ConfirmModal';
 import { useSlotMetrics } from '../state/metricsStore';
 
@@ -25,12 +25,11 @@ function SlotMetricsPill({ slotId, fallback }: { slotId: string; fallback: SlotM
 
 interface WorkspacePageProps {
   snapshot: AppSnapshot;
-  ecoSnapshots: Record<string, string>;
+  ecoSnapshots: Record<string, EcoSnapshotFrame>;
   hostFocused: boolean;
   modalOpen: boolean;
   onAddAccount: () => void;
   onEditSlot: (slot: Slot) => void;
-  onOpenExtensions: (slot: Slot) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
 }
 
@@ -41,7 +40,6 @@ export function WorkspacePage({
   modalOpen,
   onAddAccount,
   onEditSlot,
-  onOpenExtensions,
   onRequestConfirm,
 }: WorkspacePageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -121,7 +119,7 @@ export function WorkspacePage({
     const running = Boolean(rt);
     const isActive = activeSlot?.id === slot.id;
     const ecoPaused = running && slot.ecoMode !== 'normal' && !hostFocused && !rt?.warming;
-    const snapUrl = ecoSnapshots[slot.id];
+    const snapshotFrame = ecoSnapshots[slot.id];
     const currentZoom = slot.focusZoomFactor || 1;
     const zoomKey = 'focusZoomFactor';
 
@@ -180,18 +178,6 @@ export function WorkspacePage({
             </button>
             <button
               type="button"
-              title="Extensões e scripts"
-              aria-label={`Extensões e scripts de ${slot.name}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenExtensions(slot);
-              }}
-              className="h-[22px] w-[22px] rounded-md bg-[#1A1A1A] border border-white/[0.08] text-amber-400 hover:bg-amber-500/10 hover:text-amber-300 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <Icon icon="solar:puzzle-bold-duotone" className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
               aria-label="Reduzir zoom"
               onClick={() =>
                 void window.midgard.updateSlot(slot.id, {
@@ -240,7 +226,7 @@ export function WorkspacePage({
           data-eco-paused={ecoPaused ? '1' : '0'}
           className="relative min-h-0 flex-1 bg-[#0A0A0A] rounded-b-[5px] flex items-center justify-center overflow-hidden"
         >
-          {running && slot.ecoMode !== 'normal' && snapUrl && (ecoPaused || isActive) && (
+          {running && slot.ecoMode !== 'normal' && snapshotFrame && (
             <button
               type="button"
               aria-label={`Voltar ao jogo de ${slot.name}`}
@@ -252,10 +238,21 @@ export function WorkspacePage({
               className="absolute inset-0 z-10 cursor-pointer border-0 bg-transparent p-0"
             >
               <img
-                src={snapUrl}
+                src={snapshotFrame.dataUrl}
                 alt=""
                 draggable={false}
                 className="h-full w-full object-contain select-none"
+                onLoad={(event) => {
+                  const image = event.currentTarget;
+                  const revision = snapshotFrame.revision;
+                  requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                      if (image.isConnected) {
+                        void window.midgard.acknowledgeSnapshot(slot.id, revision);
+                      }
+                    });
+                  });
+                }}
               />
             </button>
           )}

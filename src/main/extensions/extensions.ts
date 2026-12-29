@@ -198,6 +198,60 @@ function runExtractionWorker(crxPath: string, stageDir: string, expectedExtId: s
 
 type InstalledExtension = { id: string; name: string; path: string };
 const installations = new Map<string, Promise<InstalledExtension>>();
+const swappingPaths = new Set<string>();
+const WEBSTORE_DIR_RE = /^[a-p]{32}$/;
+
+export function compareExtensionVersions(left: string, right: string): number {
+  const parts = (version: string) => {
+    if (!/^\d+(?:\.\d+){0,3}$/.test(version)) throw new Error('Versão de extensão inválida.');
+    return version.split('.').map(Number);
+  };
+  const a = parts(left);
+  const b = parts(right);
+  for (let i = 0; i < 4; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return Math.sign(diff);
+  }
+  return 0;
+}
+
+export async function checkChromeWebStoreExtensionUpdate(extensionPath: string): Promise<boolean> {
+  const extId = path.basename(path.resolve(extensionPath));
+  if (!WEBSTORE_DIR_RE.test(extId)) return false;
+  const currentVersion = installedVersion(path.resolve(extensionPath));
+  const params = new URLSearchParams({
+    response: 'updatecheck',
+    prodversion: process.versions.chrome || '130.0.0.0',
+    x: `id=${extId}&uc`,
+  });
+  const response = await net.fetch(`https://clients2.google.com/service/update2/crx?${params}`, {
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) throw new Error(`Chrome Web Store respondeu HTTP ${response.status}.`);
+  const xml = await response.text();
+  const version = /<app\b[^>]*\bversion="([\d.]+)"/i.exec(xml)?.[1];
+  return Boolean(version && compareExtensionVersions(version, currentVersion) > 0);
+}
+
+export function managedWebStoreId(extensionPath: string, extensionsRootDir: string): string | null {
+  const root = path.resolve(extensionsRootDir);
+  const resolved = path.resolve(extensionPath);
+  if (path.dirname(resolved) !== root) return null;
+  const name = path.basename(resolved);
+  return WEBSTORE_DIR_RE.test(name) ? name : null;
+}
+
+function installedVersion(dir: string): string {
+  validateManifest(dir);
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8').replace(/^\uFEFF/, ''),
+  ) as {
+    version: string;
+  };
+  const version = manifest.version;
+  compareExtensionVersions(version, version);
+  return version;
+}
 
 export async function installChromeWebStoreExtension(
   rawIdOrUrl: string,
@@ -219,12 +273,94 @@ export async function installChromeWebStoreExtension(
   return task;
 }
 
+export async function recoverWebStoreExtensionPath(
+  extensionPath: string,
+  extensionsRootDir: string,
+): Promise<void> {
+  const extId = managedWebStoreId(extensionPath, extensionsRootDir);
+  if (!extId) return;
+  const targetDir = path.resolve(extensionPath);
+  if (swappingPaths.has(targetDir)) return;
+  const backupDir = path.join(extensionsRootDir, `.backup-${extId}`);
+  if (!fs.existsSync(backupDir)) return;
+  if (!fs.existsSync(targetDir)) {
+    await fs.promises.rename(backupDir, targetDir);
+  }
+}
+
+export async function updateChromeWebStoreExtension(
+  extensionPath: string,
+  extensionsRootDir: string,
+  hooks: { unload: () => Promise<void>; load: () => Promise<void> },
+): Promise<InstalledExtension & { updated: boolean; version: string }> {
+  const extId = managedWebStoreId(extensionPath, extensionsRootDir);
+  if (!extId) throw new Error('A atualização só está disponível para extensões instaladas pela loja.');
+  const currentPath = path.resolve(extensionPath);
+  await recoverWebStoreExtensionPath(currentPath, extensionsRootDir);
+  if (!(await fs.promises.lstat(currentPath)).isDirectory()) throw new Error('Pasta da extensão inválida.');
+  const currentVersion = installedVersion(currentPath);
+  const backupDir = path.join(extensionsRootDir, `.backup-${extId}`);
+  const lockKey = path.resolve(extensionsRootDir, extId);
+  const pending = installations.get(lockKey);
+  if (pending) await pending;
+
+  const chromeVersion = process.versions.chrome || '130.0.0.0';
+  const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${extId}%26uc`;
+  const temp = await fs.promises.mkdtemp(path.join(extensionsRootDir, `.tmp-${extId}-`));
+  const stageDir = path.join(temp, 'unpacked');
+  try {
+    await downloadCrxToFile(crxUrl, path.join(temp, 'download.crx'));
+    await runExtractionWorker(path.join(temp, 'download.crx'), stageDir, extId);
+    const version = installedVersion(stageDir);
+    if (compareExtensionVersions(version, currentVersion) <= 0) {
+      return {
+        id: extId,
+        name: readManifestName(currentPath, extId),
+        path: currentPath,
+        version: currentVersion,
+        updated: false,
+      };
+    }
+    if (fs.existsSync(backupDir)) {
+      await fs.promises.rm(backupDir, { recursive: true, force: true });
+    }
+    swappingPaths.add(currentPath);
+    try {
+      await hooks.unload();
+      await fs.promises.rename(currentPath, backupDir);
+      await fs.promises.rename(stageDir, currentPath);
+      await hooks.load();
+      await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(console.error);
+    } catch (error) {
+      await hooks.unload();
+      if (fs.existsSync(backupDir)) {
+        if (fs.existsSync(currentPath)) await fs.promises.rename(currentPath, stageDir);
+        await fs.promises.rename(backupDir, currentPath);
+      }
+      await hooks.load();
+      throw error;
+    } finally {
+      swappingPaths.delete(currentPath);
+    }
+    return {
+      id: extId,
+      name: readManifestName(currentPath, extId),
+      path: currentPath,
+      version,
+      updated: true,
+    };
+  } finally {
+    await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 3 }).catch(console.error);
+  }
+}
+
 async function installExtension(
   extId: string,
   targetDir: string,
   preferredName?: string,
 ): Promise<InstalledExtension> {
   const extensionsRootDir = path.dirname(targetDir);
+  await recoverWebStoreExtensionPath(targetDir, extensionsRootDir);
   if (fs.existsSync(targetDir)) {
     if (!(await fs.promises.lstat(targetDir)).isDirectory())
       throw new Error('Diretório de extensão inválido.');

@@ -1243,8 +1243,14 @@ export class StreamManager {
     }
     const channel = channelKey(stream.platform, url);
     if (channel) {
+      const partition = this.connectionPartition(slotId, stream.platform, latestStream.connectionId);
       const candidates =
-        latestSlot.streams?.filter((item) => item.enabled && item.platform === stream.platform) ?? [];
+        latestSlot.streams?.filter(
+          (item) =>
+            item.enabled &&
+            item.platform === stream.platform &&
+            this.connectionPartition(slotId, item.platform, item.connectionId) === partition,
+        ) ?? [];
       const owner =
         candidates.find((item) => channelKey(item.platform, item.url) === channel) ??
         candidates.find((item) => !item.url);

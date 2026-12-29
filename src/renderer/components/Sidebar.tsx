@@ -6,18 +6,18 @@ interface SidebarProps {
   activePage: NavPage;
   activeSlot: Slot | null;
   onNavigate: (page: NavPage) => void;
-  onSelectSlot: (slot: Slot) => void;
 }
 
 const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: 'solar:chart-2-bold-duotone' },
   { id: 'workspace', label: 'Workspace (Jogos)', icon: 'solar:layers-bold-duotone' },
   { id: 'streams', label: 'Lives e Conexões', icon: 'solar:link-bold-duotone' },
+  { id: 'extensions', label: 'Extensões', icon: 'solar:widget-4-bold-duotone' },
 ];
 
 const ECO_ORDER: EcoMode[] = ['normal', 'eco'];
 
-export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onSelectSlot }: SidebarProps) {
+export function Sidebar({ snapshot, activePage, activeSlot, onNavigate }: SidebarProps) {
   const isGroupScope = activePage !== 'workspace';
   const groupSlots = snapshot.slots;
 
@@ -87,39 +87,6 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate, onSelect
             );
           })}
         </nav>
-
-        <div className="border-t border-white/[0.06] pt-2 min-h-0">
-          <div className="space-y-1 pr-0.5">
-            {snapshot.slots.map((slot) => {
-              const active = activePage === 'workspace' && activeSlot?.id === slot.id;
-              const running = Boolean(snapshot.runtime[slot.id]);
-              return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  title={slot.name}
-                  aria-label={slot.name}
-                  onClick={() => onSelectSlot(slot)}
-                  className={`relative w-10 h-10 rounded-md flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
-                    active
-                      ? 'bg-[#1A1A1A] text-white'
-                      : 'text-white/40 hover:text-white/85 hover:bg-[#141414]/60'
-                  }`}
-                >
-                  {active && (
-                    <span className="absolute left-1 top-1/2 -translate-y-1/2 h-3 w-0.5 rounded-full bg-white/75" />
-                  )}
-                  <span className="relative flex items-center justify-center">
-                    <Icon icon="solar:monitor-bold-duotone" className="w-[18px] h-[18px]" />
-                    <span
-                      className={`absolute -right-1 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-[#101010] ${running ? 'bg-emerald-400' : 'bg-white/25'}`}
-                    />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </div>
 
       <div className="flex flex-col items-center gap-2 w-full">

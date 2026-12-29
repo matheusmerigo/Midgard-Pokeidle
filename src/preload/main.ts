@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSnapshot,
   EcoMode,
+  EcoSnapshotChanges,
   GridPreset,
   LayoutRect,
   MetricsUpdate,
@@ -21,7 +22,8 @@ export interface MidgardApi {
   getSnapshot: () => Promise<AppSnapshot>;
   onState: (callback: (snapshot: AppSnapshot) => void) => () => void;
   onMetrics: (callback: (metrics: MetricsUpdate) => void) => () => void;
-  onSnapshots: (callback: (snapshots: Record<string, string | null>) => void) => () => void;
+  onSnapshots: (callback: (snapshots: EcoSnapshotChanges) => void) => () => void;
+  acknowledgeSnapshot: (id: string, revision: number) => Promise<void>;
   onHostFocus: (callback: (focused: boolean) => void) => () => void;
   getHostFocus: () => Promise<boolean>;
   setUi: (
@@ -72,9 +74,18 @@ export interface MidgardApi {
     idOrUrl: string,
     preferredName?: string,
   ) => Promise<{ ok?: boolean; error?: string; name?: string; path?: string }>;
+  updateWebStoreExtension: (path: string) => Promise<{
+    ok?: boolean;
+    error?: string;
+    updated?: boolean;
+    name?: string;
+    path?: string;
+    version?: string;
+  }>;
+  checkExtensionUpdate: (path: string) => Promise<{ available?: boolean; error?: string }>;
   getExtensionsMeta: (
     paths: string[],
-  ) => Promise<Record<string, { name?: string; icon?: string; version?: string }>>;
+  ) => Promise<Record<string, { name?: string; icon?: string; version?: string; managed?: boolean }>>;
   openStreamHub: (slotId: string, selection?: StreamHubSelection) => Promise<void>;
   setStreamHubView: (
     slotId: string | null,
@@ -146,11 +157,12 @@ const api: MidgardApi = {
     return () => ipcRenderer.removeListener('midgard:metrics', handler);
   },
   onSnapshots: (callback) => {
-    const handler = (_event: Electron.IpcRendererEvent, snapshots: Record<string, string | null>) =>
+    const handler = (_event: Electron.IpcRendererEvent, snapshots: EcoSnapshotChanges) =>
       callback(snapshots);
     ipcRenderer.on('midgard:snapshots', handler);
     return () => ipcRenderer.removeListener('midgard:snapshots', handler);
   },
+  acknowledgeSnapshot: (id, revision) => ipcRenderer.invoke('midgard:acknowledgeSnapshot', id, revision),
   onHostFocus: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, focused: boolean) => callback(focused);
     ipcRenderer.on('midgard:hostFocus', handler);
@@ -170,6 +182,8 @@ const api: MidgardApi = {
   searchExtensions: (query) => ipcRenderer.invoke('midgard:searchExtensions', query),
   installWebStoreExtension: (idOrUrl, preferredName) =>
     ipcRenderer.invoke('midgard:installWebStoreExtension', idOrUrl, preferredName),
+  updateWebStoreExtension: (path) => ipcRenderer.invoke('midgard:updateWebStoreExtension', path),
+  checkExtensionUpdate: (path) => ipcRenderer.invoke('midgard:checkExtensionUpdate', path),
   getExtensionsMeta: (paths) => ipcRenderer.invoke('midgard:getExtensionsMeta', paths),
   openStreamHub: (slotId, selection) => ipcRenderer.invoke('midgard:openStreamHub', slotId, selection),
   setStreamHubView: (slotId, selection, rect) =>

@@ -1,4 +1,5 @@
-import type { SlotGameAccountInfo, SlotOverviewInfo } from '../shared/types';
+import { isEmptyPokeIdleCardStatus, isReadyPokeIdleCardStatus } from '../shared/gameReadiness';
+import type { SlotGameAccountInfo, SlotGameReadiness, SlotOverviewInfo } from '../shared/types';
 
 function digits(raw: string | null | undefined): number | undefined {
   const value = (raw ?? '').replace(/\D/g, '');
@@ -7,32 +8,64 @@ function digits(raw: string | null | undefined): number | undefined {
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
-function readRate(doc: Document, label: 'xp treinador' | 'lucro'): string | undefined {
+function readRates(doc: Document): { xpPerHour?: string; goldPerHour?: string } {
+  let xpPerHour: string | undefined;
+  let goldPerHour: string | undefined;
   for (const card of doc.querySelectorAll<HTMLElement>('.eco-kpi')) {
     const text = card.textContent ?? '';
     const normalized = text
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
-    if (label === 'xp treinador' ? !normalized.includes(label) : !normalized.includes('lucro')) continue;
+    const isXp = normalized.includes('xp treinador');
+    const isGold = normalized.includes('lucro');
+    if ((!isXp || xpPerHour) && (!isGold || goldPerHour)) continue;
+
+    let value: string | undefined;
     for (const child of card.querySelectorAll<HTMLElement>('*')) {
       if (child.children.length !== 0) continue;
-      const value = child.textContent?.trim() ?? '';
-      if (/\/h\b/i.test(value)) return value.slice(0, 28);
+      const candidate = child.textContent?.trim() ?? '';
+      if (/\/h\b/i.test(candidate)) {
+        value = candidate.slice(0, 28);
+        break;
+      }
     }
-    const match = text.match(/([0-9][0-9.,\s]*(?:mil|mi|bi|k|m|b)?\s*\/h)/i);
-    if (match?.[1]) return match[1].trim().slice(0, 28);
+    if (!value) {
+      const match = text.match(/([0-9][0-9.,\s]*(?:mil|mi|bi|k|m|b)?\s*\/h)/i);
+      value = match?.[1]?.trim().slice(0, 28);
+    }
+    if (isXp && !xpPerHour) xpPerHour = value;
+    if (isGold && !goldPerHour) goldPerHour = value;
+    if (xpPerHour && goldPerHour) break;
   }
-  return undefined;
+  return { xpPerHour, goldPerHour };
 }
 
-function readPercent(doc: Document, selector: string): number | undefined {
-  const fill = doc.querySelector<HTMLElement>(selector);
-  const width = Number.parseFloat(fill?.style.width ?? '');
-  return Number.isFinite(width) ? Math.max(0, Math.min(100, Math.round(width * 10) / 10)) : undefined;
-}
+const SPRITE_REFRESH_MS = 30_000;
+const EMPTY_MULTI_SETTLE_MS = 5_000;
+const spriteCache = new WeakMap<HTMLCanvasElement, { identity: string; data: string; capturedAt: number }>();
+let emptyMultiSince = 0;
 
-const spriteCache = new Map<number, { key: string; data: string }>();
+function readCanvasSprite(
+  canvas: HTMLCanvasElement | null | undefined,
+  identity: string,
+): string | undefined {
+  if (!canvas || canvas.width <= 0 || canvas.height <= 0) return undefined;
+  const cached = spriteCache.get(canvas);
+  if (cached?.identity === identity && Date.now() - cached.capturedAt < SPRITE_REFRESH_MS) {
+    return cached.data;
+  }
+  try {
+    const data = canvas.toDataURL('image/png');
+    if (data.length >= 500 && data.length <= 16_000) {
+      spriteCache.set(canvas, { identity, data, capturedAt: Date.now() });
+      return data;
+    }
+  } catch {
+    // A canvas can be unavailable while the game is drawing its next frame.
+  }
+  return cached?.identity === identity ? cached.data : undefined;
+}
 
 function readGameAccount(doc: Document | null, index: number): SlotGameAccountInfo {
   if (!doc) return { index, loading: true };
@@ -46,47 +79,37 @@ function readGameAccount(doc: Document | null, index: number): SlotGameAccountIn
   const pokemonName = rawName ? rawName.slice(0, 48) : undefined;
   const levelMatch = levelText.match(/(?:nv|lvl?)\s*(\d+)/i);
   const pokemonLevel = levelMatch?.[1] ? Number(levelMatch[1]) : undefined;
-  let pokemonSprite: string | undefined;
-
-  if (pokemonName && pokemonLevel) {
-    const key = JSON.stringify([pokemonName, pokemonLevel]);
-    let cached = spriteCache.get(index);
-    if (!cached || cached.key !== key || !cached.data) {
-      let data = '';
-      const canvas = card?.querySelector<HTMLCanvasElement>('canvas');
-      if (canvas && canvas.width > 0 && canvas.height > 0) {
-        try {
-          const result = canvas.toDataURL('image/png');
-          if (result.length >= 500 && result.length <= 16_000) data = result;
-        } catch {
-          // A tainted canvas must not break the rest of the overview data.
-        }
-      }
-      cached = data ? { key, data } : undefined;
-      if (cached) spriteCache.set(index, cached);
-      else spriteCache.delete(index);
-    }
-    pokemonSprite = cached?.data;
-  } else {
-    spriteCache.delete(index);
-  }
+  const pokemonSprite = pokemonName
+    ? readCanvasSprite(card?.querySelector<HTMLCanvasElement>('canvas'), `pokemon:${pokemonName}`)
+    : undefined;
 
   const sub = card?.querySelector<HTMLElement>('.ativo-sub');
   const powerMatch = sub?.textContent?.match(/poder\s+([0-9.,]+)/i);
   const pokemonPower = powerMatch?.[1]?.slice(0, 16);
   const typeElements = [...(sub?.querySelectorAll<HTMLElement>('.tipo') ?? [])].slice(0, 4);
-  const rangeText = (selector: string) =>
-    card?.querySelector<HTMLElement>(selector)?.textContent?.trim().slice(0, 40) || undefined;
-  const trainerLevel = digits(doc.getElementById('tr-level')?.textContent);
-  const xpBar = doc.getElementById('tr-xp-fill') as HTMLElement | null;
-  const xpFromStyle = Number.parseFloat(xpBar?.style.width ?? '');
-  const xpFromText = Number.parseFloat(
-    (doc.getElementById('tr-xp-txt')?.textContent ?? '').replace(',', '.'),
+  const pokemonXpBar = card?.querySelector<HTMLElement>('.barra.xp');
+  const pokemonXpText = pokemonXpBar?.querySelector('span')?.textContent?.trim().slice(0, 48);
+  const rawPokemonXpPercent = Number.parseFloat(
+    pokemonXpBar?.querySelector<HTMLElement>('.fill')?.style.width ?? '',
   );
+  const pokemonXpPercent = Number.isFinite(rawPokemonXpPercent)
+    ? Math.max(0, Math.min(100, Math.round(rawPokemonXpPercent * 100) / 100))
+    : undefined;
+  const trainerLevel = digits(doc.getElementById('tr-level')?.textContent);
+  const rawTrainerName = doc.getElementById('tr-nick')?.textContent?.trim();
+  const trainerName = rawTrainerName && rawTrainerName !== '—' ? rawTrainerName.slice(0, 48) : undefined;
+  const trainerCanvas = doc.querySelector<HTMLCanvasElement>('#tr-retrato canvas');
+  const trainerSprite = readCanvasSprite(trainerCanvas, `trainer:${trainerName ?? ''}`);
+  const xpBar = doc.getElementById('tr-xp-fill') as HTMLElement | null;
+  const trainerXpText = doc.getElementById('tr-xp-txt')?.textContent?.trim().slice(0, 24);
+  const trainerXpTooltip = xpBar?.parentElement?.title.trim().slice(0, 140);
+  const xpFromStyle = Number.parseFloat(xpBar?.style.width ?? '');
+  const xpFromText = Number.parseFloat((trainerXpText ?? '').replace(',', '.'));
   const xpValue = Number.isFinite(xpFromStyle) ? xpFromStyle : xpFromText;
   const xpPercent = Number.isFinite(xpValue)
-    ? Math.max(0, Math.min(100, Math.round(xpValue * 10) / 10))
+    ? Math.max(0, Math.min(100, Math.round(xpValue * 100) / 100))
     : undefined;
+  const rates = readRates(doc);
 
   return {
     index,
@@ -103,14 +126,16 @@ function readGameAccount(doc: Document | null, index: number): SlotGameAccountIn
     pokemonIv: card?.querySelector<HTMLElement>('.pk-selo-iv')?.textContent?.trim().slice(0, 16),
     pokemonQuality: card?.querySelector<HTMLElement>('.pk-selo-q')?.textContent?.trim().slice(0, 16),
     pokemonGrade: card?.querySelector<HTMLElement>('.pk-selo-n')?.textContent?.trim().slice(0, 16),
-    pokemonHpText: rangeText('.barra.hp span'),
-    pokemonHpPercent: readPercent(doc, '#ativo-card .barra.hp .fill'),
-    pokemonXpText: rangeText('.barra.xp span'),
-    pokemonXpPercent: readPercent(doc, '#ativo-card .barra.xp .fill'),
+    pokemonXpText,
+    pokemonXpPercent,
+    trainerName,
+    trainerSprite,
     trainerLevel,
     xpPercent,
-    xpPerHour: readRate(doc, 'xp treinador'),
-    goldPerHour: readRate(doc, 'lucro'),
+    trainerXpText,
+    trainerXpTooltip,
+    xpPerHour: rates.xpPerHour,
+    goldPerHour: rates.goldPerHour,
   };
 }
 
@@ -151,6 +176,46 @@ function readMultiAccounts(): SlotGameAccountInfo[] {
 export function readOverviewTelemetry(): SlotOverviewInfo | null {
   const isMulti = location.pathname.replace(/\/$/, '') === '/multi';
   if (isMulti) return { isMulti: true, accounts: readMultiAccounts() };
-  if (!document.getElementById('ativo-card') && !document.getElementById('tr-level')) return null;
+  if (location.pathname.replace(/\/$/, '') !== '/app') return { isMulti: false, accounts: [] };
   return { isMulti: false, accounts: [readGameAccount(document, 1)] };
+}
+
+export function readGameReadiness(): SlotGameReadiness | null {
+  const pathname = location.pathname.replace(/\/$/, '');
+  if (pathname === '/multi') {
+    const knownCards = document.querySelectorAll<HTMLElement>('section.mt-vaga');
+    if (knownCards.length === 0) return { state: 'unknown', occupied: 0, ready: 0 };
+
+    const cardStatuses = [...document.querySelectorAll<HTMLElement>('section.mt-vaga.usada')]
+      .slice(0, 4)
+      .map((card) => card.querySelector<HTMLElement>('header.mt-cabeca .mt-onde')?.textContent?.trim() ?? '');
+    const occupiedStatuses = cardStatuses.filter((status) => !isEmptyPokeIdleCardStatus(status));
+    const occupied = occupiedStatuses.length;
+    if (occupied === 0) {
+      if (emptyMultiSince === 0) emptyMultiSince = Date.now();
+      return {
+        state: Date.now() - emptyMultiSince >= EMPTY_MULTI_SETTLE_MS ? 'ready' : 'loading',
+        occupied: 0,
+        ready: 0,
+      };
+    }
+    emptyMultiSince = 0;
+    const ready = occupiedStatuses.reduce((count, status) => {
+      return count + Number(isReadyPokeIdleCardStatus(status));
+    }, 0);
+    return {
+      state: ready === occupied ? 'ready' : 'loading',
+      occupied,
+      ready,
+    };
+  }
+
+  emptyMultiSince = 0;
+  if (pathname !== '/app') return null;
+  const trainerLevel = digits(document.getElementById('tr-level')?.textContent);
+  const activeCard = document.getElementById('ativo-card');
+  const pokemonLevelText = activeCard?.querySelector<HTMLElement>('.ativo-nome .pl-lv')?.textContent ?? '';
+  const hasPokemonLevel = /(?:nv|lvl?)\s*\d+/i.test(pokemonLevelText);
+  const ready = trainerLevel !== undefined && trainerLevel > 0 && Boolean(activeCard) && hasPokemonLevel;
+  return { state: ready ? 'ready' : 'loading', occupied: 1, ready: Number(ready) };
 }

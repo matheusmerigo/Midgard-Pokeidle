@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import type { AppSnapshot, NavPage, Slot, StreamHubSelection } from '../shared/types';
+import type { AppSnapshot, EcoSnapshotFrame, NavPage, Slot, StreamHubSelection } from '../shared/types';
 import { Sidebar } from './components/Sidebar';
 import { WindowBar } from './components/WindowBar';
 import { ConfirmModal, type ConfirmRequest } from './modals/ConfirmModal';
@@ -11,19 +11,19 @@ const ConnectionsPage = lazy(() =>
   import('./pages/ConnectionsPage').then((m) => ({ default: m.ConnectionsPage })),
 );
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
-
-const AccountModal = lazy(() => import('./modals/AccountModal').then((m) => ({ default: m.AccountModal })));
 const ExtensionsModal = lazy(() =>
   import('./modals/ExtensionsModal').then((m) => ({ default: m.ExtensionsModal })),
 );
+
+const AccountModal = lazy(() => import('./modals/AccountModal').then((m) => ({ default: m.AccountModal })));
 
 export function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [extensionsSlot, setExtensionsSlot] = useState<Slot | null>(null);
-  const [extensionsInitialQuery, setExtensionsInitialQuery] = useState<string | undefined>(undefined);
-  const [ecoSnapshots, setEcoSnapshots] = useState<Record<string, string>>({});
+  const extensionsInitialQuery: string | undefined = undefined;
+  const [ecoSnapshots, setEcoSnapshots] = useState<Record<string, EcoSnapshotFrame>>({});
   const [editingSlot, setEditingSlot] = useState<Slot | null>(null);
   const [streamSlotId, setStreamSlotId] = useState<string>('');
   const [streamSelection, setStreamSelection] = useState<StreamHubSelection | null>(null);
@@ -53,11 +53,12 @@ export function App() {
       .catch(() => {});
     const offSnaps = window.midgard.onSnapshots((changes) => {
       setEcoSnapshots((prev) => {
-        const next = { ...prev, ...changes };
-        for (const [id, image] of Object.entries(changes)) {
-          if (image === null) delete next[id];
+        const next = { ...prev };
+        for (const [id, frame] of Object.entries(changes)) {
+          if (frame === null) delete next[id];
+          else next[id] = frame;
         }
-        return next as Record<string, string>;
+        return next;
       });
     });
     const offMax = window.midgard.onMaximized(setMaximized);
@@ -107,6 +108,7 @@ export function App() {
   };
 
   const navigate = (page: NavPage) => {
+    if (page === 'extensions' && !extensionsSlot && activeSlot) setExtensionsSlot(activeSlot);
     updateUi({ activePage: page });
   };
 
@@ -151,10 +153,6 @@ export function App() {
           activePage={snapshot.ui.activePage}
           activeSlot={activeSlot}
           onNavigate={navigate}
-          onSelectSlot={(slot) => {
-            updateUi({ activePage: 'workspace', activeSlotId: slot.id, viewMode: 'focus' });
-            if (!snapshot.runtime[slot.id]) void window.midgard.toggleSlotRunning(slot.id, true);
-          }}
         />
 
         <main className="flex-1 min-w-0 overflow-hidden">
@@ -167,13 +165,9 @@ export function App() {
                 snapshot={snapshot}
                 ecoSnapshots={ecoSnapshots}
                 hostFocused={hostFocused}
-                modalOpen={modalOpen || Boolean(confirmRequest) || Boolean(extensionsSlot)}
+                modalOpen={modalOpen || Boolean(confirmRequest)}
                 onAddAccount={openAddModal}
                 onEditSlot={openEditModal}
-                onOpenExtensions={(slot) => {
-                  setExtensionsInitialQuery(undefined);
-                  setExtensionsSlot(slot);
-                }}
                 onRequestConfirm={setConfirmRequest}
               />
             )}
@@ -189,6 +183,19 @@ export function App() {
                 />
               )}
               {snapshot.ui.activePage === 'settings' && <SettingsPage snapshot={snapshot} />}
+              {snapshot.ui.activePage === 'extensions' && extensionsSlot && (
+                <ExtensionsModal
+                  key={`${extensionsSlot.id}:${extensionsInitialQuery ?? ''}`}
+                  slot={snapshot.slots.find((s) => s.id === extensionsSlot.id) ?? extensionsSlot}
+                  initialQuery={extensionsInitialQuery}
+                  onSave={async (patch) => {
+                    const result = await window.midgard.updateSlot(extensionsSlot.id, patch);
+                    if (!result.ok) throw new Error(result.error || 'Falha ao salvar extensões.');
+                  }}
+                  onRequestConfirm={setConfirmRequest}
+                  onClose={() => navigate('workspace')}
+                />
+              )}
             </Suspense>
           </div>
         </main>
@@ -208,21 +215,6 @@ export function App() {
                 return window.midgard.updateSlot(data.id, data);
               }
               return window.midgard.addSlot(data);
-            }}
-          />
-        )}
-        {extensionsSlot && (
-          <ExtensionsModal
-            key={`${extensionsSlot.id}:${extensionsInitialQuery ?? ''}`}
-            slot={snapshot.slots.find((s) => s.id === extensionsSlot.id) ?? extensionsSlot}
-            initialQuery={extensionsInitialQuery}
-            onSave={async (patch) => {
-              await window.midgard.updateSlot(extensionsSlot.id, patch);
-            }}
-            onRequestConfirm={setConfirmRequest}
-            onClose={() => {
-              setExtensionsSlot(null);
-              setExtensionsInitialQuery(undefined);
             }}
           />
         )}

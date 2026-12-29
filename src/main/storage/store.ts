@@ -344,6 +344,7 @@ export class Store {
         raw.ui?.activePage === 'overview' ||
         raw.ui?.activePage === 'workspace' ||
         raw.ui?.activePage === 'streams' ||
+        raw.ui?.activePage === 'extensions' ||
         raw.ui?.activePage === 'settings'
           ? raw.ui.activePage
           : 'overview',

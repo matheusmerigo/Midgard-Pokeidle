@@ -23,10 +23,13 @@ import {
   type ViewMode,
 } from '../../shared/types';
 import {
+  checkChromeWebStoreExtensionUpdate,
   installChromeWebStoreExtension,
+  managedWebStoreId,
   readExtensionMeta,
   readManifestName,
   searchChromeWebStore,
+  updateChromeWebStoreExtension,
 } from '../extensions/extensions';
 import { normalizeLayoutBounds } from '../runtime/slotGeometry';
 import { partitionOf, type Slots } from '../runtime/slots';
@@ -88,6 +91,7 @@ export function registerIpc(ctx: IpcContext): void {
     getMainWindow: ctx.getMainWindow,
     getConnectionsWindow: ctx.getConnectionsWindow,
   });
+  const updatingExtensionPaths = new Set<string>();
 
   // [Snapshot & UI State]
   handleUiIpc('midgard:getSnapshot', () => {
@@ -101,7 +105,7 @@ export function registerIpc(ctx: IpcContext): void {
     if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return;
     const store = ctx.getStore();
     const p = rawPatch as Record<string, unknown>;
-    const validPages: NavPage[] = ['overview', 'workspace', 'accounts', 'streams', 'settings'];
+    const validPages: NavPage[] = ['overview', 'workspace', 'accounts', 'streams', 'extensions', 'settings'];
     const validModes: ViewMode[] = ['focus'];
     const patch: Partial<{
       activePage: NavPage;
@@ -154,6 +158,12 @@ export function registerIpc(ctx: IpcContext): void {
     ctx.getSlots()?.setLayout(rects, scale);
   });
 
+  handleUiIpc('midgard:acknowledgeSnapshot', (_e, id: string, revision: number) => {
+    if (typeof id === 'string' && Number.isSafeInteger(revision) && revision > 0) {
+      ctx.getSlots()?.acknowledgeSnapshot(id, revision);
+    }
+  });
+
   handleUiIpc('midgard:focusSlot', (_e, id: string) => {
     if (typeof id !== 'string') return;
     ctx.getSlots()?.focusSlot(id);
@@ -173,6 +183,12 @@ export function registerIpc(ctx: IpcContext): void {
   ipcMain.on('midgard:overviewTelemetry', (event, data) => {
     if (event.senderFrame && event.senderFrame === event.sender.mainFrame) {
       ctx.getSlots()?.handleOverviewTelemetry(event.sender, data);
+    }
+  });
+
+  ipcMain.on('midgard:gameReadiness', (event, data) => {
+    if (event.senderFrame && event.senderFrame === event.sender.mainFrame) {
+      ctx.getSlots()?.handleGameReadiness(event.sender, data);
     }
   });
 
@@ -365,12 +381,85 @@ export function registerIpc(ctx: IpcContext): void {
     }
   });
 
+  handleUiIpc('midgard:updateWebStoreExtension', async (_e, rawPath: unknown) => {
+    let lockedPath: string | null = null;
+    try {
+      if (typeof rawPath !== 'string') throw new Error('Extensão inválida.');
+      const rootDir = path.join(app.getPath('userData'), 'extensions');
+      const oldPath = path.resolve(rawPath);
+      if (updatingExtensionPaths.has(oldPath)) throw new Error('Atualização já em andamento.');
+      updatingExtensionPaths.add(oldPath);
+      lockedPath = oldPath;
+      if (!managedWebStoreId(oldPath, rootDir)) {
+        throw new Error('A atualização só está disponível para extensões instaladas pela loja.');
+      }
+      const store = ctx.getStore();
+      const affectedIds = store
+        .get()
+        .slots.filter((slot) => slot.extensions?.some((ext) => ext.path === oldPath))
+        .map((slot) => slot.id);
+      if (affectedIds.length === 0) throw new Error('Extensão não associada a uma conta.');
+      const slots = ctx.getSlots();
+      const unload = async () => {
+        for (const id of affectedIds) {
+          if (slots?.isRunning(id)) await slots.unloadSlotExtensions(id);
+        }
+      };
+      const load = async () => {
+        for (const id of affectedIds) {
+          if (!slots?.isRunning(id)) continue;
+          await slots.syncExtensions(id);
+          const enabled = store
+            .get()
+            .slots.find((slot) => slot.id === id)
+            ?.extensions?.some((ext) => ext.path === oldPath && ext.enabled);
+          if (
+            enabled &&
+            !session
+              .fromPartition(partitionOf(id))
+              .extensions.getAllExtensions()
+              .some((ext) => ext.path === oldPath)
+          ) {
+            throw new Error('A extensão não carregou em uma das contas.');
+          }
+        }
+      };
+      const result = await updateChromeWebStoreExtension(oldPath, rootDir, { unload, load });
+      for (const id of affectedIds) {
+        if (result.updated && slots?.isRunning(id)) slots.reload(id, 'Extensão atualizada');
+      }
+      return {
+        ok: true,
+        updated: result.updated,
+        version: result.version,
+        path: result.path,
+        name: result.name,
+      };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Falha ao atualizar extensão.' };
+    } finally {
+      if (lockedPath) updatingExtensionPaths.delete(lockedPath);
+    }
+  });
+
+  handleUiIpc('midgard:checkExtensionUpdate', async (_e, rawPath: unknown) => {
+    if (typeof rawPath !== 'string') return { error: 'Extensão inválida.' };
+    const rootDir = path.join(app.getPath('userData'), 'extensions');
+    if (!managedWebStoreId(rawPath, rootDir)) return { available: false };
+    try {
+      return { available: await checkChromeWebStoreExtensionUpdate(rawPath) };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Falha ao verificar atualização.' };
+    }
+  });
+
   handleUiIpc('midgard:getExtensionsMeta', (_e, paths: unknown) => {
     if (!Array.isArray(paths)) return {};
-    const out: Record<string, { name?: string; icon?: string; version?: string }> = {};
+    const out: Record<string, { name?: string; icon?: string; version?: string; managed?: boolean }> = {};
+    const rootDir = path.join(app.getPath('userData'), 'extensions');
     for (const raw of paths.slice(0, 32)) {
       if (typeof raw !== 'string' || !raw.trim()) continue;
-      out[raw] = readExtensionMeta(raw);
+      out[raw] = { ...readExtensionMeta(raw), managed: Boolean(managedWebStoreId(raw, rootDir)) };
     }
     return out;
   });

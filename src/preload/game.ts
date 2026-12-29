@@ -1,5 +1,5 @@
 import { ipcRenderer } from 'electron';
-import { readOverviewTelemetry } from './gameOverview';
+import { readGameReadiness, readOverviewTelemetry } from './gameOverview';
 
 let lastPing = 0;
 
@@ -95,6 +95,103 @@ if (location.hostname === 'pokeidle.io' || location.hostname.endsWith('.pokeidle
     if (overviewTimer) clearInterval(overviewTimer);
     overviewTimer = null;
     lastOverviewPayload = '';
+  });
+
+  let readinessTimer: ReturnType<typeof setInterval> | null = null;
+  let readinessObserver: MutationObserver | null = null;
+  let readinessDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let readinessObservedTargets: Node[] = [];
+  let lastReadinessPayload = '';
+  let lastReadinessSentAt = 0;
+  const publishGameReadiness = (readiness: NonNullable<ReturnType<typeof readGameReadiness>>) => {
+    const serialized = JSON.stringify(readiness);
+    const now = Date.now();
+    if (serialized === lastReadinessPayload && now - lastReadinessSentAt < 2_000) return;
+    lastReadinessPayload = serialized;
+    lastReadinessSentAt = now;
+    ipcRenderer.send('midgard:gameReadiness', readiness);
+  };
+  const readinessTargets = (): Node[] => {
+    const pathname = location.pathname.replace(/\/$/, '');
+    const selectors =
+      pathname === '/multi'
+        ? ['section.mt-vaga', 'section.mt-vaga header.mt-cabeca .mt-onde']
+        : pathname === '/app'
+          ? ['#tr-level', '#ativo-card .ativo-nome .pl-lv']
+          : [];
+    const targets = new Set<Node>();
+    for (const selector of selectors) {
+      for (const element of document.querySelectorAll(selector)) {
+        targets.add(element);
+        if (element.parentNode) targets.add(element.parentNode);
+      }
+    }
+    return [...targets];
+  };
+  const bindReadinessObserver = () => {
+    if (typeof MutationObserver !== 'function') return;
+    const targets = readinessTargets();
+    if (
+      targets.length === readinessObservedTargets.length &&
+      targets.every((target, index) => target === readinessObservedTargets[index])
+    ) {
+      return;
+    }
+    readinessObserver?.disconnect();
+    readinessObservedTargets = targets;
+    readinessObserver = new MutationObserver(() => {
+      if (readinessDebounceTimer) clearTimeout(readinessDebounceTimer);
+      readinessDebounceTimer = setTimeout(() => {
+        readinessDebounceTimer = null;
+        bindReadinessObserver();
+        const readiness = readGameReadiness();
+        if (readiness) publishGameReadiness(readiness);
+      }, 200);
+    });
+    const optionsByTarget = new Map<Node, MutationObserverInit>();
+    for (const target of targets) {
+      const options = optionsByTarget.get(target) ?? { childList: true };
+      if (target instanceof Element && target.matches('section.mt-vaga')) {
+        options.attributes = true;
+        options.attributeFilter = ['class'];
+      }
+      if (
+        target instanceof Element &&
+        target.matches('header.mt-cabeca .mt-onde, #tr-level, #ativo-card .ativo-nome .pl-lv')
+      ) {
+        options.characterData = true;
+        options.subtree = true;
+      }
+      optionsByTarget.set(target, options);
+    }
+    for (const [target, options] of optionsByTarget) readinessObserver.observe(target, options);
+  };
+  const readAndPublishGameReadiness = () => {
+    const readiness = readGameReadiness();
+    if (!readiness) return;
+    publishGameReadiness(readiness);
+  };
+  ipcRenderer.on('midgard:ecoReadinessActive', (_event, active: boolean) => {
+    if (active) {
+      bindReadinessObserver();
+      if (!readinessTimer) {
+        readinessTimer = setInterval(() => {
+          bindReadinessObserver();
+          readAndPublishGameReadiness();
+        }, 2_000);
+      }
+      readAndPublishGameReadiness();
+      return;
+    }
+    if (readinessTimer) clearInterval(readinessTimer);
+    readinessTimer = null;
+    readinessObserver?.disconnect();
+    readinessObserver = null;
+    readinessObservedTargets = [];
+    if (readinessDebounceTimer) clearTimeout(readinessDebounceTimer);
+    readinessDebounceTimer = null;
+    lastReadinessPayload = '';
+    lastReadinessSentAt = 0;
   });
 }
 

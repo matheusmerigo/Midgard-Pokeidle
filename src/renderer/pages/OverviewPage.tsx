@@ -26,6 +26,37 @@ function PokeIdleGoldIcon() {
   return <img src={pokeidleGoldIconUrl} alt="Ouro por hora" className="h-3.5 w-3.5 object-contain" />;
 }
 
+function PokeIdleXpBar({
+  value,
+  text,
+  tooltip,
+  label,
+}: {
+  value?: number;
+  text?: string;
+  tooltip?: string;
+  label: string;
+}) {
+  const hasValue = Number.isFinite(value);
+  const percent = hasValue ? Math.max(0, Math.min(100, value ?? 0)) : 0;
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={hasValue ? percent : undefined}
+      title={tooltip}
+      className="mg-poke-xp-bar"
+    >
+      <div className="mg-poke-xp-bar__fill" style={{ width: `${percent}%` }} />
+      <span className="mg-poke-xp-bar__text">
+        {text || (hasValue ? `${percent.toFixed(2).replace('.', ',')}%` : '—')}
+      </span>
+    </div>
+  );
+}
+
 interface OverviewPageProps {
   snapshot: AppSnapshot;
   onOpenAccount: (slotId: string) => void;
@@ -38,45 +69,6 @@ interface OverviewAccountCardProps {
   isMulti: boolean;
   onOpenAccount: (slotId: string) => void;
 }
-
-function compactPokemonXp(value?: string): string {
-  return formatCompactMetric(value)
-    .replace(/\s*xp\s*$/i, '')
-    .trim();
-}
-
-const POKEMON_TYPE_COLORS: Record<string, string> = {
-  NORMAL: '#9a9a72',
-  FIRE: '#e8622a',
-  WATER: '#4a86e8',
-  ELECTRIC: '#dcb414',
-  GRASS: '#5aa93e',
-  ICE: '#5cc6d0',
-  FIGHTING: '#a8321e',
-  POISON: '#8a3a92',
-  GROUND: '#c4a352',
-  FLYING: '#7f9ce0',
-  PSYCHIC: '#e04a7c',
-  BUG: '#93a81a',
-  ROCK: '#a48f30',
-  GHOST: '#5c4a90',
-  DRAGON: '#6a3ce0',
-  DARK: '#5a4436',
-  STEEL: '#8f8fa4',
-  FAIRY: '#dc84c4',
-};
-
-function pokemonTypeBadgeStyle(type: string) {
-  return { backgroundColor: POKEMON_TYPE_COLORS[type.trim().toUpperCase()] ?? '#6a6a6a' };
-}
-
-const POTENTIAL_BADGE_CLASSES: Record<number, string> = {
-  1: 'border-[#70666a]/50 bg-[#b9aeb3]/10 text-[#ded6da]',
-  2: 'border-[#2c7a36]/50 bg-[#6bc96b]/10 text-[#a9e8a2]',
-  3: 'border-[#0a5496]/50 bg-[#1fa5f5]/10 text-[#b6e6ff]',
-  4: 'border-[#5c13a8]/50 bg-[#be66ff]/10 text-[#ebcaff]',
-  5: 'border-[#9a6210]/50 bg-[#ffc02e]/10 text-[#fff0b4]',
-};
 
 const QUALITY_BANDS = [
   { min: 0.8, max: 0.9, chance: 5 },
@@ -122,60 +114,64 @@ function parseQuality(detail: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function parseBadgeNumber(detail: string, prefix: 'IV' | 'N'): number | undefined {
-  const value = detail.match(new RegExp(`^${prefix}\\s*([\\d.,]+)$`, 'i'))?.[1];
-  if (!value) return undefined;
-  const parsed = Number(value.replace(/\./g, '').replace(',', '.'));
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
 function tierFromCuts(value: number, cuts: number[]): number {
   return 1 + cuts.filter((cut) => value >= cut).length;
 }
 
-function pokemonDetailBadgeClasses(detail: string): string {
-  const normalized = detail.trim().toUpperCase();
-  const potential = normalized.match(/^P([1-5])\b/);
-  if (potential)
-    return POTENTIAL_BADGE_CLASSES[Number(potential[1])] ?? 'border-white/10 bg-white/[0.04] text-white/60';
-  if (normalized.startsWith('PODER')) return 'border-amber-400/20 bg-amber-500/10 text-amber-300';
-  const iv = parseBadgeNumber(normalized, 'IV');
-  if (iv !== undefined) {
-    const percentile = Math.max(0, Math.min(1, (iv - 6) / (192 - 6)));
-    return (
-      POTENTIAL_BADGE_CLASSES[tierFromCuts(percentile, [0.5, 0.7, 0.85, 0.95])] ??
-      'border-white/10 bg-white/[0.04] text-white/60'
-    );
+function pokemonProfilePlates(account?: SlotGameAccountInfo) {
+  const potential = account?.pokemonPotential?.trim().match(/^P([1-5])$/i);
+  const quality = account?.pokemonQuality?.trim().match(/^Q\s*([\d.,]+)$/i);
+  const iv = account?.pokemonIv?.trim().match(/^IV\s*(\d+)$/i);
+  const plates: { label: string; value: string; suffix?: string; tier: number }[] = [];
+
+  const potentialValue = potential?.[1];
+  const qualityValue = quality?.[1];
+  const ivValue = iv?.[1];
+
+  if (potentialValue)
+    plates.push({ label: 'Potência', value: `P${potentialValue}`, tier: Number(potentialValue) });
+  if (qualityValue) {
+    const parsed = parseQuality(account?.pokemonQuality ?? '');
+    if (parsed !== undefined)
+      plates.push({ label: 'Qualidade', value: qualityValue, tier: qualityTier(parsed) });
   }
-  const quality = parseQuality(normalized);
-  if (quality !== undefined) {
-    return POTENTIAL_BADGE_CLASSES[qualityTier(quality)] ?? 'border-white/10 bg-white/[0.04] text-white/60';
+  if (ivValue) {
+    const total = Number(ivValue);
+    const percentile = Math.max(0, Math.min(1, (total - 6) / 186));
+    plates.push({
+      label: 'IV somado',
+      value: ivValue,
+      suffix: '/192',
+      tier: tierFromCuts(percentile, [0.5, 0.7, 0.85, 0.95]),
+    });
   }
-  const grade = parseBadgeNumber(normalized, 'N');
-  if (grade !== undefined) {
-    return (
-      POTENTIAL_BADGE_CLASSES[tierFromCuts(grade, [3.5, 5.5, 7, 8.5])] ??
-      'border-white/10 bg-white/[0.04] text-white/60'
-    );
-  }
-  return 'border-white/10 bg-white/[0.04] text-white/60';
+
+  return plates;
 }
 
-function pokemonDetailNativeClasses(detail: string): string {
-  const normalized = detail.trim().toUpperCase();
-  const potential = normalized.match(/^P([1-5])\b/);
-  if (potential) return `cm-pot p${potential[1]}`;
-  if (normalized.startsWith('PODER')) return 'pk-selo pk-selo-poder';
-  const iv = parseBadgeNumber(normalized, 'IV');
-  if (iv !== undefined) {
-    const percentile = Math.max(0, Math.min(1, (iv - 6) / (192 - 6)));
-    return `pk-selo pk-selo-iv t${tierFromCuts(percentile, [0.5, 0.7, 0.85, 0.95])}`;
-  }
-  const quality = parseQuality(normalized);
-  if (quality !== undefined) return `pk-selo pk-selo-q t${qualityTier(quality)}`;
-  const grade = parseBadgeNumber(normalized, 'N');
-  if (grade !== undefined) return `pk-selo pk-selo-n t${tierFromCuts(grade, [3.5, 5.5, 7, 8.5])}`;
-  return 'pk-selo';
+function hasDisplayedValue(value?: string): boolean {
+  return Boolean(value?.trim() && value.trim() !== '—');
+}
+
+function isCompleteOverviewAccount(account: SlotGameAccountInfo): boolean {
+  return (
+    !account.loading &&
+    hasDisplayedValue(account.trainerName) &&
+    hasDisplayedValue(account.trainerSprite) &&
+    Number.isSafeInteger(account.trainerLevel) &&
+    (account.trainerLevel ?? 0) > 0 &&
+    Number.isFinite(account.xpPercent) &&
+    hasDisplayedValue(account.trainerXpText) &&
+    hasDisplayedValue(account.pokemonName) &&
+    hasDisplayedValue(account.pokemonSprite) &&
+    Number.isSafeInteger(account.pokemonLevel) &&
+    (account.pokemonLevel ?? 0) > 0 &&
+    Number.isFinite(account.pokemonXpPercent) &&
+    hasDisplayedValue(account.pokemonXpText) &&
+    pokemonProfilePlates(account).length === 3 &&
+    hasDisplayedValue(account.xpPerHour) &&
+    hasDisplayedValue(account.goldPerHour)
+  );
 }
 
 function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }: OverviewAccountCardProps) {
@@ -187,21 +183,13 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
       {isMulti && account ? <> · Conta {account.index}</> : null}
     </>
   );
-  const detailBadges = accountReady
-    ? [
-        account?.pokemonPotential,
-        account?.pokemonPower ? `Poder ${account.pokemonPower}` : undefined,
-        account?.pokemonIv,
-        account?.pokemonQuality,
-        account?.pokemonGrade,
-      ].filter((value): value is string => Boolean(value))
-    : [];
+  const profilePlates = accountReady ? pokemonProfilePlates(account) : [];
 
   return (
     <button
       type="button"
       onClick={() => onOpenAccount(slot.id)}
-      className="h-full min-h-0 overflow-hidden rounded-md bg-[#0A0A0A]/80 hover:bg-[#0A0A0A] border border-white/[0.06] hover:border-white/[0.14] p-3 flex flex-col gap-3 text-left transition-colors cursor-pointer"
+      className="h-full min-h-0 overflow-hidden rounded-md bg-[#0A0A0A]/80 hover:bg-[#0A0A0A] border border-white/[0.06] hover:border-white/[0.14] p-2.5 flex flex-col gap-2 text-left transition-colors cursor-pointer"
     >
       <div className="flex items-center gap-2 min-w-0">
         <span
@@ -214,95 +202,80 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
         <span className="text-xs font-semibold text-white truncate">{title}</span>
       </div>
 
-      <div className="flex min-w-0 gap-3 rounded-md bg-[#141414] border border-white/[0.05] p-3">
-        <div className="h-20 w-20 shrink-0 rounded-md bg-[#0A0A0A]/70 flex items-center justify-center">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md border border-white/[0.05] bg-[#141414] p-1.5">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[#0A0A0A]/70">
+          {accountReady && account?.trainerSprite ? (
+            <img
+              src={account.trainerSprite}
+              alt={account.trainerName ?? 'Treinador'}
+              className="h-11 w-11 object-contain [image-rendering:pixelated]"
+            />
+          ) : (
+            <Icon icon="solar:user-circle-bold-duotone" className="h-7 w-7 text-white/25" />
+          )}
+        </div>
+        <div className="max-w-full truncate text-center text-sm font-semibold text-white">
+          {accountReady && account?.trainerName ? account.trainerName : '—'}
+          {accountReady && account?.trainerLevel ? <> · Nv {account.trainerLevel}</> : null}
+        </div>
+        <div className="w-full min-w-0 px-1">
+          <PokeIdleXpBar
+            value={accountReady ? account?.xpPercent : undefined}
+            text={accountReady ? account?.trainerXpText : undefined}
+            tooltip={accountReady ? account?.trainerXpTooltip : undefined}
+            label="XP do treinador"
+          />
+        </div>
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md bg-[#141414] border border-white/[0.05] p-1.5">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[#0A0A0A]/70">
           {accountReady && account?.pokemonSprite ? (
             <img
               src={account.pokemonSprite}
               alt={account.pokemonName ?? ''}
-              className="h-16 w-16 object-contain [image-rendering:pixelated]"
+              className="h-11 w-11 object-contain [image-rendering:pixelated]"
             />
           ) : (
-            <Icon icon="solar:gallery-bold-duotone" className="h-9 w-9 text-white/25" />
+            <Icon icon="solar:gallery-bold-duotone" className="h-7 w-7 text-white/25" />
           )}
         </div>
-        <div className="min-w-0 flex-1 self-center">
-          <div className="truncate text-sm font-semibold text-white">
-            {accountReady && account?.pokemonName ? (
-              <>
-                {account.pokemonName}
-                {account.pokemonLevel ? <> · Nv {account.pokemonLevel}</> : null}
-              </>
-            ) : account?.loading || (running && !account) ? (
-              '—'
-            ) : (
-              '—'
-            )}
-          </div>
-          {accountReady && account?.pokemonTypes && account.pokemonTypes.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {account.pokemonTypes.map((type) => (
-                <span
-                  key={type}
-                  className={`tipo ${type.trim().toUpperCase()} inline-block rounded-[4px] px-[6px] py-px text-[9px] font-extrabold uppercase tracking-[0.6px] text-white [text-shadow:0_1px_1px_#0007]`}
-                  style={pokemonTypeBadgeStyle(type)}
-                >
-                  {type}
-                </span>
-              ))}
-            </div>
+        <div className="max-w-full truncate text-center text-sm font-semibold text-white">
+          {accountReady && account?.pokemonName ? (
+            <>
+              {account.pokemonName}
+              {account.pokemonLevel ? <> · Nv {account.pokemonLevel}</> : null}
+            </>
+          ) : (
+            '—'
           )}
-          {detailBadges.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              {detailBadges.map((detail) => (
-                <span
-                  key={detail}
-                  className={`${pokemonDetailNativeClasses(detail)} rounded-[4px] border px-[6px] py-px text-[9px] font-bold leading-[1.2] tabular-nums ${pokemonDetailBadgeClasses(detail)}`}
-                >
-                  {detail}
-                </span>
-              ))}
-            </div>
-          )}
+        </div>
+        <div className="w-full min-w-0 px-1">
+          <PokeIdleXpBar
+            value={accountReady ? account?.pokemonXpPercent : undefined}
+            text={accountReady ? account?.pokemonXpText : undefined}
+            label="XP do Pokémon"
+          />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
-          <div className="flex min-w-0 items-center justify-between gap-2 text-[10px] text-white/55">
-            <span className="shrink-0 whitespace-nowrap">Vida</span>
-            <span
-              title={accountReady ? (account?.pokemonHpText ?? '—') : '—'}
-              className="min-w-0 flex-1 truncate text-right tabular-nums"
+      {profilePlates.length > 0 && (
+        <div className="grid min-w-0 grid-cols-3 gap-1.5">
+          {profilePlates.map((plate) => (
+            <div
+              key={plate.label}
+              className={`mg-poke-plate t${plate.tier}`}
+              title={`${plate.label}: ${plate.value}${plate.suffix ?? ''}`}
             >
-              {accountReady ? (account?.pokemonHpText ?? '—') : '—'}
-            </span>
-          </div>
-          <progress
-            max={100}
-            value={accountReady ? (account?.pokemonHpPercent ?? 0) : 0}
-            aria-label="Vida do Pokémon"
-            className="mt-1 h-1 w-full overflow-hidden rounded-full accent-emerald-400"
-          />
+              <small>{plate.label}</small>
+              <b>
+                {plate.value}
+                {plate.suffix && <small>{plate.suffix}</small>}
+              </b>
+            </div>
+          ))}
         </div>
-        <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
-          <div className="flex min-w-0 items-center justify-between gap-2 text-[10px] text-white/55">
-            <span className="shrink-0 whitespace-nowrap">XP Pokémon</span>
-            <span
-              title={accountReady ? (account?.pokemonXpText ?? '—') : '—'}
-              className="min-w-0 flex-1 truncate text-right tabular-nums"
-            >
-              {compactPokemonXp(accountReady ? account?.pokemonXpText : undefined)}
-            </span>
-          </div>
-          <progress
-            max={100}
-            value={accountReady ? (account?.pokemonXpPercent ?? 0) : 0}
-            aria-label="XP do Pokémon"
-            className="mt-1 h-1 w-full overflow-hidden rounded-full accent-sky-400"
-          />
-        </div>
-      </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2 text-center">
         <div className="min-w-0 rounded bg-[#141414] border border-white/[0.04] px-2 py-1.5">
@@ -328,30 +301,14 @@ function OverviewAccountCard({ slot, runtime, account, isMulti, onOpenAccount }:
           </div>
         </div>
       </div>
-
-      <div className="space-y-1">
-        <div className="flex items-center justify-between text-[11px] text-white/60 tabular-nums">
-          <span>
-            {accountReady && account?.trainerLevel ? <>Treinador Nv {account.trainerLevel}</> : 'Nv —'}
-          </span>
-          <span>
-            {accountReady && account?.xpPercent !== undefined ? <>{account.xpPercent.toFixed(1)}% XP</> : '—'}
-          </span>
-        </div>
-        <progress
-          max={100}
-          value={accountReady ? (account?.xpPercent ?? 0) : 0}
-          aria-label="XP do treinador"
-          className="h-1.5 w-full overflow-hidden rounded-full accent-amber-400"
-        />
-      </div>
     </button>
   );
 }
 
 export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
   const detectedGameAccounts = snapshot.slots.reduce(
-    (total, slot) => total + (snapshot.overview[slot.id]?.accounts.length ?? 0),
+    (total, slot) =>
+      total + (snapshot.overview[slot.id]?.accounts.filter(isCompleteOverviewAccount).length ?? 0),
     0,
   );
   const expectedGameAccounts = snapshot.slots.reduce((total, slot) => {
@@ -368,20 +325,16 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
   }>((slot) => {
     const runtime = snapshot.runtime[slot.id];
     const overview = snapshot.overview[slot.id];
-    const accounts = overview?.accounts ?? [];
+    const accounts = overview?.accounts.filter(isCompleteOverviewAccount) ?? [];
 
     if (overview?.isMulti) {
-      const accountsByIndex = new Map(accounts.map((account) => [account.index, account]));
-      return Array.from({ length: 4 }, (_, position) => {
-        const index = position + 1;
-        return {
-          key: `${slot.id}:${index}`,
-          slot,
-          runtime,
-          account: accountsByIndex.get(index) ?? { index, loading: true },
-          isMulti: true,
-        };
-      });
+      return accounts.map((account) => ({
+        key: `${slot.id}:${account.index}`,
+        slot,
+        runtime,
+        account,
+        isMulti: true,
+      }));
     }
 
     if (accounts.length > 0) {
@@ -394,14 +347,7 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
       }));
     }
 
-    return [
-      {
-        key: slot.id,
-        slot,
-        runtime,
-        isMulti: false,
-      },
-    ];
+    return [];
   });
 
   return (
@@ -466,7 +412,7 @@ export function OverviewPage({ snapshot, onOpenAccount }: OverviewPageProps) {
       </div>
 
       <div className="flex-1 min-h-0 rounded-md bg-[#141414] border border-white/[0.06] p-4 overflow-hidden">
-        {accountCards.length === 0 ? (
+        {snapshot.slots.length === 0 ? (
           <div className="flex h-full items-center justify-center text-xs text-white/40">
             Nenhuma conta cadastrada ainda.
           </div>

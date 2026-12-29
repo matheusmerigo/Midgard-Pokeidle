@@ -1,8 +1,9 @@
+import type { GameReadiness } from './gameReadiness';
 import type { GridPreset } from './grid';
 
 export type EcoMode = 'normal' | 'eco';
 
-export type NavPage = 'overview' | 'workspace' | 'accounts' | 'streams' | 'settings';
+export type NavPage = 'overview' | 'workspace' | 'accounts' | 'streams' | 'extensions' | 'settings';
 
 export type ViewMode = 'focus' | 'grid';
 
@@ -76,6 +77,8 @@ export interface SlotRuntime {
   memoryMB: number;
 }
 
+export type SlotGameReadiness = GameReadiness;
+
 export interface SlotGameAccountInfo {
   index: number;
   loading?: boolean;
@@ -88,12 +91,14 @@ export interface SlotGameAccountInfo {
   pokemonIv?: string;
   pokemonQuality?: string;
   pokemonGrade?: string;
-  pokemonHpText?: string;
-  pokemonHpPercent?: number;
   pokemonXpText?: string;
   pokemonXpPercent?: number;
+  trainerName?: string;
+  trainerSprite?: string;
   trainerLevel?: number;
   xpPercent?: number;
+  trainerXpText?: string;
+  trainerXpTooltip?: string;
   xpPerHour?: string;
   goldPerHour?: string;
 }
@@ -209,6 +214,13 @@ export interface LayoutRect {
   height: number;
   ecoPaused?: boolean;
 }
+
+export interface EcoSnapshotFrame {
+  dataUrl: string;
+  revision: number;
+}
+
+export type EcoSnapshotChanges = Record<string, EcoSnapshotFrame | null>;
 
 export interface SlotMetrics {
   cpuPercent: number;

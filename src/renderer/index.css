@@ -1,5 +1,122 @@
 @import "tailwindcss";
 
+.mg-poke-plate {
+  --selo: #b9aeb3;
+  --selo-luz: #ded6da;
+  --selo-esc: #70666a;
+  --selo-glint: transparent;
+  --selo-halo: 0 0 0 transparent;
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 1px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  font-family: Tahoma, Verdana, "Segoe UI", sans-serif;
+  color: #33202b;
+  background:
+    linear-gradient(107deg, transparent 0 34%, var(--selo-glint) 44% 52%, transparent 62% 100%),
+    linear-gradient(
+      180deg,
+      var(--selo-luz) 0 1px,
+      color-mix(in srgb, var(--selo) 72%, var(--selo-luz)) 1px 42%,
+      var(--selo) 42% 84%,
+      color-mix(in srgb, var(--selo) 72%, var(--selo-esc)) 84% 100%
+    );
+  box-shadow:
+    inset 0 0 0 2px var(--selo-esc),
+    inset 0 0 0 3px color-mix(in srgb, var(--selo-luz) 55%, transparent),
+    0 1px 0 #e7a86d,
+    var(--selo-halo);
+}
+
+.mg-poke-plate.t2 {
+  --selo: #6bc96b;
+  --selo-luz: #a9e8a2;
+  --selo-esc: #2c7a36;
+}
+.mg-poke-plate.t3 {
+  --selo: #1fa5f5;
+  --selo-luz: #b6e6ff;
+  --selo-esc: #0a5496;
+  --selo-glint: #ffffff4d;
+}
+.mg-poke-plate.t4 {
+  --selo: #be66ff;
+  --selo-luz: #ebcaff;
+  --selo-esc: #5c13a8;
+  --selo-glint: #ffffff66;
+  --selo-halo: 0 0 7px #be66ff99;
+}
+.mg-poke-plate.t5 {
+  --selo: #ffc02e;
+  --selo-luz: #fff0b4;
+  --selo-esc: #7d5313;
+  --selo-glint: #fffdf0a6;
+  --selo-halo: 0 0 7px #ffc02e66;
+}
+
+.mg-poke-plate > small {
+  overflow: hidden;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.5px;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #33202bcc;
+}
+
+.mg-poke-plate > b {
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #33202b;
+  text-shadow: 0 1px 0 #ffffff66;
+}
+
+.mg-poke-plate > b small {
+  font-size: 9px;
+  color: #33202bb3;
+}
+
+.mg-poke-xp-bar {
+  position: relative;
+  width: 100%;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #33202b;
+  box-shadow:
+    inset 0 0 0 2px #480e1e,
+    0 1px 0 #e7a86d;
+}
+
+.mg-poke-xp-bar__fill {
+  height: 100%;
+  background: linear-gradient(90deg, #4a8ab8, #6fc0f0);
+  transition: width 250ms;
+}
+
+.mg-poke-xp-bar__text {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-family: Tahoma, Verdana, "Segoe UI", sans-serif;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .mg-slot-card {
   container-type: inline-size;
 }

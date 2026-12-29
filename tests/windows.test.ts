@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
+import path from 'node:path';
 import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
@@ -31,9 +33,78 @@ registerHooks({
   },
 });
 
-const { BrowserWindow } = await import('electron');
-const { searchChromeWebStore } = await import('../src/main/extensions/extensions');
+const { BrowserWindow, net, utilityProcess } = await import('electron');
+const { compareExtensionVersions, managedWebStoreId, searchChromeWebStore, updateChromeWebStoreExtension } =
+  await import('../src/main/extensions/extensions');
 const { createSplashWindow } = await import('../src/main/windows/splash');
+globalThis.__dirname = import.meta.dirname;
+
+test('Web Store update selects only managed folders and compares numeric versions', () => {
+  const root = 'C:\\Midgard\\extensions';
+  const id = 'mhnplloljgchpfpcpbhmcokmnefodjnh';
+  assert.equal(managedWebStoreId(`${root}\\${id}`, root), id);
+  assert.equal(managedWebStoreId(`${root}\\${id}-v1.0.36`, root), null);
+  assert.equal(managedWebStoreId(`C:\\Other\\${id}`, root), null);
+  assert.equal(managedWebStoreId(`${root}\\${id}-v1.0.36\\nested`, root), null);
+  assert.ok(compareExtensionVersions('1.0.36', '1.0.33') > 0);
+  assert.ok(compareExtensionVersions('1.0.9', '1.0.10') < 0);
+  assert.equal(compareExtensionVersions('1.0', '1.0.0'), 0);
+  assert.throws(() => compareExtensionVersions('1.0-beta', '1.0'));
+});
+
+test('Web Store update restores the old version if the new one fails to load', async (t) => {
+  const tempRoot = path.join(process.cwd(), '.ai-temp', 'root');
+  fs.mkdirSync(tempRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(tempRoot, 'extension-update-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const id = 'mhnplloljgchpfpcpbhmcokmnefodjnh';
+  const target = path.join(root, id);
+  fs.mkdirSync(target);
+  const manifest = (version: string) => JSON.stringify({ name: 'Test', manifest_version: 3, version });
+  fs.writeFileSync(path.join(target, 'manifest.json'), manifest('1.0.33'));
+
+  Object.assign(net, { fetch: async () => new Response(new Uint8Array([1, 2, 3])) });
+  Object.assign(utilityProcess, {
+    fork: () => {
+      const child = new EventEmitter() as EventEmitter & {
+        kill: () => void;
+        postMessage: (request: { stageDir: string }) => void;
+      };
+      child.kill = () => {};
+      child.postMessage = ({ stageDir }) => {
+        fs.mkdirSync(stageDir);
+        fs.writeFileSync(path.join(stageDir, 'manifest.json'), manifest('1.0.36'));
+        process.nextTick(() => child.emit('message', { ok: true }));
+      };
+      return child;
+    },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(net, 'fetch');
+    Reflect.deleteProperty(utilityProcess, 'fork');
+  });
+
+  let loadCount = 0;
+  await assert.rejects(
+    updateChromeWebStoreExtension(target, root, {
+      unload: async () => {},
+      load: async () => {
+        if (++loadCount === 1) throw new Error('load failed');
+      },
+    }),
+    /load failed/,
+  );
+  assert.equal(JSON.parse(fs.readFileSync(path.join(target, 'manifest.json'), 'utf8')).version, '1.0.33');
+  assert.equal(fs.existsSync(path.join(root, `.backup-${id}`)), false);
+
+  const result = await updateChromeWebStoreExtension(target, root, {
+    unload: async () => {},
+    load: async () => {},
+  });
+  assert.equal(result.updated, true);
+  assert.equal(result.path, target);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(target, 'manifest.json'), 'utf8')).version, '1.0.36');
+});
 
 test('Splash loads packaged artwork locally and ignores late ready events after closing', () => {
   const path = 'assets/splash.html';

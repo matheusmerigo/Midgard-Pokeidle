@@ -8,7 +8,8 @@ import { allowedPopup, streamOrigin } from '../src/main/runtime/origins';
 const electronMock = `
   import { EventEmitter } from 'node:events';
   export const session = {};
-  export const nativeImage = {}, net = {}, powerMonitor = {};
+  export const app = { getPath: () => '' };
+  export const nativeImage = {}, net = {}, powerMonitor = {}, utilityProcess = {};
   export const screen = { getDisplayMatching: () => ({ scaleFactor: 1 }) };
   export class BrowserWindow {}
   export class BaseWindow {}
@@ -36,11 +37,13 @@ const { StreamManager } = await import('../src/main/runtime/streams');
 const { Slots } = await import('../src/main/runtime/slots');
 const { session } = await import('electron');
 
-function createSlots() {
+function createSlots(onSnapshots?: ConstructorParameters<typeof Slots>[0]['onSnapshots']) {
   return new Slots({
     win: { isVisible: () => true, isMinimized: () => false, getBounds: () => ({}) },
     getSlot: (id) => ({ id, zoomFactor: 1 }),
     getViewMode: () => 'grid',
+    onSnapshots,
+    onChange: () => {},
   });
 }
 
@@ -66,9 +69,14 @@ function ecoImage(color = 180) {
   };
 }
 
-function ecoHost(t, paused = false) {
+function ecoHost(t, paused = false, url = 'https://example.org/') {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10000 });
-  const slots = createSlots();
+  let slots: ReturnType<typeof createSlots>;
+  slots = createSlots((changes) => {
+    for (const [id, frame] of Object.entries(changes)) {
+      if (frame) slots.acknowledgeSnapshot(id, frame.revision);
+    }
+  });
   slots.applyEco = () => {};
   slots.getSlot = (id) => ({ id, zoomFactor: 1, ecoMode: 'eco' });
   let focused = false;
@@ -78,8 +86,10 @@ function ecoHost(t, paused = false) {
       capturePage: capture,
       invalidate() {},
       getZoomFactor: () => 1,
+      getURL: () => url,
       isFocused: () => focused,
       isDestroyed: () => false,
+      send() {},
     },
     getBounds: () => ecoBounds,
     setBounds() {},
@@ -98,6 +108,9 @@ function ecoHost(t, paused = false) {
     layoutGeneration: 0,
     ecoGeneration: 0,
     ecoState: 'live',
+    gameReadiness: null,
+    gameReadinessAt: 0,
+    ecoReadinessActive: false,
     snapW: 320,
     snapH: 240,
   });
@@ -112,6 +125,27 @@ function ecoHost(t, paused = false) {
     },
   };
 }
+
+test('PokeIdle Eco waits until every occupied multi card is ready, then keeps the defocus cooldown', async (t) => {
+  const { slots, capture } = ecoHost(t, false, 'https://pokeidle.io/multi');
+  const sender = slots.runtimes.get('a').view.webContents;
+  slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: true }]);
+  slots.handleGameReadiness(sender, { state: 'loading', occupied: 4, ready: 3 });
+  t.mock.timers.tick(12_000);
+  await nextTurn();
+  assert.equal(capture.mock.callCount(), 0);
+
+  const readyPayload = { state: 'ready', occupied: 4, ready: 4 };
+  slots.handleGameReadiness(sender, readyPayload);
+  const heartbeat = setInterval(() => slots.handleGameReadiness(sender, readyPayload), 2_000);
+  t.mock.timers.tick(11_999);
+  await nextTurn();
+  assert.equal(capture.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  await nextTurn();
+  clearInterval(heartbeat);
+  assert.equal(capture.mock.callCount(), 1);
+});
 
 test('Eco waits through the defocus cooldown and cancels when the view regains focus', async (t) => {
   const { slots, view, capture, setFocused } = ecoHost(t);
@@ -378,6 +412,35 @@ test('Duplicate channel URLs and automatic selection share one player per accoun
   manager.closeSlot('a');
   assert.equal(manager.sharedPlayers.size, 0);
   assert.deepEqual([...manager.views.keys()], ['b:s']);
+});
+
+test('Identical channels assigned to different connections keep separate players and sessions', async (t) => {
+  const { manager, slots } = setup(t);
+  const account = slots.get('a');
+  account.streams[0].connectionId = 'kick-one';
+  account.streams.push({
+    id: 'second',
+    platform: 'kick',
+    url: 'https://kick.com/demo',
+    connectionId: 'kick-two',
+    enabled: true,
+  });
+
+  manager.syncAll();
+  await nextTurn();
+  t.mock.timers.tick(5000);
+  await nextTurn();
+
+  assert.deepEqual([...manager.views.keys()].sort(), ['a:s', 'a:second']);
+  assert.equal(manager.sharedPlayers.size, 0);
+  assert.equal(
+    manager.views.get('a:s').view.options.webPreferences.partition,
+    'persist:midgard-stream-kick-one',
+  );
+  assert.equal(
+    manager.views.get('a:second').view.options.webPreferences.partition,
+    'persist:midgard-stream-kick-two',
+  );
 });
 
 test('A duplicate takes over when its owner is disabled', async (t) => {
