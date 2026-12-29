@@ -26,8 +26,8 @@ export function GridLayoutModal({ viewMode, value, onSelectGrid, onClose }: Grid
       }}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
     >
-      <div className="w-full max-w-sm rounded-md bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-hidden mg-pop-enter p-3">
-        <div className="mx-auto h-9 w-9 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-3">
+      <div className="w-full max-w-sm rounded-xl bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-hidden mg-pop-enter p-3">
+        <div className="mx-auto h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-3">
           <Icon icon="solar:widget-4-bold-duotone" className="w-5 h-5 text-white/75" />
         </div>
         <div className="grid grid-cols-4 gap-2">
@@ -41,7 +41,7 @@ export function GridLayoutModal({ viewMode, value, onSelectGrid, onClose }: Grid
                   onSelectGrid(preset.value);
                   onClose();
                 }}
-                className={`h-14 rounded-md border p-2 flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+                className={`h-14 rounded-lg border p-2 flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
                   active
                     ? 'bg-[#141414] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
                     : 'bg-[#141414] border-white/[0.05] hover:border-white/[0.11]'

@@ -16,7 +16,7 @@ export function WindowBar({ maximized = false }: WindowBarProps) {
         <button
           type="button"
           onClick={() => void window.midgard.winMinimize()}
-          className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
         >
           <Icon icon="solar:minus-bold-duotone" className="w-4 h-4" />
         </button>
@@ -24,7 +24,7 @@ export function WindowBar({ maximized = false }: WindowBarProps) {
         <button
           type="button"
           onClick={() => void window.midgard.winMaximize()}
-          className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
         >
           <Icon
             icon={maximized ? 'solar:minimize-bold-duotone' : 'solar:full-screen-bold-duotone'}
@@ -35,7 +35,7 @@ export function WindowBar({ maximized = false }: WindowBarProps) {
         <button
           type="button"
           onClick={() => void window.midgard.winClose()}
-          className="w-8 h-8 rounded-md flex items-center justify-center text-white/60 hover:text-rose-400 hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-rose-400 hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
         >
           <Icon icon="solar:close-bold-duotone" className="w-4 h-4" />
         </button>

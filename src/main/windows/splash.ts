@@ -4,7 +4,7 @@ type SplashStage = 50 | 75 | 100;
 
 export function createSplashWindow(icon: NativeImage, htmlPath: string) {
   const splash = new BrowserWindow({
-    width: 480,
+    width: 540,
     height: 270,
     frame: false,
     transparent: true,
@@ -41,7 +41,9 @@ export function createSplashWindow(icon: NativeImage, htmlPath: string) {
     setStage(stage: SplashStage) {
       if (splash.isDestroyed() || splash.webContents.isDestroyed()) return;
       void splash.webContents
-        .executeJavaScript(`document.getElementById('s${stage}').hidden = false`)
+        .executeJavaScript(
+          `const el = document.getElementById('bar-fill'); if (el) el.style.width = '${stage}%';`,
+        )
         .catch(() => {});
     },
   };

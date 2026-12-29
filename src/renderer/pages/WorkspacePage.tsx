@@ -127,7 +127,7 @@ export function WorkspacePage({
       <div
         key={slot.id}
         data-slot-card={slot.id}
-        className={`mg-slot-card h-full w-full min-h-0 min-w-0 rounded-md bg-[#0E0E0E] border flex flex-col overflow-hidden transition-colors duration-150 ${
+        className={`mg-slot-card h-full w-full min-h-0 min-w-0 rounded-xl bg-[#0E0E0E] border flex flex-col overflow-hidden transition-colors duration-150 ${
           rt?.focused ? 'border-white/[0.11]' : 'border-white/[0.05]'
         }`}
       >
@@ -224,7 +224,7 @@ export function WorkspacePage({
           data-slot-stage={slot.id}
           data-running={running}
           data-eco-paused={ecoPaused ? '1' : '0'}
-          className="relative min-h-0 flex-1 bg-[#070707] rounded-b-[5px] flex items-center justify-center overflow-hidden"
+          className="relative min-h-0 flex-1 bg-[#070707] rounded-b-[11px] flex items-center justify-center overflow-hidden"
         >
           {running && slot.ecoMode !== 'normal' && snapshotFrame && (
             <button
@@ -269,7 +269,7 @@ export function WorkspacePage({
                     onConfirm: () => void window.midgard.toggleSlotRunning(slot.id, true),
                   })
                 }
-                className="px-4 py-2 rounded-md bg-white text-[#070707] text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-white text-[#070707] text-xs font-semibold cursor-pointer"
               >
                 Iniciar janela
               </button>
@@ -283,7 +283,7 @@ export function WorkspacePage({
   return (
     <div ref={stageRef} className="h-full w-full flex flex-col overflow-hidden">
       {groupSlots.length === 0 ? (
-        <div className="h-full rounded-md border border-dashed border-white/[0.07] flex flex-col items-center justify-center text-center gap-3 p-6">
+        <div className="h-full rounded-xl border border-dashed border-white/[0.07] flex flex-col items-center justify-center text-center gap-3 p-6">
           <p className="text-sm text-white/60">Nenhuma janela configurada.</p>
           <button type="button" onClick={onAddAccount} className="mg-btn-icon">
             <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />

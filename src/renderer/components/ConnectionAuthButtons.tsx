@@ -48,7 +48,7 @@ export function ConnectionAuthButtons({
             type="button"
             disabled={disabled}
             onClick={() => onSelect(item.platform)}
-            className={`h-8 px-2.5 rounded-md bg-[#141414] border hover:bg-[#1A1A1A] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`h-8 px-2.5 rounded-lg bg-[#141414] border hover:bg-[#1A1A1A] text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
               active ? item.activeBorder : 'border-white/[0.07] hover:border-white/[0.11]'
             }`}
           >

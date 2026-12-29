@@ -66,8 +66,8 @@ export function ConfirmModal({
       }}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 p-4"
     >
-      <div className="w-full max-w-sm rounded-md bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-hidden mg-pop-enter p-5 text-center space-y-2">
-        <div className="mx-auto h-9 w-9 rounded-md bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1">
+      <div className="w-full max-w-sm rounded-xl bg-[#0E0E0E] border border-white/[0.07] shadow-2xl overflow-hidden mg-pop-enter p-5 text-center space-y-2">
+        <div className="mx-auto h-9 w-9 rounded-lg bg-[#141414] border border-white/[0.07] flex items-center justify-center mb-1">
           {icon === 'iconaut:broom-duotone' ? (
             <BroomIcon className={`w-5 h-5 ${iconClassName}`} />
           ) : (

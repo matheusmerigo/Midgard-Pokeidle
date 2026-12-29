@@ -40,7 +40,7 @@ try {
   fs.writeFileSync(versionFile, version, 'utf8');
 
   // Wrap PNG directly in a single-image ICO container (supported on Windows Vista+).
-  const pngBytes = fs.readFileSync(path.join(rootDir, 'assets', 'icon.png'));
+  const pngBytes = fs.readFileSync(path.join(rootDir, 'assets', 'avatar.png'));
   const icoHeader = Buffer.alloc(22);
   icoHeader.writeUInt16LE(0, 0); // reserved
   icoHeader.writeUInt16LE(1, 2); // type: ICO
@@ -71,7 +71,7 @@ try {
     `/reference:${path.join(refDir, 'System.Xaml.dll')}`,
     `/reference:${path.join(refDir, 'System.Windows.Forms.dll')}`,
     ...(isPreview ? [] : [`/resource:${payloadPath},MidgardPayload.exe`]),
-    `/resource:${path.join(rootDir, 'assets', 'avatar.png')},MidgardLogo.png`,
+    `/resource:${path.join(rootDir, 'assets', 'mark.png')},MidgardLogo.png`,
     `/resource:${versionFile},MidgardVersion.txt`,
     path.join(rootDir, 'scripts', 'installer', 'MidgardInstaller.cs'),
   ];

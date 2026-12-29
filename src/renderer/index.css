@@ -221,7 +221,7 @@
   .mg-btn {
     height: 2rem;
     padding: 0 0.75rem;
-    border-radius: 0.375rem;
+    border-radius: 0.5rem;
     background-color: #141414;
     border: 1px solid rgba(255, 255, 255, 0.07);
     color: rgba(255, 255, 255, 0.8);
@@ -246,7 +246,7 @@
   .mg-btn-icon {
     height: 2rem;
     width: 2rem;
-    border-radius: 0.375rem;
+    border-radius: 0.5rem;
     background-color: #141414;
     border: 1px solid rgba(255, 255, 255, 0.07);
     color: rgba(255, 255, 255, 0.75);
