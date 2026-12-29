@@ -20,7 +20,8 @@
     "format": "biome check --write src scripts tests vite.config.mts",
     "smoke": "node scripts/smoke-packaged.mjs",
     "test:layout": "npm run build:renderer && node scripts/test-layout.mjs",
-    "dist": "npm run typecheck && npm test && npm run build && npm run build:bytecode && electron-builder --publish never"
+    "preview:installer": "node scripts/build-installer.mjs --preview",
+    "dist": "npm run typecheck && npm test && npm run build && npm run build:bytecode && electron-builder --publish never && node scripts/build-installer.mjs"
   },
   "build": {
     "appId": "com.midgard.multiidle",
@@ -52,6 +53,17 @@
           ]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Midgard",
+      "installerLanguages": [
+        "pt_BR"
+      ],
+      "language": "1046"
     },
     "mac": {
       "icon": "assets/icon.png",

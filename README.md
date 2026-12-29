@@ -21,7 +21,7 @@
 | `src/shared/` | Shared IPC contracts & helpers (`types.ts`, `grid.ts`, `gameReadiness.ts`, `formatCompact.ts`, `streamFlags.ts`) |
 | `scripts/` | Build, bytecode, fuses, icon generation, smoke & layout scripts (`build-main.mjs`, `build-bytecode.mjs`, `after-pack.cjs`, `generate-icons.mjs`, `smoke-packaged.mjs`, `test-layout.mjs`, `test-loader.mjs`) |
 | `tests/` | Regression suite (`autoBonus.test.ts`, `crx.test.ts`, `formatCompact.test.ts`, `gameOverview.test.ts`, `gameReadiness.test.ts`, `runtime.test.ts`, `store.test.ts`, `streams.test.ts`, `windows.test.ts`, `layout/`) |
-| `assets/` | App icons, logo, splash screens & boost sprites (`avatar.png`, `icon.png`, `logo.png`, `pokeidle-gold.png`, `splash.html`, `splash-*.png`, `boosts/{xp,capture,shiny}.png`) |
+| `assets/` | App icons, logo, splash screens, installer BMPs & boost sprites (`avatar.png`, `icon.png`, `logo.png`, `pokeidle-gold.png`, `splash.html`, `splash-*.png`, `installer/{sidebar,header}.bmp`, `boosts/{xp,capture,shiny}.png`) |
 
 ## Commands
 
