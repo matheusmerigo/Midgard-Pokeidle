@@ -1,20 +1,36 @@
+# Midgard · PokeIdle
+
+Hub desktop multi-conta para **PokeIdle** com foco em baixo consumo de CPU/GPU, sessões isoladas e integração nativa com Twitch e Kick.
+
+> **Versão atual:** `v0.2.0` · Veja todas as novidades em [CHANGELOG.md](./CHANGELOG.md)
+
+---
+
 ## Download
 
-| Platform | Package | Link |
+| Plataforma | Pacote | Download |
 | --- | --- | --- |
-| Windows x64 | Installer (`.exe`) | [Latest Release](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) |
+| Windows x64 | Instalador (`.exe`) | [Última Release](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) |
 
-- Histórico de versões em [CHANGELOG.md](./CHANGELOG.md).
-- Caso o Windows SmartScreen exiba aviso na primeira execução (executável sem certificado pago), clique em **Mais informações** → **Executar assim mesmo** e confira o hash `SHA-256` na página da release.
+---
 
-## Features
+## Recursos
 
-- Sessões isoladas por conta (cookies, logins, proxy e extensões independentes)
-- Modo Eco em 15 FPS em 2º plano com snapshots automáticos
-- Stream Hub integrado (Twitch e Kick em 160p silenciadas em 2º plano)
-- Workspace em Grade ou Foco com grupos e menu na bandeja
-- Memory Guard, reconexão automática e limpeza de cache RAM preservando logins
+- **Sessões Isoladas por Conta** — cookies, logins, extensões e configurações independentes em cada janela.
+- **Modo Eco Inteligente** — limita quadros em segundo plano (30 FPS visível / 15 FPS oculto), congela a renderização com snapshots automáticos após inatividade e mantém o jogo rodando sem travar o servidor.
+- **Conexões & Stream Hub (Twitch / Kick)** — gerencie contas separadas por plataforma, reordene por arrastar e soltar e escolha entre canais **Recomendados** ou **Salvos**.
+- **Renovação Automática de Bônus** — lê o saldo de pontos e resgata automaticamente **+15% XP**, **Captura** e **Shiny Boost** quando expiram no jogo, respeitando uma reserva mínima configurável e fechando a gaveta do baú da Kick quando necessário.
+- **Workspace em Grade ou Foco** — organize múltiplas contas com zoom independente, grupos e controle rápido pela bandeja do sistema.
+- **Estabilidade & Memória** — Memory Guard, reconexão automática e limpeza de cache preservando seus logins.
 
-## Support
+---
 
-Reporte bugs ou envie sugestões em [Issues](https://github.com/matheusmerigo/Midgard-Pokeidle/issues).
+## Segurança
+
+Caso o Windows SmartScreen exiba aviso na primeira execução (executável sem certificado pago), clique em **Mais informações** → **Executar assim mesmo** e confira o hash `SHA-256` publicado na página da release.
+
+---
+
+## Suporte
+
+Encontrou algum bug ou tem uma sugestão? Abra uma issue em [Issues](https://github.com/matheusmerigo/Midgard-Pokeidle/issues).
