@@ -6,10 +6,10 @@
 
 Hub desktop multi-conta para **PokeIdle** com baixo consumo de CPU/GPU, sessões isoladas e integração nativa com **Twitch** e **Kick**.
 
-[![Release](https://img.shields.io/github/v/release/matheusmerigo/Midgard-Pokeidle?style=flat-square&label=release&color=10b981)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/matheusmerigo/Midgard-Pokeidle/total?style=flat-square&label=downloads&color=0ea5e9)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases)
-[![Licença](https://img.shields.io/github/license/matheusmerigo/Midgard-Pokeidle?style=flat-square&label=licença&color=27272a)](./LICENSE)
-[![Última atualização](https://img.shields.io/github/last-commit/matheusmerigo/Midgard-Pokeidle?style=flat-square&label=atualizado&color=27272a)](https://github.com/matheusmerigo/Midgard-Pokeidle/commits/main)
+[![Release](https://img.shields.io/github/v/release/matheusmerigo/Midgard-Pokeidle?style=for-the-badge&logo=github&logoColor=white&label=Release&labelColor=0e0e0e&color=10b981)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/matheusmerigo/Midgard-Pokeidle/total?style=for-the-badge&logo=windows&logoColor=white&label=Downloads&labelColor=0e0e0e&color=0ea5e9)](https://github.com/matheusmerigo/Midgard-Pokeidle/releases)
+[![Licença](https://img.shields.io/github/license/matheusmerigo/Midgard-Pokeidle?style=for-the-badge&logo=opensourceinitiative&logoColor=white&label=Licença&labelColor=0e0e0e&color=262626)](./LICENSE)
+[![Atualizado](https://img.shields.io/github/last-commit/matheusmerigo/Midgard-Pokeidle?style=for-the-badge&logo=git&logoColor=white&label=Atualizado&labelColor=0e0e0e&color=262626)](https://github.com/matheusmerigo/Midgard-Pokeidle/commits/main)
 
 [Baixar Instalador](https://github.com/matheusmerigo/Midgard-Pokeidle/releases/latest) · [Changelog](./CHANGELOG.md) · [Reportar Bug](https://github.com/matheusmerigo/Midgard-Pokeidle/issues/new)
 
