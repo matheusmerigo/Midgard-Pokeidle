@@ -1,5 +1,6 @@
 import type { GameReadiness } from './gameReadiness';
 import type { GridPreset } from './grid';
+import type { StreamOptimizationFlags } from './streamFlags';
 
 export type EcoMode = 'normal' | 'eco';
 
@@ -128,6 +129,7 @@ export interface Settings {
   autoCacheCleanMinutes: number;
   twitchChannels: string[];
   kickChannels: string[];
+  streamFlags?: StreamOptimizationFlags;
 }
 
 export interface WindowBounds {
@@ -171,6 +173,7 @@ export interface StreamItemStatus {
   state: StreamState;
   videoHeight?: number;
   hasView?: boolean;
+  audioMuted?: boolean;
   connectionId?: string;
 }
 
@@ -190,6 +193,8 @@ export type LoginPlatform = StreamPlatform | 'google';
 
 export type StreamHubSelection =
   { kind: 'stream'; streamId: string } | { kind: 'login'; platform: LoginPlatform; connectionId?: string };
+
+export type StreamHubControlAction = 'back' | 'reload' | 'home' | 'toggle-audio';
 
 export interface AppSnapshot {
   groups: Group[];

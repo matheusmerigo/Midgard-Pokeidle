@@ -882,9 +882,19 @@ export function registerIpc(ctx: IpcContext): void {
 
   handleUiIpc(
     'midgard:controlStreamHubView',
-    (_e, slotId: string, selection: StreamHubSelection, action: 'back' | 'reload' | 'home') => {
+    (
+      _e,
+      slotId: string,
+      selection: StreamHubSelection,
+      action: 'back' | 'reload' | 'home' | 'toggle-audio',
+    ) => {
       const slot = ctx.findSlot(slotId);
-      if (!slot || !validSelection(slot, selection) || !['back', 'reload', 'home'].includes(action)) return;
+      if (
+        !slot ||
+        !validSelection(slot, selection) ||
+        !['back', 'reload', 'home', 'toggle-audio'].includes(action)
+      )
+        return;
       ctx.getSlots()?.controlStreamHubView(slotId, selection, action);
     },
     'both',
@@ -948,7 +958,9 @@ export function registerIpc(ctx: IpcContext): void {
     slots?.syncReconnectTimer();
     ctx.syncCacheTrimTimer();
     ctx.syncAutoReloadTimer();
-    if (patch.twitchChannels !== undefined || patch.kickChannels !== undefined) {
+    if (patch.streamFlags !== undefined) {
+      slots?.syncStreamFlags();
+    } else if (patch.twitchChannels !== undefined || patch.kickChannels !== undefined) {
       slots?.syncAllStreams();
     }
     ctx.pushState(true);

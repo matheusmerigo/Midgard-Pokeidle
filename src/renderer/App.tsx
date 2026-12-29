@@ -21,8 +21,6 @@ export function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
-  const [extensionsSlot, setExtensionsSlot] = useState<Slot | null>(null);
-  const extensionsInitialQuery: string | undefined = undefined;
   const [ecoSnapshots, setEcoSnapshots] = useState<Record<string, EcoSnapshotFrame>>({});
   const [editingSlot, setEditingSlot] = useState<Slot | null>(null);
   const [streamSlotId, setStreamSlotId] = useState<string>('');
@@ -108,7 +106,6 @@ export function App() {
   };
 
   const navigate = (page: NavPage) => {
-    if (page === 'extensions' && !extensionsSlot && activeSlot) setExtensionsSlot(activeSlot);
     updateUi({ activePage: page });
   };
 
@@ -183,17 +180,15 @@ export function App() {
                 />
               )}
               {snapshot.ui.activePage === 'settings' && <SettingsPage snapshot={snapshot} />}
-              {snapshot.ui.activePage === 'extensions' && extensionsSlot && (
+              {snapshot.ui.activePage === 'extensions' && activeSlot && (
                 <ExtensionsModal
-                  key={`${extensionsSlot.id}:${extensionsInitialQuery ?? ''}`}
-                  slot={snapshot.slots.find((s) => s.id === extensionsSlot.id) ?? extensionsSlot}
-                  initialQuery={extensionsInitialQuery}
+                  key={activeSlot.id}
+                  slot={activeSlot}
                   onSave={async (patch) => {
-                    const result = await window.midgard.updateSlot(extensionsSlot.id, patch);
+                    const result = await window.midgard.updateSlot(activeSlot.id, patch);
                     if (!result.ok) throw new Error(result.error || 'Falha ao salvar extensões.');
                   }}
                   onRequestConfirm={setConfirmRequest}
-                  onClose={() => navigate('workspace')}
                 />
               )}
             </Suspense>

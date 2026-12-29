@@ -4,6 +4,8 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { allowedPopup, streamOrigin } from '../src/main/runtime/origins';
+import { MetricsLogger, summarizeStreamMetricsLog } from '../src/main/storage/metricsLogger';
+import { DEFAULT_STREAM_FLAGS } from '../src/shared/streamFlags';
 
 const electronMock = `
   import { EventEmitter } from 'node:events';
@@ -15,12 +17,19 @@ const electronMock = `
   export class BaseWindow {}
   let id = 0;
   export class WebContentsView {
-    constructor(options) { this.options = options; }
+    constructor(options) { this.options = options; this.visible = true; }
     webContents = Object.assign(new EventEmitter(), {
       id: ++id, mainFrame: { url: 'https://kick.com/demo' },
-      setBackgroundThrottling() {}, setAudioMuted() {}, setWindowOpenHandler(handler) { this.popupHandler = handler; },
+      throttled: false, muted: true, sentMessages: [],
+      setBackgroundThrottling(v) { this.throttled = v; },
+      setAudioMuted(v) { this.muted = v; },
+      send(channel, payload) { this.sentMessages.push([channel, payload]); },
+      getOSProcessId() { return 1000 + this.id; },
+      setWindowOpenHandler(handler) { this.popupHandler = handler; },
       async loadURL(url) { this.loadedUrl = url; }, isDestroyed: () => false, stop() {}, close() {},
     });
+    setVisible(v) { this.visible = v; }
+    setBounds(b) { this.bounds = b; }
     setBackgroundColor() {}
     setBorderRadius() {}
   }
@@ -236,6 +245,52 @@ test('Eco does not capture an already paused tile while minimized', async (t) =>
   assert.equal(view.shown, false);
 });
 
+test('Eco pauses again when recaptured frame matches existing snapshot', async (t) => {
+  const { slots, view, capture, setFocused } = ecoHost(t);
+  slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: true }]);
+  t.mock.timers.tick(12_000);
+  await nextTurn();
+  await nextTurn();
+  assert.equal(capture.mock.callCount(), 1);
+  assert.equal(view.shown, false);
+  assert.equal(slots.runtimes.get('a').ecoState, 'snapshot');
+
+  setFocused(true);
+  slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: false }]);
+  await nextTurn();
+  assert.equal(view.shown, true);
+
+  setFocused(false);
+  slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: true }]);
+  t.mock.timers.tick(12_000);
+  await nextTurn();
+  await nextTurn();
+  assert.equal(capture.mock.callCount(), 3);
+  assert.equal(slots.runtimes.get('a').ecoState, 'snapshot');
+  assert.equal(view.shown, false);
+});
+
+test('Leaving the layout before an Eco frame is acknowledged schedules a fresh capture on return', async (t) => {
+  const { slots, view } = ecoHost(t);
+  const acknowledge = slots.acknowledgeSnapshot;
+  slots.acknowledgeSnapshot = () => {};
+  slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: true }]);
+  t.mock.timers.tick(12_000);
+  await nextTurn();
+  await nextTurn();
+  assert.equal(slots.runtimes.get('a').ecoState, 'capturing');
+
+  slots.setLayout([]);
+  slots.acknowledgeSnapshot = acknowledge;
+  slots.runtimes.get('a').view.webContents.capturePage = async () => ecoImage(90);
+  slots.setLayout([{ id: 'a', ...ecoBounds, ecoPaused: true }]);
+  t.mock.timers.tick(12_000);
+  await nextTurn();
+  await nextTurn();
+  assert.equal(slots.runtimes.get('a').ecoState, 'snapshot');
+  assert.equal(view.shown, false);
+});
+
 test('A stalled minimize capture does not block snapshots for other accounts', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10000 });
   const slots = createSlots();
@@ -292,7 +347,11 @@ function setup(t, ids = ['a']) {
     ]),
   );
   const manager = new StreamManager({
-    getSettings: () => ({ kickChannels: ['demo'], twitchChannels: [] }),
+    getSettings: () => ({
+      kickChannels: ['demo'],
+      twitchChannels: [],
+      streamFlags: { ...DEFAULT_STREAM_FLAGS, liveOnly: false },
+    }),
     getSlot: (id) => slots.get(id),
     getRunningIds: () => slots.keys(),
     isSlotRunning: (id) => slots.has(id),
@@ -361,6 +420,12 @@ test('A stalled auth lookup preserves known cookies and releases the next refres
 
 test('Hub restore removes hidden CSS even if insertion finished after a rapid restore', async (t) => {
   const { manager } = setup(t);
+  let ecoCss = false;
+  manager.opts.getSettings = () => ({
+    kickChannels: ['demo'],
+    twitchChannels: [],
+    streamFlags: { ...DEFAULT_STREAM_FLAGS, liveOnly: false, ecoCss },
+  });
   manager.syncAll();
   await nextTurn();
   const entry = manager.views.get('a:s');
@@ -372,6 +437,11 @@ test('Hub restore removes hidden CSS even if insertion finished after a rapid re
   wc.removeInsertedCSS = async (key) => removed.push(key);
   manager.setConnectionsContext(true, 'a');
   manager.setConnectionsContext(false);
+  await nextTurn();
+  assert.equal(entry.hiddenCssKey, null);
+
+  ecoCss = true;
+  manager.syncFlags();
   await nextTurn();
   assert.equal(entry.hiddenCssKey, 'hidden');
   manager.setConnectionsContext(true);
@@ -620,4 +690,206 @@ test('Popup and player policies use exact origins and host boundaries', () => {
     assert.equal(streamOrigin(url), null);
     assert.equal(allowedPopup(url, 'https://pokeidle.io'), false);
   }
+});
+
+test('Stream flags default to false (except liveOnly) and blockResources only filters non-essential assets on live views', async (t) => {
+  assert.equal(DEFAULT_STREAM_FLAGS.liveOnly, true);
+  assert.equal(DEFAULT_STREAM_FLAGS.blockResources, false);
+  const { manager } = setup(t);
+  let flags = { ...DEFAULT_STREAM_FLAGS, liveOnly: false };
+  manager.opts.getSettings = () => ({ kickChannels: ['demo'], twitchChannels: [], streamFlags: flags });
+  manager.syncAll();
+  await nextTurn();
+
+  const entry = manager.views.get('a:s');
+  const login = manager.getOrCreateLoginView('a', 'google');
+  const emoteUrl = 'https://cdn.7tv.app/emote/123/1x.webp';
+  const avatarUrl = 'https://static-cdn.jtvnw.net/jtv_user_pictures/abc-profile_image-70x70.png';
+  const thumbUrl = 'https://static-cdn.jtvnw.net/previews-ttv/live_user_demo-320x180.jpg';
+
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'image', emoteUrl), false);
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'font', 'https://twitch.tv/roobert.woff2'), false);
+
+  flags = { ...DEFAULT_STREAM_FLAGS, blockResources: true };
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'image', emoteUrl), true);
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'image', avatarUrl), true);
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'image', thumbUrl), true);
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'font', 'https://twitch.tv/roobert.woff2'), true);
+
+  // Never block video segments, APIs, WebSockets, pings/telemetry, or login/game views.
+  assert.equal(
+    manager.shouldBlockRequest(entry.wcId, 'media', 'https://video-weaver.jtvnw.net/chunk.ts'),
+    false,
+  );
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'xhr', 'https://gql.twitch.tv/gql'), false);
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'ping', 'https://spade.twitch.tv/track'), false);
+  assert.equal(manager.shouldBlockRequest(entry.wcId, 'websocket', 'wss://pubsub-edge.twitch.tv/v1'), false);
+  assert.equal(
+    manager.shouldBlockRequest(login.view.webContents.id, 'font', 'https://fonts.gstatic.com/a.woff2'),
+    false,
+  );
+  assert.equal(manager.shouldBlockRequest(999999, 'font', 'https://pokeidle.io/font.woff2'), false);
+});
+
+test('hideView, backgroundThrottling, audio toggle and minQuality flags act independently and restore in Hub', async (t) => {
+  const { manager, slots } = setup(t);
+  const flags = {
+    ...DEFAULT_STREAM_FLAGS,
+    liveOnly: false,
+    hideView: true,
+    backgroundThrottling: true,
+    audioMuteWebContents: true,
+    minQuality: true,
+  };
+  manager.opts.getSettings = () => ({ kickChannels: ['demo'], twitchChannels: [], streamFlags: flags });
+  delete manager.attachToHiddenHost;
+  manager.getOrCreateHiddenHost = () => ({
+    contentView: { addChildView() {}, removeChildView() {} },
+    isDestroyed: () => false,
+  });
+
+  manager.syncAll();
+  await nextTurn();
+  const entry = manager.views.get('a:s');
+  const wc = entry.view.webContents;
+
+  assert.equal(entry.view.visible, false);
+  assert.equal(wc.throttled, true);
+  assert.equal(wc.muted, true);
+  assert.ok(
+    entry.view.options.webPreferences.additionalArguments.some((arg) => arg.includes('"minQuality":true')),
+  );
+
+  // Opening in Hub restores visibility and disables background throttling.
+  const hubWin = {
+    isVisible: () => true,
+    isMinimized: () => false,
+    isDestroyed: () => false,
+    contentView: { addChildView() {}, removeChildView() {} },
+  };
+  manager.setConnectionsContext(true, 'a');
+  manager.setHubView(hubWin, 'a', { kind: 'stream', streamId: 's' }, { x: 0, y: 0, width: 640, height: 360 });
+  assert.equal(entry.view.visible, true);
+  assert.equal(wc.throttled, false);
+
+  // User audio toggle unmutes and re-mutes cleanly.
+  manager.controlHubView('a', { kind: 'stream', streamId: 's' }, 'toggle-audio');
+  assert.equal(wc.muted, false);
+  assert.equal(manager.getStatusSnapshot([...slots.values()]).a.items[0].audioMuted, false);
+  manager.controlHubView('a', { kind: 'stream', streamId: 's' }, 'toggle-audio');
+  assert.equal(wc.muted, true);
+
+  // Closing Hub returns view to hidden + throttled background state.
+  manager.clearHubView();
+  assert.equal(entry.view.visible, false);
+  assert.equal(wc.throttled, true);
+});
+
+test('liveOnly flag skips offline channels, closes views on raid/offline, and backs off on errors', async (t) => {
+  const { manager, slots } = setup(t);
+  slots.get('a').streams[0] = {
+    id: 's',
+    platform: 'twitch',
+    enabled: true,
+    url: 'https://www.twitch.tv/target',
+  };
+  manager.opts.getSettings = () => ({
+    kickChannels: [],
+    twitchChannels: [],
+    streamFlags: { ...DEFAULT_STREAM_FLAGS, liveOnly: true },
+  });
+
+  let liveState: 'live' | 'offline' | 'unknown' = 'offline';
+  let probeCalls = 0;
+  manager.isChannelLive = async () => {
+    probeCalls++;
+    return liveState;
+  };
+
+  manager.syncAll();
+  await nextTurn();
+  assert.equal(manager.views.size, 0);
+  assert.equal(manager.getStatusSnapshot([...slots.values()]).a.items[0].state, 'no-channel');
+
+  // Channel comes online after cache TTL.
+  liveState = 'live';
+  t.mock.timers.tick(65_000);
+  manager.syncAll();
+  await nextTurn();
+  assert.equal(manager.views.size, 1);
+
+  // Raid redirect to another streamer closes the view and re-probes target (now offline).
+  const wc = manager.views.get('a:s').view.webContents;
+  liveState = 'offline';
+  wc.emit('did-navigate', {}, 'https://www.twitch.tv/raided_stranger?referrer=raid');
+  await nextTurn();
+  assert.equal(manager.views.size, 0);
+
+  // Unknown probe failures apply backoff instead of hammering on immediate re-sync.
+  liveState = 'unknown';
+  t.mock.timers.tick(65_000);
+  const beforeBackoffCalls = probeCalls;
+  manager.syncAll();
+  await nextTurn();
+  manager.syncAll();
+  await nextTurn();
+  assert.equal(probeCalls, beforeBackoffCalls + 1);
+});
+
+test('MetricsLogger records streamViews, gameViews and GPU breakdown per active flag set', () => {
+  const lines: string[] = [];
+  const logger = new MetricsLogger('unused');
+  logger.appendLine = (line) => lines.push(line);
+
+  const sample = [
+    {
+      pid: 10,
+      type: 'Browser',
+      cpu: { percentCPUUsage: 1.2 },
+      memory: { workingSetSize: 90 * 1024, privateBytes: 80 * 1024 },
+    },
+    {
+      pid: 20,
+      type: 'GPU',
+      cpu: { percentCPUUsage: 3.0 },
+      memory: { workingSetSize: 120 * 1024, privateBytes: 110 * 1024 },
+    },
+    {
+      pid: 30,
+      type: 'Tab',
+      cpu: { percentCPUUsage: 2.0 },
+      memory: { workingSetSize: 150 * 1024, privateBytes: 140 * 1024 },
+    },
+    {
+      pid: 40,
+      type: 'Tab',
+      cpu: { percentCPUUsage: 8.5 },
+      memory: { workingSetSize: 260 * 1024, privateBytes: 240 * 1024 },
+    },
+  ];
+
+  const baselineFlags = { ...DEFAULT_STREAM_FLAGS, liveOnly: false };
+  logger.logMetrics(sample, { streamPids: [40], gamePids: [30], streamFlags: baselineFlags });
+  logger.logMetrics(
+    sample.map((p) =>
+      p.pid === 40
+        ? {
+            ...p,
+            cpu: { percentCPUUsage: 4.5 },
+            memory: { workingSetSize: 180 * 1024, privateBytes: 160 * 1024 },
+          }
+        : p,
+    ),
+    { streamPids: [40], gamePids: [30], streamFlags: { ...baselineFlags, blockResources: true } },
+  );
+
+  const summary = summarizeStreamMetricsLog(lines);
+  assert.equal(summary.length, 2);
+  assert.deepEqual(
+    summary.map((s) => ({ flag: s.flagLabel, streamMB: s.avgStreamPrivateMB, streamCpu: s.avgStreamCpu })),
+    [
+      { flag: 'baseline', streamMB: 240, streamCpu: 8.5 },
+      { flag: 'blockResources', streamMB: 160, streamCpu: 4.5 },
+    ],
+  );
 });

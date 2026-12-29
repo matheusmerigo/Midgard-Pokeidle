@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { HubSnapshot, StreamConnection, StreamHubSelection, StreamPlatform } from '../shared/types';
+import type {
+  HubSnapshot,
+  StreamConnection,
+  StreamHubControlAction,
+  StreamHubSelection,
+  StreamPlatform,
+} from '../shared/types';
 
 // Reduced IPC surface exposed exclusively to the Stream Hub window.
 const hubApi = {
@@ -53,7 +59,7 @@ const hubApi = {
   controlStreamHubView: (
     slotId: string,
     selection: StreamHubSelection,
-    action: 'back' | 'reload' | 'home',
+    action: StreamHubControlAction,
   ): Promise<void> => ipcRenderer.invoke('midgard:controlStreamHubView', slotId, selection, action),
   streamHubMinimize: (): Promise<void> => ipcRenderer.invoke('midgard:streamHubMinimize'),
   streamHubMaximize: (): Promise<void> => ipcRenderer.invoke('midgard:streamHubMaximize'),

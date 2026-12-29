@@ -7,6 +7,11 @@ import {
   type WebContents,
   WebContentsView,
 } from 'electron';
+import {
+  DEFAULT_STREAM_FLAGS,
+  normalizeStreamFlags,
+  type StreamOptimizationFlags,
+} from '../../shared/streamFlags';
 import type {
   ConnectionAuthStatus,
   LoginPlatform,
@@ -16,36 +21,49 @@ import type {
   SlotStream,
   SlotStreamStatus,
   StreamConnection,
+  StreamHubControlAction,
   StreamHubSelection,
   StreamItemStatus,
   StreamPlatform,
 } from '../../shared/types';
 import { normalizeStreamUrl } from '../storage/store';
 import { allowedPopup, platformForHost, streamOrigin } from './origins';
+import { KICK_COLLAPSE_CHAT_SCRIPT, KICK_ECO_CSS, KICK_RESTORE_CHAT_SCRIPT } from './streamCssKick';
+import { TWITCH_COLLAPSE_CHAT_SCRIPT, TWITCH_ECO_CSS, TWITCH_RESTORE_CHAT_SCRIPT } from './streamCssTwitch';
 
 const VIEW_BACKGROUND = '#0A0A0A';
 const GLOBAL_GOOGLE_PARTITION = 'persist:midgard-google';
 
-const STREAM_BLOCKED_DOMAINS = [
-  'irc-ws.chat.twitch.tv',
-  'static-cdn.jtvnw.net/emoticons',
-  'static-cdn.jtvnw.net/badges',
-  'spade.twitch.tv',
-  'countess.twitch.tv',
-  'imasdk.googleapis.com',
+// Blocks only non-essential visual assets (emotes, badges, avatars, thumbnails) in live views.
+// Never blocks video segments, auth, APIs, WebSockets, or presence/points telemetry.
+const STREAM_BLOCKED_RESOURCE_PATTERNS = [
+  'static-cdn.jtvnw.net/emoticons/',
+  'static-cdn.jtvnw.net/badges/',
+  'cdn.7tv.app/',
+  '7tv.io/v3/emote',
+  'cdn.betterttv.net/',
+  'cdn.frankerfacez.com/',
+  'static-cdn.jtvnw.net/jtv_user_pictures/',
+  'static-cdn.jtvnw.net/user-default-pictures',
+  'static-cdn.jtvnw.net/previews-ttv/',
+  'static-cdn.jtvnw.net/cf_vods/',
+  'vod-secure.twitch.tv/',
+  'clips-media-assets2.twitch.tv/',
+  'files.kick.com/images/user/',
+  'files.kick.com/images/subcategories/',
+  'images.kick.com/video_thumbnails/',
 ];
 
-const STREAM_HIDDEN_CSS = `
-  /* Hide heavy live chat, sidebars, and animations while stream view is hidden in background. */
-  .chat-room, [data-a-target="chat-room"], .right-column, .side-nav, .channel-root__right-column,
-  #channel-chatroom, [data-testid="chatroom"] {
-    display: none !important;
-  }
-  *, *::before, *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-`;
+const STREAM_SAFE_RESOURCE_TYPES = new Set([
+  'mainFrame',
+  'subFrame',
+  'script',
+  'xhr',
+  'websocket',
+  'media',
+  'ping',
+  'cspReport',
+]);
 
 export interface StreamManagerOptions {
   hostWin: BrowserWindow;
@@ -202,9 +220,16 @@ export class StreamManager {
   private readonly avatarCache = new Map<string, { url: string | null; at: number }>();
   private readonly avatarInflight = new Map<string, Promise<void>>();
   private readonly kickChannelInflight = new Map<string, Promise<KickChannel>>();
+  private readonly directLiveCache = new Map<
+    string,
+    { status: ChannelLiveState; checkedAt: number; failures: number; nextCheckAt: number }
+  >();
+  private readonly directLiveInflight = new Map<string, Promise<ChannelLiveState>>();
+  private readonly unmutedStreams = new Set<string>();
   private connectionsVisible = false;
   private connectionsSlotId: string | null = null;
   private checkTimer: ReturnType<typeof setInterval> | null = null;
+  private jitterCheckTimer: ReturnType<typeof setTimeout> | null = null;
 
   private hiddenHost: BaseWindow | null = null;
   private hubWin: BrowserWindow | null = null;
@@ -636,7 +661,10 @@ export class StreamManager {
     this.connectionsVisible = nextVisible;
     this.connectionsSlotId = nextSlotId;
     if (!nextVisible) this.avatarInflight.clear();
-    for (const entry of this.views.values()) this.syncStreamHiddenCss(entry);
+    for (const entry of this.views.values()) {
+      this.syncStreamRuntimeFlags(entry);
+      this.syncStreamHiddenCss(entry);
+    }
     this.opts.onChange();
   }
 
@@ -706,11 +734,22 @@ export class StreamManager {
         return {
           ...common,
           hasView: true,
+          audioMuted: !this.unmutedStreams.has(entry.key),
           videoHeight: entry.videoHeight,
           state: entry.failed ? 'no-channel' : entry.loading ? 'loading' : (entry.playback ?? 'buffering'),
         };
       }
       if (this.crashPaused.has(key)) return { ...common, state: 'crash-paused' };
+      if (stream.url && this.getFlags().liveOnly) {
+        const directSlug = channelKey(stream.platform, stream.url);
+        const directState = directSlug
+          ? this.directLiveCache.get(`${stream.platform}:${directSlug}`)?.status
+          : undefined;
+        return {
+          ...common,
+          state: directState === 'offline' ? 'no-channel' : 'loading',
+        };
+      }
       const channels = stream.platform === 'twitch' ? settings.twitchChannels : settings.kickChannels;
       const cached = this.liveChannelCache.get(stream.platform);
       const hasGlobal = channels.length > 0 && cached?.status !== 'offline';
@@ -749,19 +788,41 @@ export class StreamManager {
     );
   }
 
-  shouldBlockRequest(slotId: string, webContentsId: number, resourceType: string, lowerUrl: string): boolean {
-    const entry = this.viewByWcId.get(webContentsId);
-    if (!entry || entry.slotId !== slotId) return false;
-    if (this.activeHubKey === entry.key && !this.activeHubIsLogin && this.isHubVisible()) {
-      return false;
+  private getFlags(): StreamOptimizationFlags {
+    return normalizeStreamFlags(this.opts.getSettings()?.streamFlags, DEFAULT_STREAM_FLAGS);
+  }
+
+  private isDisplayedInHub(entry: StreamViewEntry): boolean {
+    return this.activeHubKey === entry.key && !this.activeHubIsLogin && this.isHubVisible();
+  }
+
+  getPids(): number[] {
+    const pids = new Set<number>();
+    for (const entry of this.views.values()) {
+      const wc = entry.view.webContents;
+      if (!wc || wc.isDestroyed() || typeof wc.getOSProcessId !== 'function') continue;
+      const pid = wc.getOSProcessId();
+      if (pid > 0) pids.add(pid);
     }
-    return (
-      resourceType === 'font' ||
-      resourceType === 'image' ||
-      resourceType === 'ping' ||
-      resourceType === 'cspReport' ||
-      STREAM_BLOCKED_DOMAINS.some((domain) => lowerUrl.includes(domain))
-    );
+    return [...pids];
+  }
+
+  syncFlags(): void {
+    for (const entry of this.views.values()) {
+      this.syncStreamRuntimeFlags(entry);
+      this.syncStreamHiddenCss(entry);
+    }
+    this.ensureCheckTimer();
+    this.syncAll();
+  }
+
+  shouldBlockRequest(webContentsId: number, resourceType: string, lowerUrl: string): boolean {
+    const entry = this.viewByWcId.get(webContentsId);
+    if (!entry || !this.getFlags().blockResources) return false;
+    if (this.isDisplayedInHub(entry)) return false;
+    if (resourceType === 'font') return true;
+    if (STREAM_SAFE_RESOURCE_TYPES.has(resourceType)) return false;
+    return STREAM_BLOCKED_RESOURCE_PATTERNS.some((pattern) => lowerUrl.includes(pattern));
   }
 
   private async isChannelLive(platform: StreamPlatform, url: string): Promise<ChannelLiveState> {
@@ -794,8 +855,62 @@ export class StreamManager {
     }
   }
 
+  private async probeDirectChannelLive(platform: StreamPlatform, url: string): Promise<ChannelLiveState> {
+    const slug = channelKey(platform, url);
+    if (!slug) return 'live';
+    const cacheKey = `${platform}:${slug}`;
+    const now = Date.now();
+    const cached = this.directLiveCache.get(cacheKey);
+    if (cached && now < cached.nextCheckAt) {
+      return cached.status;
+    }
+
+    let inflight = this.directLiveInflight.get(cacheKey);
+    if (!inflight) {
+      inflight = this.isChannelLive(platform, url)
+        .then((status) => {
+          const prevFailures = this.directLiveCache.get(cacheKey)?.failures ?? 0;
+          const jitter = 0.8 + Math.random() * 0.4;
+          if (status === 'unknown') {
+            const failures = prevFailures + 1;
+            const backoffMs = Math.round(Math.min(300_000, 15_000 * 2 ** (failures - 1)) * jitter);
+            this.directLiveCache.set(cacheKey, {
+              status,
+              checkedAt: Date.now(),
+              failures,
+              nextCheckAt: Date.now() + backoffMs,
+            });
+          } else {
+            const ttlMs = Math.round(50_000 * jitter);
+            this.directLiveCache.set(cacheKey, {
+              status,
+              checkedAt: Date.now(),
+              failures: 0,
+              nextCheckAt: Date.now() + ttlMs,
+            });
+          }
+          if (cached?.status !== status) this.opts.onChange();
+          return status;
+        })
+        .finally(() => {
+          if (this.directLiveInflight.get(cacheKey) === inflight) {
+            this.directLiveInflight.delete(cacheKey);
+          }
+        });
+      this.directLiveInflight.set(cacheKey, inflight);
+    }
+
+    return inflight;
+  }
+
   private async resolveStreamUrl(stream: SlotStream, currentUrl?: string): Promise<string | null> {
-    if (stream.url) return stream.url;
+    if (stream.url) {
+      if (!this.getFlags().liveOnly) return stream.url;
+      const state = await this.probeDirectChannelLive(stream.platform, stream.url);
+      if (state === 'live') return stream.url;
+      if (state === 'unknown') return currentUrl === stream.url ? stream.url : null;
+      return null;
+    }
     const settings = this.opts.getSettings();
     const rawList = stream.platform === 'twitch' ? settings.twitchChannels : settings.kickChannels;
     const list = [
@@ -839,6 +954,31 @@ export class StreamManager {
     return resolved.url;
   }
 
+  private clearCheckTimers(): void {
+    if (this.checkTimer) {
+      clearInterval(this.checkTimer);
+      this.checkTimer = null;
+    }
+    if (this.jitterCheckTimer) {
+      clearTimeout(this.jitterCheckTimer);
+      this.jitterCheckTimer = null;
+    }
+  }
+
+  private scheduleNextJitterCheck(): void {
+    if (this.jitterCheckTimer) return;
+    const delayMs = 48_000 + Math.floor(Math.random() * 24_000);
+    this.jitterCheckTimer = setTimeout(() => {
+      this.jitterCheckTimer = null;
+      if (!this.getFlags().liveOnly) {
+        this.ensureCheckTimer();
+        return;
+      }
+      this.syncAll();
+      this.ensureCheckTimer();
+    }, delayMs);
+  }
+
   ensureCheckTimer(): void {
     let hasActive = false;
     for (const id of this.opts.getRunningIds()) {
@@ -849,11 +989,20 @@ export class StreamManager {
       }
     }
     if (!hasActive) {
+      this.clearCheckTimers();
+      return;
+    }
+    if (this.getFlags().liveOnly) {
       if (this.checkTimer) {
         clearInterval(this.checkTimer);
         this.checkTimer = null;
       }
+      this.scheduleNextJitterCheck();
       return;
+    }
+    if (this.jitterCheckTimer) {
+      clearTimeout(this.jitterCheckTimer);
+      this.jitterCheckTimer = null;
     }
     if (this.checkTimer) return;
     this.checkTimer = setInterval(() => {
@@ -867,49 +1016,71 @@ export class StreamManager {
     }
   }
 
+  private syncStreamRuntimeFlags(entry: StreamViewEntry): void {
+    const wc = entry.view.webContents;
+    if (wc.isDestroyed()) return;
+    const flags = this.getFlags();
+    const displayedInHub = this.isDisplayedInHub(entry);
+    const shouldBeVisible = displayedInHub ? true : !flags.hideView;
+    const shouldThrottle = displayedInHub ? false : flags.backgroundThrottling;
+    const userUnmuted = this.unmutedStreams.has(entry.key);
+    const shouldMuteWc = !userUnmuted;
+
+    if (typeof entry.view.setVisible === 'function') {
+      entry.view.setVisible(shouldBeVisible);
+    }
+    if (typeof wc.setBackgroundThrottling === 'function') {
+      wc.setBackgroundThrottling(shouldThrottle);
+    }
+    if (typeof wc.setAudioMuted === 'function') {
+      wc.setAudioMuted(shouldMuteWc);
+    }
+    if (typeof wc.send === 'function') {
+      wc.send('midgard:streamFlags', { flags, userUnmuted });
+    }
+  }
+
   private syncStreamHiddenCss(entry: StreamViewEntry): void {
     const wc = entry.view.webContents;
     if (wc.isDestroyed()) return;
-    const displayedInHub = this.activeHubKey === entry.key && !this.activeHubIsLogin && this.isHubVisible();
+    const flags = this.getFlags();
+    const displayedInHub = this.isDisplayedInHub(entry);
+    const shouldApplyEcoCss = flags.ecoCss && !displayedInHub;
+    const ecoCss = entry.platform === 'twitch' ? TWITCH_ECO_CSS : KICK_ECO_CSS;
+    const collapseScript =
+      entry.platform === 'twitch' ? TWITCH_COLLAPSE_CHAT_SCRIPT : KICK_COLLAPSE_CHAT_SCRIPT;
+    const restoreScript = entry.platform === 'twitch' ? TWITCH_RESTORE_CHAT_SCRIPT : KICK_RESTORE_CHAT_SCRIPT;
 
-    if (!displayedInHub) {
-      if (entry.hiddenCssKey) return;
-      const gen = ++entry.hiddenCssGen;
-      void wc
-        .insertCSS(STREAM_HIDDEN_CSS)
-        .then((cssKey) => {
-          if (wc.isDestroyed()) return;
-          const stillHidden =
-            this.activeHubKey !== entry.key || this.activeHubIsLogin || !this.isHubVisible();
-          if (gen === entry.hiddenCssGen && stillHidden) {
-            entry.hiddenCssKey = cssKey;
-          } else {
-            void wc.removeInsertedCSS(cssKey).catch(() => {});
-          }
-        })
-        .catch(() => {});
-      if (typeof wc.executeJavaScript === 'function') {
+    if (shouldApplyEcoCss) {
+      if (!entry.hiddenCssKey && typeof wc.insertCSS === 'function') {
+        const gen = ++entry.hiddenCssGen;
         void wc
-          .executeJavaScript(
-            `document.getAnimations?.().forEach((a) => { if (a.playState === 'running') a.pause(); });`,
-            true,
-          )
+          .insertCSS(ecoCss)
+          .then((cssKey) => {
+            if (wc.isDestroyed()) return;
+            const stillApply = this.getFlags().ecoCss && !this.isDisplayedInHub(entry);
+            if (gen === entry.hiddenCssGen && stillApply) {
+              entry.hiddenCssKey = cssKey;
+            } else if (typeof wc.removeInsertedCSS === 'function') {
+              void wc.removeInsertedCSS(cssKey).catch(() => {});
+            }
+          })
           .catch(() => {});
+      }
+      if (typeof wc.executeJavaScript === 'function') {
+        void wc.executeJavaScript(collapseScript, true).catch(() => {});
       }
     } else {
       entry.hiddenCssGen++;
       if (entry.hiddenCssKey) {
         const cssKey = entry.hiddenCssKey;
         entry.hiddenCssKey = null;
-        void wc.removeInsertedCSS(cssKey).catch(() => {});
+        if (typeof wc.removeInsertedCSS === 'function') {
+          void wc.removeInsertedCSS(cssKey).catch(() => {});
+        }
       }
       if (typeof wc.executeJavaScript === 'function') {
-        void wc
-          .executeJavaScript(
-            `document.getAnimations?.().forEach((a) => { if (a.playState === 'paused') a.play(); });`,
-            true,
-          )
-          .catch(() => {});
+        void wc.executeJavaScript(restoreScript, true).catch(() => {});
       }
     }
   }
@@ -936,32 +1107,59 @@ export class StreamManager {
     this.detachViewFromParents(entry.view);
     host.contentView.addChildView(entry.view);
     entry.view.setBounds({ x: 0, y: 0, width: 320, height: 180 });
-    entry.view.setVisible(true);
+    this.syncStreamRuntimeFlags(entry);
     this.syncStreamHiddenCss(entry);
+  }
+
+  private isRaidOrForeignChannelNavigation(entry: StreamViewEntry, navigatedUrl: string): boolean {
+    if (!this.getFlags().liveOnly || !navigatedUrl) return false;
+    const expectedChannel = channelKey(entry.platform, entry.targetUrl);
+    if (!expectedChannel) return false;
+    try {
+      const parsed = new URL(navigatedUrl);
+      const ref = (parsed.searchParams.get('referrer') ?? '').toLowerCase();
+      if (ref === 'raid' || parsed.searchParams.has('raid')) return true;
+    } catch {
+      return false;
+    }
+    const actualChannel = channelKey(entry.platform, navigatedUrl);
+    return Boolean(actualChannel && actualChannel !== expectedChannel);
+  }
+
+  private handleRaidOrHostRedirect(entry: StreamViewEntry): void {
+    const expectedChannel = channelKey(entry.platform, entry.targetUrl);
+    if (expectedChannel) {
+      this.directLiveCache.delete(`${entry.platform}:${expectedChannel}`);
+    }
+    this.liveChannelCache.delete(entry.platform);
+    this.close(entry.key);
+    this.syncSlot(entry.slotId);
   }
 
   private createStreamView(slotId: string, stream: SlotStream, url: string): StreamViewEntry {
     const key = `${slotId}:${stream.id}`;
     const partition = this.connectionPartition(slotId, stream.platform, stream.connectionId);
     this.opts.preparePartition(slotId, partition);
+    const flags = this.getFlags();
 
     const view = new WebContentsView({
       webPreferences: {
         partition,
         preload: path.resolve(__dirname, '../preload/stream.js'),
+        additionalArguments: [`--midgard-stream-flags=${JSON.stringify(flags)}`],
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         webviewTag: false,
         spellcheck: false,
-        backgroundThrottling: false,
+        backgroundThrottling: flags.backgroundThrottling,
       },
     });
     view.setBackgroundColor(VIEW_BACKGROUND);
     view.setBorderRadius(5);
     const wc = view.webContents;
-    wc.setBackgroundThrottling(false);
-    wc.setAudioMuted(true);
+    wc.setBackgroundThrottling(flags.backgroundThrottling);
+    wc.setAudioMuted(!this.unmutedStreams.has(key));
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
 
     const wcId = wc.id;
@@ -1020,15 +1218,30 @@ export class StreamManager {
         this.opts.onChange();
       }
     });
-    wc.on('did-navigate', () => {
+    wc.on('did-navigate', (_event, navigatedUrl) => {
+      if (this.views.get(key) === entry && this.isRaidOrForeignChannelNavigation(entry, navigatedUrl)) {
+        this.handleRaidOrHostRedirect(entry);
+        return;
+      }
       void this.refreshAuth(slotId, entry.connectionId, stream.platform);
     });
+    wc.on('did-navigate-in-page', (_event, navigatedUrl, isMainFrame) => {
+      if (!isMainFrame || this.views.get(key) !== entry) return;
+      if (this.isRaidOrForeignChannelNavigation(entry, navigatedUrl)) {
+        this.handleRaidOrHostRedirect(entry);
+        return;
+      }
+      this.syncStreamRuntimeFlags(entry);
+      this.syncStreamHiddenCss(entry);
+    });
     wc.on('dom-ready', () => {
+      this.syncStreamRuntimeFlags(entry);
       this.syncStreamHiddenCss(entry);
       if (!entry.failed) markLoaded();
     });
     wc.on('did-finish-load', () => {
       entry.failed = false;
+      this.syncStreamRuntimeFlags(entry);
       this.syncStreamHiddenCss(entry);
       markLoaded();
       void this.refreshAuth(slotId, entry.connectionId, stream.platform);
@@ -1154,6 +1367,9 @@ export class StreamManager {
   }
 
   closeSlot(slotId: string): void {
+    for (const key of [...this.unmutedStreams]) {
+      if (key.startsWith(`${slotId}:`)) this.unmutedStreams.delete(key);
+    }
     for (const key of this.sharedPlayers.keys()) {
       if (key.startsWith(`${slotId}:`)) this.sharedPlayers.delete(key);
     }
@@ -1176,10 +1392,7 @@ export class StreamManager {
   }
 
   closeAll(): void {
-    if (this.checkTimer) {
-      clearInterval(this.checkTimer);
-      this.checkTimer = null;
-    }
+    this.clearCheckTimers();
     for (const key of [...this.pendingStartTimers.keys(), ...this.startQueue.keys()])
       this.clearPendingStart(key);
     for (const key of [...this.views.keys()]) this.close(key);
@@ -1187,6 +1400,9 @@ export class StreamManager {
     this.nextStartAt = 0;
     this.liveResolveInflight.clear();
     this.liveChannelCache.clear();
+    this.directLiveInflight.clear();
+    this.directLiveCache.clear();
+    this.unmutedStreams.clear();
     this.viewByWcId.clear();
     this.syncSeq.clear();
     this.sharedPlayers.clear();
@@ -1321,6 +1537,9 @@ export class StreamManager {
   syncSlot(slotId: string): void {
     const slot = this.opts.getSlot(slotId);
     const desiredIds = new Set((slot?.streams ?? []).map((s) => `${slotId}:${s.id}`));
+    for (const key of [...this.unmutedStreams]) {
+      if (key.startsWith(`${slotId}:`) && !desiredIds.has(key)) this.unmutedStreams.delete(key);
+    }
     for (const key of this.sharedPlayers.keys()) {
       if (key.startsWith(`${slotId}:`) && !desiredIds.has(key)) this.sharedPlayers.delete(key);
     }
@@ -1656,11 +1875,11 @@ export class StreamManager {
     this.detachViewFromParents(streamEntry.view);
     hubWin.contentView.addChildView(streamEntry.view);
     streamEntry.view.setBounds(bounds);
-    streamEntry.view.setVisible(true);
+    this.syncStreamRuntimeFlags(streamEntry);
     this.syncStreamHiddenCss(streamEntry);
   }
 
-  controlHubView(slotId: string, selection: StreamHubSelection, action: 'back' | 'reload' | 'home'): void {
+  controlHubView(slotId: string, selection: StreamHubSelection, action: StreamHubControlAction): void {
     const key =
       selection.kind === 'login'
         ? `${slotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
@@ -1669,6 +1888,17 @@ export class StreamManager {
     const view = selection.kind === 'login' ? this.loginViews.get(key)?.view : streamEntry?.view;
     const wc = view?.webContents;
     if (!view || !wc || wc.isDestroyed()) return;
+    if (action === 'toggle-audio') {
+      if (!streamEntry) return;
+      if (this.unmutedStreams.has(streamEntry.key)) {
+        this.unmutedStreams.delete(streamEntry.key);
+      } else {
+        this.unmutedStreams.add(streamEntry.key);
+      }
+      this.syncStreamRuntimeFlags(streamEntry);
+      this.opts.onChange();
+      return;
+    }
     if (action === 'back') {
       if (wc.canGoBack()) wc.goBack();
       return;

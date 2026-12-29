@@ -26,6 +26,7 @@ import type {
   SlotRuntime,
   SlotStreamStatus,
   StreamConnection,
+  StreamHubControlAction,
   StreamHubSelection,
   StreamPlatform,
   ViewMode,
@@ -564,6 +565,10 @@ export class Slots {
     return out;
   }
 
+  getStreamPids(): number[] {
+    return this.streams.getPids();
+  }
+
   updateMetrics(id: string, cpuPercent: number, memoryMB: number): void {
     const rt = this.runtimes.get(id);
     if (!rt) return;
@@ -647,7 +652,7 @@ export class Slots {
       }
       if (
         details.webContentsId !== undefined &&
-        this.streams.shouldBlockRequest(slotId, details.webContentsId, details.resourceType, lowerUrl)
+        this.streams.shouldBlockRequest(details.webContentsId, details.resourceType, lowerUrl)
       ) {
         return callback({ cancel: true });
       }
@@ -1093,6 +1098,10 @@ export class Slots {
     this.streams.syncAll();
   }
 
+  syncStreamFlags(): void {
+    this.streams.syncFlags();
+  }
+
   syncStream(id: string): void {
     this.streams.syncSlot(id);
     this.streams.ensureCheckTimer();
@@ -1107,11 +1116,7 @@ export class Slots {
     this.streams.setHubView(hubWin, slotId, selection, rect);
   }
 
-  controlStreamHubView(
-    slotId: string,
-    selection: StreamHubSelection,
-    action: 'back' | 'reload' | 'home',
-  ): void {
+  controlStreamHubView(slotId: string, selection: StreamHubSelection, action: StreamHubControlAction): void {
     this.streams.controlHubView(slotId, selection, action);
   }
 
@@ -1798,6 +1803,15 @@ export class Slots {
     }
   }
 
+  private finalizeEcoSnapshot(id: string, rt: RuntimeEntry): void {
+    rt.ecoState = 'snapshot';
+    rt.ecoRetryCount = 0;
+    rt.restoreRetryCount = 0;
+    rt.visible = false;
+    rt.view.setVisible(false);
+    this.applyEco(id);
+  }
+
   acknowledgeSnapshot(id: string, revision: number): void {
     const rt = this.runtimes.get(id);
     const frame = this.snapshots.get(id);
@@ -1812,12 +1826,7 @@ export class Slots {
     ) {
       return;
     }
-    rt.ecoState = 'snapshot';
-    rt.ecoRetryCount = 0;
-    rt.restoreRetryCount = 0;
-    rt.visible = false;
-    rt.view.setVisible(false);
-    this.applyEco(id);
+    this.finalizeEcoSnapshot(id, rt);
   }
 
   setHostVisible(visible: boolean): boolean {
@@ -1850,10 +1859,15 @@ export class Slots {
 
     rt.ecoState = 'capturing';
     const generation = rt.ecoGeneration;
+    const prevRevision = this.snapshots.get(id)?.revision ?? 0;
     void this.captureViewImage(id, rt, true, 'live').then((captured) => {
       if (this.runtimes.get(id) !== rt || rt.ecoGeneration !== generation) return;
       const stillPaused = this.isEcoPauseRequested(id, rt);
       if (captured && stillPaused) {
+        if ((this.snapshots.get(id)?.revision ?? 0) === prevRevision) {
+          this.finalizeEcoSnapshot(id, rt);
+          return;
+        }
         rt.ecoRetryCount = 0;
         rt.restoreRetryCount = 0;
         return;
@@ -1898,6 +1912,11 @@ export class Slots {
         if (rt.ecoState === 'restoring') {
           rt.ecoGeneration++;
           rt.ecoState = this.snapshots.has(id) ? 'snapshot' : 'live';
+        }
+        // The renderer can no longer acknowledge this frame, so a later pause must capture again.
+        if (rt.ecoState === 'capturing') {
+          rt.ecoGeneration++;
+          rt.ecoState = 'live';
         }
         delete rt.ecoPauseTimer;
         if (rt.visible) {

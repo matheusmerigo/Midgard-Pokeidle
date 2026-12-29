@@ -12,6 +12,7 @@ import type {
   SlotInput,
   SlotScript,
   StreamConnection,
+  StreamHubControlAction,
   StreamHubSelection,
   StreamPlatform,
   UpdateStatus,
@@ -95,7 +96,7 @@ export interface MidgardApi {
   controlStreamHubView: (
     slotId: string,
     selection: StreamHubSelection,
-    action: 'back' | 'reload' | 'home',
+    action: StreamHubControlAction,
   ) => Promise<void>;
   addSlotStream: (
     slotId: string,
@@ -157,8 +158,7 @@ const api: MidgardApi = {
     return () => ipcRenderer.removeListener('midgard:metrics', handler);
   },
   onSnapshots: (callback) => {
-    const handler = (_event: Electron.IpcRendererEvent, snapshots: EcoSnapshotChanges) =>
-      callback(snapshots);
+    const handler = (_event: Electron.IpcRendererEvent, snapshots: EcoSnapshotChanges) => callback(snapshots);
     ipcRenderer.on('midgard:snapshots', handler);
     return () => ipcRenderer.removeListener('midgard:snapshots', handler);
   },

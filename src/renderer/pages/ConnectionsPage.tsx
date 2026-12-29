@@ -748,8 +748,35 @@ export function ConnectionsPage({
                     <span className="text-[11px] text-white/40 hidden sm:inline">
                       {activeStreamItem && statusLabels[activeStreamItem.state]}
                       {activeStreamItem?.videoHeight ? ` · ${activeStreamItem.videoHeight}p` : ''}
-                      {activeStreamItem?.hasView && ' · Silenciada'}
+                      {activeStreamItem?.hasView &&
+                        (activeStreamItem.audioMuted !== false ? ' · Silenciada' : ' · Áudio ativo')}
                     </span>
+                  )}
+                  {selection.kind === 'stream' && activeStreamItem?.hasView && (
+                    <button
+                      type="button"
+                      title={
+                        activeStreamItem.audioMuted !== false ? 'Ativar áudio da live' : 'Silenciar live'
+                      }
+                      aria-label={
+                        activeStreamItem.audioMuted !== false ? 'Ativar áudio da live' : 'Silenciar live'
+                      }
+                      onClick={() =>
+                        void hubBridge.controlStreamHubView(effectiveSlotId, selection, 'toggle-audio')
+                      }
+                      className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.08] hover:bg-[#242424] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                    >
+                      <Icon
+                        icon={
+                          activeStreamItem.audioMuted !== false
+                            ? 'solar:volume-cross-bold-duotone'
+                            : 'solar:volume-loud-bold-duotone'
+                        }
+                        className={`w-3.5 h-3.5 ${
+                          activeStreamItem.audioMuted !== false ? 'text-white/45' : 'text-emerald-400'
+                        }`}
+                      />
+                    </button>
                   )}
                   <button
                     type="button"

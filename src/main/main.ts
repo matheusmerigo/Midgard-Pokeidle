@@ -344,7 +344,11 @@ function pollMetrics(): void {
   const metrics = app.getAppMetrics();
   if (shouldWriteSoakLog) {
     lastMetricsLogAt = now;
-    metricsLogger?.logMetrics(metrics);
+    metricsLogger?.logMetrics(metrics, {
+      streamPids: slots.getStreamPids(),
+      gamePids: slots.getPids().values(),
+      streamFlags: store.get().settings.streamFlags,
+    });
   }
   if (!hostActive && !trayOpen && guardLimit <= 0) return;
 

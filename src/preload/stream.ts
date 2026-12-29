@@ -1,10 +1,33 @@
 import { ipcRenderer } from 'electron';
 import { streamOrigin } from '../main/runtime/origins';
+import {
+  DEFAULT_STREAM_FLAGS,
+  normalizeStreamFlags,
+  type StreamOptimizationFlags,
+} from '../shared/streamFlags';
 import type { PlaybackState } from '../shared/types';
 
 const platform = streamOrigin(window.location.href);
 const CHEST_CHECK_MS = 15_000;
 const PLAYER_RELOAD_COOLDOWN_MS = 60_000;
+const STREAM_FLAGS_ARG_PREFIX = '--midgard-stream-flags=';
+
+function readInitialFlags(): StreamOptimizationFlags {
+  try {
+    const argv = typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : [];
+    const arg = argv.find((entry) => entry.startsWith(STREAM_FLAGS_ARG_PREFIX));
+    if (arg) {
+      return normalizeStreamFlags(JSON.parse(arg.slice(STREAM_FLAGS_ARG_PREFIX.length)));
+    }
+  } catch {
+    // Fallback to defaults when process.argv is unavailable or malformed.
+  }
+  return { ...DEFAULT_STREAM_FLAGS };
+}
+
+let activeFlags: StreamOptimizationFlags = readInitialFlags();
+let userUnmuted = false;
+let fallbackAppliedForPath = '';
 
 function tryReloadErroredPlayer(): boolean {
   try {
@@ -19,17 +42,100 @@ function tryReloadErroredPlayer(): boolean {
 }
 
 function applyLowestQualityStorage(): void {
+  if (!activeFlags.minQuality) return;
   try {
     if (platform === 'twitch') {
       window.localStorage.setItem('video-quality', JSON.stringify({ default: '160p30' }));
       window.localStorage.setItem('mature', 'true');
     } else if (platform === 'kick') {
-      window.localStorage.setItem('kick_video_quality', '160p');
-      window.localStorage.setItem('videoQuality', '160p');
-      window.localStorage.setItem('player-quality', '160p');
+      // Kick's web player reads preferred resolution height from sessionStorage 'stream_quality'.
+      window.sessionStorage.setItem('stream_quality', '160');
     }
   } catch {
     // Ignore storage restrictions before origin load.
+  }
+}
+
+function trySelectLowestAvailableQuality(video: HTMLVideoElement): void {
+  if (!activeFlags.minQuality) return;
+  if (video.readyState < 2 || video.videoHeight <= 200) return;
+  const currentPath = window.location.pathname;
+  if (fallbackAppliedForPath === currentPath) return;
+  fallbackAppliedForPath = currentPath;
+
+  if (platform === 'twitch') {
+    const settingsBtn = document.querySelector<HTMLButtonElement>(
+      'button[data-a-target="player-settings-button"], button[data-a-target="player-settings"]',
+    );
+    if (!settingsBtn) return;
+    settingsBtn.click();
+    setTimeout(() => {
+      const qualityBtn = document.querySelector<HTMLButtonElement>(
+        'button[data-a-target="player-settings-menu-item-quality"]',
+      );
+      if (!qualityBtn) {
+        settingsBtn.click();
+        return;
+      }
+      qualityBtn.click();
+      setTimeout(() => {
+        const inputs = [
+          ...document.querySelectorAll<HTMLInputElement>(
+            'input[data-a-target="player-settings-menu-item-input"]',
+          ),
+        ];
+        const nonAuto = inputs.filter((input) => {
+          const label = (input.closest('div')?.textContent ?? input.value ?? '').toLowerCase();
+          return !label.includes('auto');
+        });
+        const target =
+          nonAuto.find((input) =>
+            (input.closest('div')?.textContent ?? input.value ?? '').includes('160p'),
+          ) ?? nonAuto[nonAuto.length - 1];
+        if (target && !target.checked) {
+          target.click();
+        } else {
+          settingsBtn.click();
+        }
+      }, 120);
+    }, 120);
+    return;
+  }
+
+  if (platform === 'kick') {
+    const settingsBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label*="Settings" i], button[aria-label*="Quality" i], button[aria-label*="Config" i]',
+    );
+    if (settingsBtn) settingsBtn.click();
+    setTimeout(() => {
+      const candidates = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[role="menuitemradio"], [role="menuitem"], [data-radix-collection-item], button',
+        ),
+      ];
+      let lowestEl: HTMLElement | null = null;
+      let lowestHeight = Number.POSITIVE_INFINITY;
+      for (const el of candidates) {
+        const text = el.textContent?.trim() ?? '';
+        const match = /\b(\d{3,4})p(?:\d{2})?\b/i.exec(text);
+        if (!match) continue;
+        const height = Number(match[1]);
+        if (height > 0 && height < lowestHeight) {
+          lowestHeight = height;
+          lowestEl = el;
+        }
+      }
+      if (lowestEl && Number.isFinite(lowestHeight)) {
+        try {
+          window.sessionStorage.setItem('stream_quality', String(lowestHeight));
+        } catch {
+          // Ignore storage restrictions.
+        }
+        lowestEl.click();
+      } else if (settingsBtn) {
+        settingsBtn.click();
+      }
+    }, 150);
   }
 }
 
@@ -53,13 +159,22 @@ function reportPlayback(video: HTMLVideoElement | null): void {
   ipcRenderer.send('midgard:playback', state, height);
 }
 
-function enforceLowPowerPlayback(video: HTMLVideoElement | null): void {
+function enforcePlaybackAudioAndAttrs(video: HTMLVideoElement | null): void {
   if (!video) return;
+  video.setAttribute('playsinline', '');
+  video.preload = 'metadata';
+
+  if (activeFlags.audioMuteWebContents || userUnmuted) {
+    // Keep the site player unmuted; Chromium WebContents handles muting unless user unmuted.
+    if (video.muted) video.muted = false;
+    video.removeAttribute('muted');
+    if (video.volume === 0) video.volume = 0.5;
+    return;
+  }
+
   video.muted = true;
   video.volume = 0;
   video.setAttribute('muted', '');
-  video.setAttribute('playsinline', '');
-  video.preload = 'metadata';
 }
 
 function tickStreamHelpers(): void {
@@ -83,13 +198,14 @@ function tickStreamHelpers(): void {
       }
     }
   }
-  enforceLowPowerPlayback(mainVideo);
+  enforcePlaybackAudioAndAttrs(mainVideo);
   reportPlayback(mainVideo);
   if (mainVideo) {
     if (mainVideo.error && tryReloadErroredPlayer()) return;
     if (mainVideo.paused && mainVideo.readyState >= 2) {
       void mainVideo.play().catch(() => {});
     }
+    trySelectLowestAvailableQuality(mainVideo);
   }
 
   if (platform === 'twitch') {
@@ -110,6 +226,21 @@ function tickStreamHelpers(): void {
 
 if (platform) {
   applyLowestQualityStorage();
+  ipcRenderer.on(
+    'midgard:streamFlags',
+    (_event, payload: { flags?: unknown; userUnmuted?: boolean } | null) => {
+      if (payload && typeof payload === 'object') {
+        if (payload.flags !== undefined) {
+          activeFlags = normalizeStreamFlags(payload.flags, activeFlags);
+          applyLowestQualityStorage();
+        }
+        if (typeof payload.userUnmuted === 'boolean') {
+          userUnmuted = payload.userUnmuted;
+        }
+        if (lastVideo) enforcePlaybackAudioAndAttrs(lastVideo);
+      }
+    },
+  );
   setInterval(tickStreamHelpers, CHEST_CHECK_MS);
   window.addEventListener('DOMContentLoaded', () => {
     applyLowestQualityStorage();

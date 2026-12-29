@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isGridPreset } from '../../shared/grid';
+import { DEFAULT_STREAM_FLAGS, normalizeStreamFlags, STREAM_FLAG_KEYS } from '../../shared/streamFlags';
 import {
   type AppConfig,
   type EcoMode,
@@ -55,6 +56,10 @@ export function sanitizeSettingsPatch(current: Settings, raw: unknown): Settings
         : current.autoCacheCleanMinutes,
     twitchChannels: channelsOr(patch.twitchChannels, current.twitchChannels),
     kickChannels: channelsOr(patch.kickChannels, current.kickChannels),
+    streamFlags: normalizeStreamFlags(
+      patch.streamFlags,
+      normalizeStreamFlags(current.streamFlags, DEFAULT_STREAM_FLAGS),
+    ),
   };
 }
 
@@ -225,6 +230,7 @@ function defaultConfig(): AppConfig {
       autoCacheCleanMinutes: 0,
       twitchChannels: [],
       kickChannels: [],
+      streamFlags: { ...DEFAULT_STREAM_FLAGS },
     },
     connections: [],
   };
@@ -522,6 +528,13 @@ export class Store {
         'autoReconnect',
         'preventSleep',
       ]);
+      const rawStreamFlags = (obj.settings as Record<string, unknown>).streamFlags;
+      if (rawStreamFlags !== undefined) {
+        if (!rawStreamFlags || typeof rawStreamFlags !== 'object' || Array.isArray(rawStreamFlags)) {
+          throw new Error('Campo "streamFlags" inválido no backup.');
+        }
+        validateFlags(rawStreamFlags as Record<string, unknown>, [...STREAM_FLAG_KEYS]);
+      }
     }
     if (hasConnections) {
       if (!Array.isArray(obj.connections)) throw new Error('SeÃ§Ã£o "connections" invÃ¡lida no backup.');

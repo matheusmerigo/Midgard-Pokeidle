@@ -1,14 +1,17 @@
-﻿import { Icon } from '@iconify/react';
+import { Icon } from '@iconify/react';
 import { useEffect, useRef, useState } from 'react';
 import type { Slot, SlotExtension, SlotScript } from '../../shared/types';
 import type { ConfirmRequest } from './ConfirmModal';
 
+interface Resources {
+  extensions: SlotExtension[];
+  scripts: SlotScript[];
+}
+
 interface ExtensionsModalProps {
   slot: Slot;
-  initialQuery?: string;
-  onSave: (patch: { extensions: SlotExtension[]; scripts: SlotScript[] }) => Promise<void>;
+  onSave: (patch: Resources) => Promise<void>;
   onRequestConfirm: (req: ConfirmRequest) => void;
-  onClose: () => void;
 }
 
 interface SearchItem {
@@ -95,16 +98,29 @@ function ResourceItemRow({
   );
 }
 
-export function ExtensionsModal({
-  slot,
-  initialQuery,
-  onSave,
-  onRequestConfirm,
-  onClose,
-}: ExtensionsModalProps) {
-  const [extensions, setExtensions] = useState<SlotExtension[]>(() => slot.extensions ?? []);
-  const [scripts, setScripts] = useState<SlotScript[]>(() => slot.scripts ?? []);
-  const [query, setQuery] = useState(initialQuery ?? '');
+const HUNT_EXTENSION: SearchItem = {
+  id: 'mhnplloljgchpfpcpbhmcokmnefodjnh',
+  name: '/hunt for PokeIdle',
+  suggested: true,
+};
+
+const SAVE_ERROR = 'Não foi possível salvar as alterações.';
+
+function newResourceId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function folderName(resourcePath: string): string {
+  return resourcePath.split(/[\\/]/).pop() ?? '';
+}
+
+export function ExtensionsModal({ slot, onSave, onRequestConfirm }: ExtensionsModalProps) {
+  const [resources, setResources] = useState<Resources>(() => ({
+    extensions: slot.extensions ?? [],
+    scripts: slot.scripts ?? [],
+  }));
+  const { extensions, scripts } = resources;
+  const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchItem[]>([]);
   const [searchedOnce, setSearchedOnce] = useState(false);
@@ -112,104 +128,94 @@ export function ExtensionsModal({
   const [updatingPath, setUpdatingPath] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const savingRef = useRef(false);
-  const initialResources = useRef(
-    JSON.stringify({ extensions: slot.extensions ?? [], scripts: slot.scripts ?? [] }),
-  );
   const [extMeta, setExtMeta] = useState<Record<string, ExtensionMeta>>({});
   const [availableUpdates, setAvailableUpdates] = useState<Record<string, boolean>>({});
-  const suggestedHunt: SearchItem = {
-    id: 'mhnplloljgchpfpcpbhmcokmnefodjnh',
-    name: '/hunt for PokeIdle',
-    suggested: true,
-  };
-  const huntIcon = extensions.find((ext) => ext.path.split(/[\\/]/).pop() === suggestedHunt.id)
-    ? extMeta[extensions.find((ext) => ext.path.split(/[\\/]/).pop() === suggestedHunt.id)!.path]?.icon
-    : undefined;
-  const catalogItems = searchResults;
-
-  const saveAndClose = async () => {
-    if (savingRef.current || updatingPath || installingId) return;
-    const resources = { extensions, scripts };
-    if (JSON.stringify(resources) === initialResources.current) {
-      onClose();
-      return;
-    }
-    savingRef.current = true;
-    setError('');
-    try {
-      await onSave(resources);
-      onClose();
-    } catch {
-      setError('Não foi possível salvar as alterações.');
-    } finally {
-      savingRef.current = false;
-    }
-  };
+  const mountedRef = useRef(true);
+  const resourcesRef = useRef(resources);
+  const persistedRef = useRef(resources);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const requestedMetaRef = useRef(new Set<string>());
+  const checkedUpdatesRef = useRef(new Set<string>());
+  const huntExtension = extensions.find((ext) => folderName(ext.path) === HUNT_EXTENSION.id);
+  const huntIcon = huntExtension ? extMeta[huntExtension.path]?.icon : undefined;
 
   useEffect(() => {
-    const paths = extensions.map((e) => e.path);
-    if (paths.length === 0) return;
-    let cancelled = false;
-    void window.midgard.getExtensionsMeta(paths).then((res) => {
-      if (!cancelled) setExtMeta((prev) => ({ ...prev, ...res }));
-    });
+    mountedRef.current = true;
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
     };
-  }, [extensions]);
+  }, []);
+
+  // Edits are applied optimistically and saved in order; a failed save rolls back only if no newer edit exists.
+  const commitResources = (update: (current: Resources) => Resources): Promise<void> => {
+    const next = update(resourcesRef.current);
+    if (next === resourcesRef.current) return saveQueueRef.current;
+    resourcesRef.current = next;
+    setResources(next);
+    setError('');
+    const task = saveQueueRef.current.then(async () => {
+      try {
+        await onSave(next);
+        persistedRef.current = next;
+      } catch {
+        if (resourcesRef.current === next) {
+          resourcesRef.current = persistedRef.current;
+          if (mountedRef.current) setResources(persistedRef.current);
+        }
+        if (mountedRef.current) setError(SAVE_ERROR);
+      }
+    });
+    saveQueueRef.current = task;
+    return task;
+  };
+
+  const updateExtensions = (update: (current: SlotExtension[]) => SlotExtension[]) =>
+    commitResources((current) => {
+      const nextExtensions = update(current.extensions);
+      return nextExtensions === current.extensions ? current : { ...current, extensions: nextExtensions };
+    });
+
+  const updateScripts = (update: (current: SlotScript[]) => SlotScript[]) =>
+    commitResources((current) => {
+      const nextScripts = update(current.scripts);
+      return nextScripts === current.scripts ? current : { ...current, scripts: nextScripts };
+    });
+
+  const refreshExtensionMeta = (paths: string[]) => {
+    for (const p of paths) requestedMetaRef.current.add(p);
+    window.midgard
+      .getExtensionsMeta(paths)
+      .then((meta) => {
+        if (mountedRef.current) setExtMeta((prev) => ({ ...prev, ...meta }));
+      })
+      .catch(() => {
+        for (const p of paths) requestedMetaRef.current.delete(p);
+      });
+  };
 
   useEffect(() => {
-    let cancelled = false;
+    const missing = extensions.map((ext) => ext.path).filter((p) => !requestedMetaRef.current.has(p));
+    if (missing.length > 0) refreshExtensionMeta(missing);
+  });
+
+  useEffect(() => {
     for (const ext of extensions) {
-      if (!extMeta[ext.path]?.managed) continue;
-      void window.midgard
-        .checkExtensionUpdate(ext.path)
+      const extPath = ext.path;
+      if (!extMeta[extPath]?.managed || checkedUpdatesRef.current.has(extPath)) continue;
+      checkedUpdatesRef.current.add(extPath);
+      window.midgard
+        .checkExtensionUpdate(extPath)
         .then((result) => {
-          if (!cancelled && typeof result.available === 'boolean') {
-            setAvailableUpdates((current) => ({ ...current, [ext.path]: result.available! }));
+          const available = result.available;
+          if (mountedRef.current && typeof available === 'boolean') {
+            setAvailableUpdates((current) => ({ ...current, [extPath]: available }));
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          checkedUpdatesRef.current.delete(extPath);
+        });
     }
-    return () => {
-      cancelled = true;
-    };
   }, [extensions, extMeta]);
-
-  useEffect(() => {
-    const q = initialQuery?.trim();
-    if (!q) return;
-    let cancelled = false;
-    setError('');
-    setSearching(true);
-    setSearchedOnce(true);
-    void window.midgard
-      .searchExtensions(q)
-      .then((res) => {
-        if (cancelled) return;
-        if (res.error) {
-          setError(res.error);
-          setSearchResults([]);
-        } else {
-          setSearchResults(res.results ?? []);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setSearching(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [initialQuery]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') void saveAndClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
 
   const handleSearch = async () => {
     const q = query.trim();
@@ -240,18 +246,15 @@ export function ExtensionsModal({
         setError(res.error || 'Não foi possível instalar a extensão.');
         return;
       }
-      setExtensions((prev) => {
-        if (prev.some((e) => e.path === res.path)) return prev;
-        return [
-          ...prev,
-          {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            name: res.name || item.name,
-            path: res.path!,
-            enabled: true,
-          },
-        ];
-      });
+      const installedPath = res.path;
+      await updateExtensions((current) =>
+        current.some((ext) => ext.path === installedPath)
+          ? current
+          : [
+              ...current,
+              { id: newResourceId(), name: res.name || item.name, path: installedPath, enabled: true },
+            ],
+      );
     } finally {
       setInstallingId(null);
     }
@@ -265,18 +268,15 @@ export function ExtensionsModal({
       setError(picked.error || 'Não foi possível selecionar a extensão.');
       return;
     }
-    setExtensions((prev) => {
-      if (prev.some((e) => e.path === picked.path)) return prev;
-      return [
-        ...prev,
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: picked.name || 'Extensão',
-          path: picked.path!,
-          enabled: true,
-        },
-      ];
-    });
+    const pickedPath = picked.path;
+    await updateExtensions((current) =>
+      current.some((ext) => ext.path === pickedPath)
+        ? current
+        : [
+            ...current,
+            { id: newResourceId(), name: picked.name || 'Extensão', path: pickedPath, enabled: true },
+          ],
+    );
   };
 
   const handleUpdate = async (ext: SlotExtension) => {
@@ -291,20 +291,16 @@ export function ExtensionsModal({
         return;
       }
       if (res.updated) {
+        const updatedPath = res.path;
         setAvailableUpdates((current) => ({ ...current, [ext.path]: false }));
-        setExtensions((prev) =>
-          prev.map((item) =>
-            item.path === ext.path ? { ...item, path: res.path!, name: res.name || item.name } : item,
+        await updateExtensions((current) =>
+          current.map((item) =>
+            item.path === ext.path ? { ...item, path: updatedPath, name: res.name || item.name } : item,
           ),
         );
-        void window.midgard
-          .getExtensionsMeta([res.path])
-          .then((meta) => {
-            setExtMeta((prev) => ({ ...prev, ...meta }));
-          })
-          .catch(() => {});
+        refreshExtensionMeta([updatedPath]);
+        setNotice(`Atualizada para v${res.version}.`);
       }
-      if (res.updated) setNotice(`Atualizada para v${res.version}.`);
     } catch {
       setError('Não foi possível verificar a atualização.');
     } finally {
@@ -320,18 +316,15 @@ export function ExtensionsModal({
       setError(picked.error || 'Não foi possível selecionar o script.');
       return;
     }
-    setScripts((prev) => {
-      if (prev.some((s) => s.path === picked.path)) return prev;
-      return [
-        ...prev,
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: picked.name || 'Script',
-          path: picked.path!,
-          enabled: true,
-        },
-      ];
-    });
+    const pickedPath = picked.path;
+    await updateScripts((current) =>
+      current.some((script) => script.path === pickedPath)
+        ? current
+        : [
+            ...current,
+            { id: newResourceId(), name: picked.name || 'Script', path: pickedPath, enabled: true },
+          ],
+    );
   };
 
   return (
@@ -372,8 +365,8 @@ export function ExtensionsModal({
                       }
                       updating={updatingPath === ext.path}
                       onToggle={() =>
-                        setExtensions((prev) =>
-                          prev.map((item) =>
+                        void updateExtensions((current) =>
+                          current.map((item) =>
                             item.id === ext.id ? { ...item, enabled: !item.enabled } : item,
                           ),
                         )
@@ -383,7 +376,8 @@ export function ExtensionsModal({
                           message: `Remover "${extMeta[ext.path]?.name || ext.name}"?`,
                           icon: 'solar:trash-bin-trash-bold-duotone',
                           iconClassName: 'text-rose-400',
-                          onConfirm: () => setExtensions((prev) => prev.filter((item) => item.id !== ext.id)),
+                          onConfirm: () =>
+                            void updateExtensions((current) => current.filter((item) => item.id !== ext.id)),
                         })
                       }
                     />
@@ -417,8 +411,8 @@ export function ExtensionsModal({
                       item={sc}
                       kind="script"
                       onToggle={() =>
-                        setScripts((prev) =>
-                          prev.map((item) =>
+                        void updateScripts((current) =>
+                          current.map((item) =>
                             item.id === sc.id ? { ...item, enabled: !item.enabled } : item,
                           ),
                         )
@@ -428,7 +422,8 @@ export function ExtensionsModal({
                           message: `Remover "${sc.name}"?`,
                           icon: 'solar:trash-bin-trash-bold-duotone',
                           iconClassName: 'text-rose-400',
-                          onConfirm: () => setScripts((prev) => prev.filter((item) => item.id !== sc.id)),
+                          onConfirm: () =>
+                            void updateScripts((current) => current.filter((item) => item.id !== sc.id)),
                         })
                       }
                     />
@@ -479,47 +474,38 @@ export function ExtensionsModal({
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-white/90">{suggestedHunt.name}</p>
+                  <p className="text-xs font-medium text-white/90">{HUNT_EXTENSION.name}</p>
                   <p className="mt-0.5 text-[10px] text-amber-400/75">Sugestão para PokeIdle</p>
                 </div>
-                {(() => {
-                  const installed = extensions.some(
-                    (ext) => ext.path.split(/[\\/]/).pop() === suggestedHunt.id,
-                  );
-                  const busy = installingId === suggestedHunt.id;
-                  return (
-                    <button
-                      type="button"
-                      disabled={Boolean(installingId || updatingPath) || installed}
-                      onClick={() => void handleInstallFromStore(suggestedHunt)}
-                      title={installed ? 'Já instalado' : 'Instalar'}
-                      className="mg-btn-icon shrink-0"
-                    >
-                      {installed ? (
-                        <Icon
-                          icon="solar:check-bold-duotone"
-                          className="w-[18px] h-[18px] text-emerald-400"
-                        />
-                      ) : (
-                        <Icon
-                          icon={
-                            busy ? 'solar:refresh-bold-duotone' : 'solar:download-minimalistic-bold-duotone'
-                          }
-                          className={`w-[18px] h-[18px] text-emerald-400 ${busy ? 'animate-spin' : ''}`}
-                        />
-                      )}
-                    </button>
-                  );
-                })()}
+                <button
+                  type="button"
+                  disabled={Boolean(installingId || updatingPath || huntExtension)}
+                  onClick={() => void handleInstallFromStore(HUNT_EXTENSION)}
+                  title={huntExtension ? 'Já instalado' : 'Instalar'}
+                  className="mg-btn-icon shrink-0"
+                >
+                  {huntExtension ? (
+                    <Icon icon="solar:check-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
+                  ) : (
+                    <Icon
+                      icon={
+                        installingId === HUNT_EXTENSION.id
+                          ? 'solar:refresh-bold-duotone'
+                          : 'solar:download-minimalistic-bold-duotone'
+                      }
+                      className={`w-[18px] h-[18px] text-emerald-400 ${installingId === HUNT_EXTENSION.id ? 'animate-spin' : ''}`}
+                    />
+                  )}
+                </button>
               </div>
             )}
-            {(catalogItems.length > 0 || searchedOnce) && (
+            {searchResults.length > 0 && (
               <div className="rounded-md bg-[#0A0A0A] border border-white/[0.06] p-3 space-y-2">
                 <div className="space-y-2">
-                  {catalogItems.map((item) => {
+                  {searchResults.map((item) => {
                     const alreadyAdded = extensions.some((ext) => {
-                      const folder = ext.path.split(/[\\/]/).pop();
-                      return folder === item.id || folder?.startsWith(`${item.id}-v`);
+                      const folder = folderName(ext.path);
+                      return folder === item.id || folder.startsWith(`${item.id}-v`);
                     });
                     const busy = installingId === item.id;
                     return (
