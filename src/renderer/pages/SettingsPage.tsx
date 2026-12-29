@@ -42,7 +42,7 @@ export function SettingsPage({ snapshot }: SettingsPageProps) {
   const [backupMessage, setBackupMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     status: 'idle',
-    currentVersion: '0.1.0',
+    currentVersion: '0.2.0',
   });
 
   useEffect(() => {
