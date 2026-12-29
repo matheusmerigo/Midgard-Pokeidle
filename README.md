@@ -1,3 +1,32 @@
+# PokeIdle Hub
+
+Aplicativo desktop multi-conta para **PokéIdle** com baixo consumo de recursos, sessões isoladas e integração com **Twitch** e **Kick**.
+
+[![Release](https://img.shields.io/github/v/release/matheusmerigo/pokeidle-hub?style=for-the-badge&logo=github&logoColor=white&label=Release&labelColor=001220&color=004e89)](https://github.com/matheusmerigo/pokeidle-hub/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/matheusmerigo/pokeidle-hub/total?style=for-the-badge&logo=windows&logoColor=white&label=Downloads&labelColor=001220&color=004e89)](https://github.com/matheusmerigo/pokeidle-hub/releases)
+[![Licença](https://img.shields.io/github/license/matheusmerigo/pokeidle-hub?style=for-the-badge&logo=opensourceinitiative&logoColor=white&label=Licença&labelColor=001220&color=004e89)](./LICENSE)
+
+[Download](https://github.com/matheusmerigo/pokeidle-hub/releases/latest) · [Changelog](./CHANGELOG.md) · [Suporte](https://github.com/matheusmerigo/pokeidle-hub/issues)
+
+## Download
+
+| Plataforma | Pacote | Link |
+| :---: | :---: | :---: |
+| Windows x64 | Instalador (`.exe`) | [Baixar última versão](https://github.com/matheusmerigo/pokeidle-hub/releases/latest) |
+
+> Se o **Windows SmartScreen** exibir aviso na primeira execução, clique em **Mais informações** → **Executar assim mesmo**.
+
+## Recursos
+
+| Recurso | Descrição |
+| :--- | :--- |
+| **Sessões Isoladas** | Cookies, logins e extensões independentes por conta. |
+| **Modo Eco** | Reduz o uso de CPU/GPU em segundo plano com snapshots automáticos sem pausar o jogo. |
+| **Stream Hub** | Suporte a Twitch e Kick com listas **Recomendados** e **Salvos** e ordenação por arrastar e soltar. |
+| **Bônus Automático** | Lê saldo de pontos em tempo real e resgata **+15% XP**, **Captura** e **Shiny Boost** respeitando reserva mínima. |
+| **Workspace** | Modo Grade ou Foco, zoom independente e controle rápido pela bandeja do sistema. |
+| **Estabilidade** | Memory Guard, reconexão automática e limpeza de cache preservando seus logins. |
+
 ## Tools & Stack
 
 - **Desktop & Runtime:** Electron 45, TypeScript, Rolldown (`main`, `extensionWorker` & `preload` bundles)
