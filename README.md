@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="./.github/assets/avatar.png" width="88" height="88" alt="Midgard · PokeIdle" />
+<img src="./.github/assets/avatar.png" width="88" height="88" alt="Midgard" />
 
-# Midgard · PokeIdle
+# Midgard
 
 Hub desktop multi-conta para **PokeIdle** com baixo consumo de CPU/GPU, sessões isoladas e integração nativa com **Twitch** e **Kick**.
 
