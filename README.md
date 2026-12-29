@@ -16,7 +16,7 @@ Hub desktop multi-conta para **PokeIdle** com baixo consumo de recursos, sessõe
 
 ---
 
-## Download
+<h3>Download</h3>
 
 | Plataforma | Pacote | Link |
 | :---: | :---: | :---: |
@@ -26,7 +26,7 @@ Hub desktop multi-conta para **PokeIdle** com baixo consumo de recursos, sessõe
 
 ---
 
-## Recursos
+<h3>Recursos</h3>
 
 | Recurso | Descrição |
 | :---: | :--- |
