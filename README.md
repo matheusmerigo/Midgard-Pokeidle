@@ -34,3 +34,9 @@ Caso o Windows SmartScreen exiba aviso na primeira execução (executável sem c
 ## Suporte
 
 Encontrou algum bug ou tem uma sugestão? Abra uma issue em [Issues](https://github.com/matheusmerigo/Midgard-Pokeidle/issues).
+
+---
+
+## Licença
+
+Distribuído sob a licença [MIT](./LICENSE).
