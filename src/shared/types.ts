@@ -4,7 +4,7 @@ import type { StreamOptimizationFlags } from './streamFlags';
 
 export type EcoMode = 'normal' | 'eco';
 
-export type NavPage = 'overview' | 'workspace' | 'accounts' | 'streams' | 'extensions' | 'settings';
+export type NavPage = 'overview' | 'workspace' | 'accounts' | 'streams' | 'vote' | 'extensions' | 'settings';
 
 export type ViewMode = 'focus' | 'grid';
 
@@ -188,6 +188,11 @@ export interface UiState {
   windowBounds?: WindowBounds;
 }
 
+export interface VoteAccount {
+  id: string;
+  name: string;
+}
+
 export interface AppConfig {
   schemaVersion?: number;
   groups: Group[];
@@ -195,6 +200,7 @@ export interface AppConfig {
   ui: UiState;
   settings: Settings;
   connections?: StreamConnection[];
+  voteAccounts?: VoteAccount[];
 }
 
 export type PlaybackState = 'watching' | 'buffering' | 'paused';
@@ -236,6 +242,7 @@ export type StreamHubSelection =
   | { kind: 'login'; platform: LoginPlatform; connectionId?: string };
 
 export type StreamHubControlAction = 'back' | 'reload' | 'home' | 'toggle-audio';
+export type VoteControlAction = 'back' | 'reload' | 'home' | 'login' | 'clear-session';
 
 export interface AppSnapshot {
   groups: Group[];
@@ -243,6 +250,7 @@ export interface AppSnapshot {
   ui: UiState;
   settings: Settings;
   connections: StreamConnection[];
+  voteAccounts: VoteAccount[];
   connectionAuth: Record<string, ConnectionAuthStatus>;
   connectionStatus?: Record<string, StreamItemStatus>;
   connectionPoints?: Record<string, ConnectionPointsStatus>;
@@ -292,6 +300,7 @@ export interface HubSnapshot {
   slots: HubSlotInfo[];
   streamStatus: Record<string, SlotStreamStatus>;
   connections: StreamConnection[];
+  voteAccounts: VoteAccount[];
   connectionAuth: Record<string, ConnectionAuthStatus>;
   connectionStatus?: Record<string, StreamItemStatus>;
   connectionPoints?: Record<string, ConnectionPointsStatus>;

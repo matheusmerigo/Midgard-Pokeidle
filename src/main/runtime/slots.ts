@@ -1998,11 +1998,19 @@ export class Slots {
           rt.ecoState = this.snapshots.has(id) ? 'snapshot' : 'live';
         }
         if (rt.ecoState === 'snapshot') {
-          rt.restoreRetryCount = 0;
-          rt.visible = false;
-          rt.view.setVisible(false);
-          this.applyEco(id);
-          continue;
+          if (rt.snapW !== rect.width || rt.snapH !== rect.height) {
+            rt.ecoState = 'live';
+            if (this.snapshots.delete(id)) {
+              this.snapshotChanges.set(id, null);
+              this.emitSnapshots();
+            }
+          } else {
+            rt.restoreRetryCount = 0;
+            rt.visible = false;
+            rt.view.setVisible(false);
+            this.applyEco(id);
+            continue;
+          }
         }
         if (rt.ecoState === 'failed') {
           rt.visible = true;

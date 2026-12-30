@@ -10,6 +10,7 @@ import { setMetrics, syncMetricsFromSnapshot } from './state/metricsStore';
 const ConnectionsPage = lazy(() =>
   import('./pages/ConnectionsPage').then((m) => ({ default: m.ConnectionsPage })),
 );
+const VotePage = lazy(() => import('./pages/VotePage').then((m) => ({ default: m.VotePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const ExtensionsModal = lazy(() =>
   import('./modals/ExtensionsModal').then((m) => ({ default: m.ExtensionsModal })),
@@ -25,6 +26,7 @@ export function App() {
   const [editingSlot, setEditingSlot] = useState<Slot | null>(null);
   const [streamSlotId, setStreamSlotId] = useState<string>('');
   const [streamSelection, setStreamSelection] = useState<StreamHubSelection | null>(null);
+  const [voteSelectedId, setVoteSelectedId] = useState<string | null>(null);
   const [maximized, setMaximized] = useState(false);
   const [hostFocused, setHostFocused] = useState(true);
 
@@ -156,7 +158,7 @@ export function App() {
         <main className="flex-1 min-w-0 overflow-hidden">
           <div
             key={snapshot.ui.activePage}
-            className={`h-full w-full ${snapshot.ui.activePage === 'workspace' || snapshot.ui.activePage === 'streams' ? '' : 'mg-page-enter'}`}
+            className={`h-full w-full ${snapshot.ui.activePage === 'workspace' || snapshot.ui.activePage === 'streams' || snapshot.ui.activePage === 'vote' ? '' : 'mg-page-enter'}`}
           >
             {snapshot.ui.activePage === 'overview' && (
               <OverviewPage snapshot={snapshot} onOpenAccount={openAccountInWorkspace} />
@@ -181,6 +183,15 @@ export function App() {
                   externalSelection={streamSelection}
                   onSelectionChange={setStreamSelection}
                   onSlotChange={setStreamSlotId}
+                />
+              )}
+              {snapshot.ui.activePage === 'vote' && (
+                <VotePage
+                  snapshot={snapshot}
+                  selectedId={voteSelectedId}
+                  onSelectId={setVoteSelectedId}
+                  modalOpen={modalOpen || Boolean(confirmRequest)}
+                  onRequestConfirm={setConfirmRequest}
                 />
               )}
               {snapshot.ui.activePage === 'settings' && <SettingsPage snapshot={snapshot} />}

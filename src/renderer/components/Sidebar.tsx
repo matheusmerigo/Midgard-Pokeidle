@@ -12,6 +12,7 @@ const TOP_ITEMS: { id: NavPage; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: 'solar:chart-2-bold-duotone' },
   { id: 'workspace', label: 'Workspace (Jogos)', icon: 'solar:gamepad-bold-duotone' },
   { id: 'streams', label: 'Lives e Conexões', icon: 'solar:clapperboard-play-bold-duotone' },
+  { id: 'vote', label: 'Vote & Ganhe (IdleHub)', icon: 'solar:rocket-2-bold-duotone' },
 ];
 
 const ECO_ORDER: EcoMode[] = ['normal', 'eco'];

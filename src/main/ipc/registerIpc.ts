@@ -22,6 +22,7 @@ import {
   type StreamHubSelection,
   type StreamPlatform,
   type ViewMode,
+  type VoteControlAction,
 } from '../../shared/types';
 import {
   checkChromeWebStoreExtensionUpdate,
@@ -34,6 +35,7 @@ import {
 } from '../extensions/extensions';
 import { normalizeLayoutBounds } from '../runtime/slotGeometry';
 import { partitionOf, type Slots } from '../runtime/slots';
+import { type VoteViewManager, votePartitionOf } from '../runtime/voteViews';
 import {
   cleanEcoMode,
   cleanExtensions,
@@ -75,6 +77,7 @@ export interface IpcContext {
   getConnectionsWindow: () => BrowserWindow | null;
   getStore: () => Store;
   getSlots: () => Slots | undefined;
+  getVoteViews: () => VoteViewManager | undefined;
   isQuitting: () => boolean;
   quitApp: () => void;
   showWindow: () => void;
@@ -115,7 +118,15 @@ export function registerIpc(ctx: IpcContext): void {
     if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return;
     const store = ctx.getStore();
     const p = rawPatch as Record<string, unknown>;
-    const validPages: NavPage[] = ['overview', 'workspace', 'accounts', 'streams', 'extensions', 'settings'];
+    const validPages: NavPage[] = [
+      'overview',
+      'workspace',
+      'accounts',
+      'streams',
+      'vote',
+      'extensions',
+      'settings',
+    ];
     const validModes: ViewMode[] = ['focus'];
     const patch: Partial<{
       activePage: NavPage;
@@ -1000,6 +1011,110 @@ export function registerIpc(ctx: IpcContext): void {
     },
     'both',
   );
+
+  handleUiIpc(
+    'midgard:setVoteView',
+    (
+      _e,
+      accountId: string | null,
+      url: string | null,
+      rect: { x: number; y: number; width: number; height: number } | null,
+    ) => {
+      const account = accountId
+        ? ((ctx.getStore().get().voteAccounts ?? []).find((a) => a.id === accountId) ?? null)
+        : null;
+      const bounds = rect && normalizeLayoutBounds(rect.x, rect.y, rect.width, rect.height);
+      const voteViews = ctx.getVoteViews();
+      if (!account || !url || !bounds) {
+        voteViews?.clearVoteView();
+        return;
+      }
+      const targetWin = BrowserWindow.fromWebContents(_e.sender) ?? ctx.getMainWindow();
+      voteViews?.setVoteView(targetWin, account.id, url, bounds);
+    },
+  );
+
+  handleUiIpc(
+    'midgard:controlVoteView',
+    async (_e, accountId: string, action: VoteControlAction, url?: string) => {
+      const account = accountId
+        ? ((ctx.getStore().get().voteAccounts ?? []).find((a) => a.id === accountId) ?? null)
+        : null;
+      if (!account || !['back', 'reload', 'home', 'login', 'clear-session'].includes(action)) return;
+      await ctx.getVoteViews()?.controlVoteView(account.id, action, url);
+    },
+  );
+
+  handleUiIpc('midgard:addVoteAccount', (_e, rawName?: string) => {
+    const store = ctx.getStore();
+    const list = store.get().voteAccounts ?? [];
+    const nextIndex = list.length + 1;
+    const trimmed = typeof rawName === 'string' ? rawName.trim() : '';
+    const account = {
+      id: `vote-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed || `Conta ${nextIndex}`,
+    };
+    store.update((cfg) => {
+      cfg.voteAccounts = [...(cfg.voteAccounts ?? []), account];
+    });
+    ctx.pushState(true);
+    return account;
+  });
+
+  handleUiIpc('midgard:renameVoteAccount', (_e, accountId: string, rawName: string) => {
+    const nextName = typeof rawName === 'string' ? rawName.trim() : '';
+    if (!accountId || !nextName) return false;
+    const store = ctx.getStore();
+    const exists = (store.get().voteAccounts ?? []).some((a) => a.id === accountId);
+    if (!exists) return false;
+    store.update((cfg) => {
+      cfg.voteAccounts = (cfg.voteAccounts ?? []).map((a) =>
+        a.id === accountId ? { ...a, name: nextName } : a,
+      );
+    });
+    ctx.pushState(true);
+    return true;
+  });
+
+  handleUiIpc('midgard:reorderVoteAccount', (_e, accountId: string, toIndex: number) => {
+    if (!accountId || typeof toIndex !== 'number' || !Number.isFinite(toIndex)) return false;
+    const store = ctx.getStore();
+    const list = store.get().voteAccounts ?? [];
+    const fromIndex = list.findIndex((a) => a.id === accountId);
+    if (fromIndex === -1) return false;
+    const clampedTo = Math.max(0, Math.min(list.length - 1, Math.trunc(toIndex)));
+    if (fromIndex === clampedTo) return true;
+    store.update((cfg) => {
+      const next = [...(cfg.voteAccounts ?? [])];
+      const [moved] = next.splice(fromIndex, 1);
+      if (moved) next.splice(clampedTo, 0, moved);
+      cfg.voteAccounts = next;
+    });
+    ctx.pushState(true);
+    return true;
+  });
+
+  handleUiIpc('midgard:removeVoteAccount', async (_e, accountId: string) => {
+    if (!accountId) return false;
+    const store = ctx.getStore();
+    const exists = (store.get().voteAccounts ?? []).some((a) => a.id === accountId);
+    if (!exists) return false;
+    store.update((cfg) => {
+      cfg.voteAccounts = (cfg.voteAccounts ?? []).filter((a) => a.id !== accountId);
+    });
+    ctx.getVoteViews()?.disposeAccount(accountId);
+    await session
+      .fromPartition(votePartitionOf(accountId))
+      .clearStorageData()
+      .catch(() => {});
+    ctx.pushState(true);
+    return true;
+  });
+
+  handleUiIpc('midgard:getVoteAuthStatus', async () => {
+    const accountIds = (ctx.getStore().get().voteAccounts ?? []).map((a) => a.id);
+    return (await ctx.getVoteViews()?.getVoteAuthStatus(accountIds)) ?? {};
+  });
 
   handleUiIpc(
     'midgard:streamHubMinimize',

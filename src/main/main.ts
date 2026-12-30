@@ -14,6 +14,7 @@ import {
 } from '../shared/types';
 import { registerIpc } from './ipc/registerIpc';
 import { partitionOf, type Slots } from './runtime/slots';
+import { VoteViewManager } from './runtime/voteViews';
 import { MetricsLogger, processMemoryMB } from './storage/metricsLogger';
 import { newId, Store } from './storage/store';
 import { initUpdater } from './updater';
@@ -60,6 +61,7 @@ let streamHubWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let store: Store;
 let slots: Slots;
+let voteViews: VoteViewManager | undefined;
 let metricsLogger: MetricsLogger | null = null;
 let lastMetricsLogAt = 0;
 let quitting = false;
@@ -114,8 +116,6 @@ async function cleanupSlotResources(id: string): Promise<void> {
   clearMemoryGuardState(id);
   slots.stop(id);
   slots.clearSlotStreamAuth(id);
-  slots.disposeSlotSession(id);
-  await slots.unloadSlotExtensions(id);
   await session
     .fromPartition(partitionOf(id))
     .clearStorageData()
@@ -199,6 +199,7 @@ function buildSnapshot(): AppSnapshot {
     ui: cfg.ui,
     settings: cfg.settings,
     connections: cfg.connections ?? [],
+    voteAccounts: cfg.voteAccounts ?? [],
     connectionAuth: slots ? slots.getConnectionAuthSnapshot(cfg.connections ?? []) : {},
     connectionStatus: slots ? slots.getConnectionStatusSnapshot(cfg.connections ?? []) : {},
     connectionPoints: slots ? slots.getConnectionPointsSnapshot() : {},
@@ -219,6 +220,7 @@ function buildHubSnapshot(streamStatus?: HubSnapshot['streamStatus']): HubSnapsh
     slots: cfg.slots.map((s) => ({ id: s.id, name: s.name })),
     streamStatus: streamStatus ?? (slots ? slots.getStreamStatus(cfg.slots) : {}),
     connections: cfg.connections ?? [],
+    voteAccounts: cfg.voteAccounts ?? [],
     connectionAuth: slots ? slots.getConnectionAuthSnapshot(cfg.connections ?? []) : {},
     connectionStatus: slots ? slots.getConnectionStatusSnapshot(cfg.connections ?? []) : {},
     connectionPoints: slots ? slots.getConnectionPointsSnapshot() : {},
@@ -640,12 +642,18 @@ if (gotLock) {
       metricsLogger?.logCrash('child-process-gone', details.type, reason, exitCode);
       addLog('crash', details.type, `Processo auxiliar encerrou (${reason})`);
     });
+    voteViews = new VoteViewManager((accountId, loggedIn) => {
+      if (isHostActive()) {
+        win!.webContents.send('midgard:voteAuthChanged', accountId, loggedIn);
+      }
+    });
     registerIpc({
       staggerStartMs: STAGGER_START_MS,
       getMainWindow: () => win,
       getConnectionsWindow: () => streamHubWin,
       getStore: () => store,
       getSlots: () => slots,
+      getVoteViews: () => voteViews,
       isQuitting: () => quitting,
       quitApp: () => {
         quitting = true;
@@ -743,6 +751,7 @@ app.on('before-quit', () => {
     streamHubWin = null;
   }
   closeTrayMenu();
+  voteViews?.destroyAll();
   slots?.stopAll();
   tray?.destroy();
 });

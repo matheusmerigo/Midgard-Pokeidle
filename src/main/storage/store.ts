@@ -309,6 +309,7 @@ function defaultConfig(): AppConfig {
       autoBonus: { ...DEFAULT_AUTO_BONUS_SETTINGS, kinds: { ...DEFAULT_AUTO_BONUS_SETTINGS.kinds } },
     },
     connections: [],
+    voteAccounts: [],
   };
 }
 
@@ -419,6 +420,22 @@ export class Store {
       : [];
     const settings = sanitizeSettingsPatch(base.settings, raw.settings);
     const connections = cleanConnections(raw.connections, slots);
+    const seenVoteIds = new Set<string>();
+    const voteAccounts = Array.isArray(raw.voteAccounts)
+      ? raw.voteAccounts.filter(isRecord).map((item, idx) => {
+          const rawId = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `vote-${idx + 1}`;
+          let id = rawId;
+          let suffix = 2;
+          while (seenVoteIds.has(id)) {
+            id = `${rawId}-${suffix++}`;
+          }
+          seenVoteIds.add(id);
+          return {
+            id,
+            name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : `Conta ${idx + 1}`,
+          };
+        })
+      : [];
     const ui = {
       ...base.ui,
       ...(raw.ui || {}),
@@ -426,6 +443,7 @@ export class Store {
         raw.ui?.activePage === 'overview' ||
         raw.ui?.activePage === 'workspace' ||
         raw.ui?.activePage === 'streams' ||
+        raw.ui?.activePage === 'vote' ||
         raw.ui?.activePage === 'extensions' ||
         raw.ui?.activePage === 'settings'
           ? raw.ui.activePage
@@ -448,7 +466,7 @@ export class Store {
         if (stream.connectionId && !connectionIds.has(stream.connectionId)) delete stream.connectionId;
       }
     }
-    return { schemaVersion, groups, slots, ui, settings, connections };
+    return { schemaVersion, groups, slots, ui, settings, connections, voteAccounts };
   }
 
   private backupExistingSync(): void {
@@ -634,6 +652,9 @@ export class Store {
         slots: hasSlots ? (obj.slots as AppConfig['slots']) : this.data.slots,
         settings: sanitizeSettingsPatch(this.data.settings, obj.settings),
         connections: hasConnections ? (obj.connections as AppConfig['connections']) : this.data.connections,
+        voteAccounts: Array.isArray(obj.voteAccounts)
+          ? (obj.voteAccounts as AppConfig['voteAccounts'])
+          : this.data.voteAccounts,
         ui: {
           ...this.data.ui,
           windowBounds: currentBounds,

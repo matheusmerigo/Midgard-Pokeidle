@@ -16,6 +16,7 @@ import type {
 } from '../../shared/types';
 import { ConnectionAuthButtons } from '../components/ConnectionAuthButtons';
 import { GoogleIcon } from '../components/GoogleIcon';
+import { WebViewToolbar } from '../components/WebViewToolbar';
 import { ConfirmModal, type ConfirmRequest } from '../modals/ConfirmModal';
 
 const statusLabels: Record<StreamItemStatus['state'], string> = {
@@ -562,30 +563,6 @@ export function ConnectionsPage({
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   <button
                                     type="button"
-                                    aria-label={connection.enabled ? `Pausar ${label}` : `Ativar ${label}`}
-                                    title={
-                                      connection.enabled
-                                        ? 'Pausar live em 2º plano'
-                                        : 'Ativar live em 2º plano'
-                                    }
-                                    onClick={() =>
-                                      void hubBridge.updateStreamConnection(connection.id, {
-                                        enabled: !connection.enabled,
-                                      })
-                                    }
-                                    className="mg-btn-icon shrink-0"
-                                  >
-                                    <Icon
-                                      icon={
-                                        connection.enabled
-                                          ? 'solar:pause-bold-duotone'
-                                          : 'solar:play-bold-duotone'
-                                      }
-                                      className={`w-[18px] h-[18px] ${connection.enabled ? 'text-amber-400' : 'text-emerald-400'}`}
-                                    />
-                                  </button>
-                                  <button
-                                    type="button"
                                     aria-label={`Editar ${label}`}
                                     title="Editar nome"
                                     onMouseDown={(e) => {
@@ -752,120 +729,139 @@ export function ConnectionsPage({
         <section className="flex-1 min-w-0 rounded-xl bg-[#121212] border border-white/[0.08] flex flex-col overflow-hidden">
           {selection ? (
             <>
-              <div className="h-9 px-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
+              {(() => {
+                const connected =
+                  selection.kind === 'login'
+                    ? selection.connectionId
+                      ? loginConnectionAuthenticated
+                      : selection.platform === 'google'
+                        ? googleLoggedIn
+                        : selection.platform === 'twitch'
+                          ? twitchLoggedIn
+                          : kickLoggedIn
+                    : selection.kind === 'connection'
+                      ? Boolean(snapshot?.connectionAuth[selection.connectionId]?.loggedIn)
+                      : activeStreamItem?.platform === 'twitch'
+                        ? twitchLoggedIn
+                        : kickLoggedIn;
+                return (
+                  <WebViewToolbar
+                    title={
+                      selection.kind === 'login'
+                        ? `${loginDetails[selection.platform].label} · ${activeConnection?.name ?? activeSlot?.name ?? 'Login'}`
+                        : `${activeStreamItem?.channel || 'Live'} · ${activeConnection?.name ?? activeSlot?.name ?? 'Conta'}`
+                    }
+                    icon={
+                      selection.kind === 'login' && selection.platform === 'google' ? (
+                        <GoogleIcon colored className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Icon
+                          icon={
+                            selection.kind === 'login'
+                              ? loginDetails[selection.platform].icon
+                              : loginDetails[activeStreamItem?.platform ?? 'twitch'].icon
+                          }
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            selection.kind === 'login'
+                              ? loginDetails[selection.platform].color
+                              : loginDetails[activeStreamItem?.platform ?? 'twitch'].color
+                          }`}
+                        />
+                      )
+                    }
+                    connected={connected}
+                    connectedTitle="Conta conectada"
+                    disconnectedTitle="Conta não conectada"
+                    onBack={() =>
                       void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'back')
                     }
-                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
-                  >
-                    <Icon icon="solar:alt-arrow-left-bold-duotone" className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
+                    onReload={() =>
                       void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'reload')
                     }
-                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
-                  >
-                    <Icon icon="solar:restart-bold-duotone" className="w-3.5 h-3.5 text-sky-400" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
+                    onHome={() =>
                       void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'home')
                     }
-                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
-                  >
-                    <Icon icon="solar:home-2-bold-duotone" className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex-1 min-w-0 h-6 rounded bg-[#070707] border border-white/[0.08] px-2.5 flex items-center gap-2 text-xs">
-                  {selection.kind === 'login' && selection.platform === 'google' ? (
-                    <GoogleIcon colored className="w-3.5 h-3.5 shrink-0" />
-                  ) : (
-                    <Icon
-                      icon={
-                        selection.kind === 'login'
-                          ? loginDetails[selection.platform].icon
-                          : loginDetails[activeStreamItem?.platform ?? 'twitch'].icon
-                      }
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        selection.kind === 'login'
-                          ? loginDetails[selection.platform].color
-                          : loginDetails[activeStreamItem?.platform ?? 'twitch'].color
-                      }`}
-                    />
-                  )}
-                  <span className="text-white/80 font-medium truncate">
-                    {selection.kind === 'login'
-                      ? `${loginDetails[selection.platform].label} · ${activeConnection?.name ?? activeSlot?.name ?? 'Login'}`
-                      : `${activeStreamItem?.channel || 'Live'} · ${activeConnection?.name ?? activeSlot?.name ?? 'Conta'}`}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {selection.kind !== 'login' && (
-                    <span className="text-[11px] text-white/40 hidden sm:inline">
-                      {activeStreamItem && statusLabels[activeStreamItem.state]}
-                      {activeStreamItem?.videoHeight ? ` · ${activeStreamItem.videoHeight}p` : ''}
-                      {activeStreamItem?.hasView &&
-                        (activeStreamItem.audioMuted !== false ? ' · Silenciada' : ' · Áudio ativo')}
-                    </span>
-                  )}
-                  {selection.kind !== 'login' && activeStreamItem?.hasView && (
-                    <button
-                      type="button"
-                      title={
-                        activeStreamItem.audioMuted !== false ? 'Ativar áudio da live' : 'Silenciar live'
-                      }
-                      aria-label={
-                        activeStreamItem.audioMuted !== false ? 'Ativar áudio da live' : 'Silenciar live'
-                      }
-                      onClick={() =>
-                        void hubBridge.controlStreamHubView(effectiveSlotId ?? '', selection, 'toggle-audio')
-                      }
-                      className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
-                    >
-                      <Icon
-                        icon={
-                          activeStreamItem.audioMuted !== false
-                            ? 'solar:volume-cross-bold-duotone'
-                            : 'solar:volume-loud-bold-duotone'
+                    onConnectionClick={() => {
+                      if (!connected && selection.kind !== 'login') {
+                        const platform =
+                          selection.kind === 'connection'
+                            ? activeConnection?.platform
+                            : activeStreamItem?.platform;
+                        if (platform) {
+                          setSelection({
+                            kind: 'login',
+                            platform,
+                            connectionId:
+                              selection.kind === 'connection' ? selection.connectionId : undefined,
+                          });
                         }
-                        className={`w-3.5 h-3.5 ${
-                          activeStreamItem.audioMuted !== false ? 'text-white/45' : 'text-emerald-400'
-                        }`}
-                      />
-                    </button>
-                  )}
-                  {selection.kind === 'connection' && (
-                    <button
-                      type="button"
-                      title="Configurar canais desta conta"
-                      onClick={() => {
-                        setConfigConnectionId(selection.connectionId);
-                        setSelection(null);
-                      }}
-                      className="h-6 px-2 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-[11px] text-white/75 hover:text-white flex items-center gap-1 cursor-pointer"
-                    >
-                      <Icon icon="solar:settings-bold-duotone" className="w-3 h-3 text-sky-400" />
-                      <span>Canais</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setSelection(null)}
-                    className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
-                  >
-                    <Icon icon="solar:close-bold-duotone" className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div ref={stageRef} className="flex-1 min-h-0 bg-[#070707]" />
+                      }
+                    }}
+                    onClose={() => setSelection(null)}
+                    extraRight={
+                      <>
+                        {selection.kind !== 'login' && (
+                          <span className="text-[11px] text-white/40 hidden sm:inline">
+                            {activeStreamItem && statusLabels[activeStreamItem.state]}
+                            {activeStreamItem?.videoHeight ? ` · ${activeStreamItem.videoHeight}p` : ''}
+                            {activeStreamItem?.hasView &&
+                              (activeStreamItem.audioMuted !== false ? ' · Silenciada' : ' · Áudio ativo')}
+                          </span>
+                        )}
+                        {selection.kind !== 'login' && activeStreamItem?.hasView && (
+                          <button
+                            type="button"
+                            title={
+                              activeStreamItem.audioMuted !== false
+                                ? 'Ativar áudio da live'
+                                : 'Silenciar live'
+                            }
+                            aria-label={
+                              activeStreamItem.audioMuted !== false
+                                ? 'Ativar áudio da live'
+                                : 'Silenciar live'
+                            }
+                            onClick={() =>
+                              void hubBridge.controlStreamHubView(
+                                effectiveSlotId ?? '',
+                                selection,
+                                'toggle-audio',
+                              )
+                            }
+                            className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                          >
+                            <Icon
+                              icon={
+                                activeStreamItem.audioMuted !== false
+                                  ? 'solar:volume-cross-bold-duotone'
+                                  : 'solar:volume-loud-bold-duotone'
+                              }
+                              className={`w-3.5 h-3.5 ${
+                                activeStreamItem.audioMuted !== false ? 'text-white/45' : 'text-emerald-400'
+                              }`}
+                            />
+                          </button>
+                        )}
+                        {selection.kind === 'connection' && (
+                          <button
+                            type="button"
+                            title="Configurar canais desta conta"
+                            onClick={() => {
+                              setConfigConnectionId(selection.connectionId);
+                              setSelection(null);
+                            }}
+                            className="h-6 px-2 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-[11px] text-white/75 hover:text-white flex items-center gap-1 cursor-pointer"
+                          >
+                            <Icon icon="solar:settings-bold-duotone" className="w-3 h-3 text-sky-400" />
+                            <span>Canais</span>
+                          </button>
+                        )}
+                      </>
+                    }
+                  />
+                );
+              })()}
+              <div ref={stageRef} className="flex-1 min-h-0 bg-[#121212]" />
             </>
           ) : configConnection ? (
             (() => {

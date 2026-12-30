@@ -18,6 +18,8 @@ import type {
   StreamPlatform,
   UpdateStatus,
   ViewMode,
+  VoteAccount,
+  VoteControlAction,
 } from '../shared/types';
 
 export interface MidgardApi {
@@ -99,6 +101,18 @@ export interface MidgardApi {
     selection: StreamHubSelection,
     action: StreamHubControlAction,
   ) => Promise<void>;
+  setVoteView: (
+    accountId: string | null,
+    url: string | null,
+    rect: { x: number; y: number; width: number; height: number } | null,
+  ) => Promise<void>;
+  controlVoteView: (accountId: string, action: VoteControlAction, url?: string) => Promise<void>;
+  addVoteAccount: (name?: string) => Promise<VoteAccount>;
+  renameVoteAccount: (accountId: string, name: string) => Promise<boolean>;
+  reorderVoteAccount: (accountId: string, toIndex: number) => Promise<boolean>;
+  removeVoteAccount: (accountId: string) => Promise<boolean>;
+  getVoteAuthStatus: () => Promise<Record<string, boolean>>;
+  onVoteAuthChanged: (callback: (accountId: string, loggedIn: boolean) => void) => () => void;
   addSlotStream: (
     slotId: string,
     platform: StreamPlatform,
@@ -196,6 +210,21 @@ const api: MidgardApi = {
     ipcRenderer.invoke('midgard:setStreamHubView', slotId, selection, rect),
   controlStreamHubView: (slotId, selection, action) =>
     ipcRenderer.invoke('midgard:controlStreamHubView', slotId, selection, action),
+  setVoteView: (accountId, url, rect) => ipcRenderer.invoke('midgard:setVoteView', accountId, url, rect),
+  controlVoteView: (accountId, action, url) =>
+    ipcRenderer.invoke('midgard:controlVoteView', accountId, action, url),
+  addVoteAccount: (name) => ipcRenderer.invoke('midgard:addVoteAccount', name),
+  renameVoteAccount: (accountId, name) => ipcRenderer.invoke('midgard:renameVoteAccount', accountId, name),
+  reorderVoteAccount: (accountId, toIndex) =>
+    ipcRenderer.invoke('midgard:reorderVoteAccount', accountId, toIndex),
+  removeVoteAccount: (accountId) => ipcRenderer.invoke('midgard:removeVoteAccount', accountId),
+  getVoteAuthStatus: () => ipcRenderer.invoke('midgard:getVoteAuthStatus'),
+  onVoteAuthChanged: (callback) => {
+    const handler = (_e: Electron.IpcRendererEvent, accountId: string, loggedIn: boolean) =>
+      callback(accountId, loggedIn);
+    ipcRenderer.on('midgard:voteAuthChanged', handler);
+    return () => ipcRenderer.removeListener('midgard:voteAuthChanged', handler);
+  },
   addSlotStream: (slotId, platform, rawUrlOrChannel, connectionId) =>
     ipcRenderer.invoke('midgard:addSlotStream', slotId, platform, rawUrlOrChannel, connectionId),
   toggleSlotStream: (slotId, streamId, enabled) =>

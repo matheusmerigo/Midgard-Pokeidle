@@ -1742,7 +1742,7 @@ export class StreamManager {
       },
     });
     view.setBackgroundColor(VIEW_BACKGROUND);
-    view.setBorderRadius(5);
+    view.setBorderRadius(11);
     const wc = view.webContents;
     wc.setBackgroundThrottling(flags.backgroundThrottling);
     wc.setAudioMuted(!this.unmutedStreams.has(key));
@@ -2366,7 +2366,7 @@ export class StreamManager {
       },
     });
     view.setBackgroundColor(VIEW_BACKGROUND);
-    view.setBorderRadius(5);
+    view.setBorderRadius(11);
     const url = this.loginHome(platform);
 
     if (platform === 'google') {

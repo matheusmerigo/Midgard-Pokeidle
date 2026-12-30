@@ -283,9 +283,8 @@ export function WorkspacePage({
   return (
     <div ref={stageRef} className="h-full w-full flex flex-col overflow-hidden">
       {groupSlots.length === 0 ? (
-        <div className="h-full rounded-xl border border-dashed border-white/[0.09] flex flex-col items-center justify-center text-center gap-3 p-6">
-          <p className="text-sm text-white/60">Nenhuma janela configurada.</p>
-          <button type="button" onClick={onAddAccount} className="mg-btn-icon">
+        <div className="h-full rounded-xl border border-dashed border-white/[0.09] flex items-center justify-center p-6">
+          <button type="button" onClick={onAddAccount} className="mg-btn-icon" aria-label="Adicionar conta">
             <Icon icon="solar:user-plus-bold-duotone" className="w-[18px] h-[18px] text-emerald-400" />
           </button>
         </div>
