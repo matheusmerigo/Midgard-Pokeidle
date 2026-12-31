@@ -1,5 +1,20 @@
 @import "tailwindcss";
 
+@layer base {
+  button:not(:disabled) {
+    transition:
+      color 140ms ease-out,
+      background-color 140ms ease-out,
+      border-color 140ms ease-out,
+      opacity 140ms ease-out,
+      transform 90ms ease-out;
+  }
+
+  button:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+}
+
 .mg-poke-plate {
   --selo: #b9aeb3;
   --selo-luz: #ded6da;

@@ -41,7 +41,7 @@ export function GridLayoutModal({ viewMode, value, onSelectGrid, onClose }: Grid
                   onSelectGrid(preset.value);
                   onClose();
                 }}
-                className={`h-14 rounded-lg border p-2 flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+                className={`h-14 rounded-lg border p-2 flex items-center justify-center transition-all duration-150 ease-out cursor-pointer active:scale-[0.96] ${
                   active
                     ? 'bg-[#1A1A1A] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
                     : 'bg-[#1A1A1A] border-white/[0.08] hover:border-white/[0.15]'

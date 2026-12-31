@@ -332,7 +332,7 @@ export function ConnectionsPage({
             <button
               type="button"
               onClick={() => void window.midgardHub.streamHubMinimize()}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-all duration-150 ease-out cursor-pointer active:scale-[0.96]"
             >
               <Icon icon="solar:minus-bold-duotone" className="w-4 h-4" />
             </button>
@@ -340,7 +340,7 @@ export function ConnectionsPage({
             <button
               type="button"
               onClick={() => void window.midgardHub.streamHubMaximize()}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.06] transition-all duration-150 ease-out cursor-pointer active:scale-[0.96]"
             >
               <Icon
                 icon={maximized ? 'solar:minimize-bold-duotone' : 'solar:full-screen-bold-duotone'}
@@ -351,7 +351,7 @@ export function ConnectionsPage({
             <button
               type="button"
               onClick={() => void window.midgardHub.streamHubClose()}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-rose-400 hover:bg-white/[0.06] transition-colors cursor-pointer active:scale-95"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-white/60 hover:text-rose-400 hover:bg-white/[0.06] transition-all duration-150 ease-out cursor-pointer active:scale-[0.96]"
             >
               <Icon icon="solar:close-bold-duotone" className="w-4 h-4" />
             </button>
@@ -834,7 +834,7 @@ export function ConnectionsPage({
                                 'toggle-audio',
                               )
                             }
-                            className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95"
+                            className="h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] text-white/75 hover:text-white flex items-center justify-center transition-all duration-150 ease-out cursor-pointer active:scale-[0.96]"
                           >
                             <Icon
                               icon={
@@ -1308,7 +1308,7 @@ export function ConnectionsPage({
                       setSelection(null);
                       setAccountPickerOpen(false);
                     }}
-                    className={`h-12 rounded-lg border px-3 flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-95 ${
+                    className={`h-12 rounded-lg border px-3 flex items-center justify-between gap-2 transition-all duration-150 ease-out cursor-pointer active:scale-[0.96] ${
                       active
                         ? 'bg-[#1A1A1A] border-white/[0.11] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] text-white'
                         : 'bg-[#1A1A1A] border-white/[0.08] text-white/70 hover:border-white/[0.15] hover:text-white'

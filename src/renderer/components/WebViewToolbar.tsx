@@ -16,7 +16,7 @@ interface WebViewToolbarProps {
 }
 
 const TOOL_BTN_CLASS =
-  'h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95';
+  'h-6 w-6 rounded bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] flex items-center justify-center transition-all duration-150 ease-out cursor-pointer active:scale-[0.96]';
 
 export function WebViewToolbar({
   title,

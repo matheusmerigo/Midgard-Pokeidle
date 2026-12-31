@@ -54,7 +54,7 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate }: Sideba
                 type="button"
                 title={item.label}
                 onClick={() => onNavigate(item.id)}
-                className={`relative w-10 h-10 rounded-lg flex items-center justify-center transition-all duration-200 ease-out active:scale-95 cursor-pointer ${
+                className={`relative w-10 h-10 rounded-lg flex items-center justify-center transition-all duration-200 ease-out active:scale-[0.96] cursor-pointer ${
                   active
                     ? 'bg-[#1A1A1A] bg-gradient-to-r from-white/[0.02] via-white/[0.008] to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] text-white'
                     : 'text-white/55 hover:text-white hover:bg-white/[0.04]'
@@ -79,7 +79,7 @@ export function Sidebar({ snapshot, activePage, activeSlot, onNavigate }: Sideba
           aria-label={refEco === 'eco' ? 'Desativar modo Eco' : 'Ativar modo Eco'}
           onClick={handleCycleEco}
           disabled={!hasTargets}
-          className={`w-10 h-10 rounded-lg disabled:opacity-35 disabled:cursor-default flex items-center justify-center hover:bg-white/[0.04] transition-colors cursor-pointer active:scale-95 ${
+          className={`w-10 h-10 rounded-lg disabled:opacity-35 disabled:cursor-default flex items-center justify-center hover:bg-white/[0.04] transition-all duration-150 ease-out cursor-pointer active:scale-[0.96] ${
             refEco === 'eco' ? 'text-emerald-400' : 'text-white/55 hover:text-white'
           }`}
         >
