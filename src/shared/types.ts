@@ -40,6 +40,7 @@ export interface StreamConnection {
   enabled: boolean;
   watchMode?: ConnectionWatchMode;
   channels?: string[];
+  activeChannels?: string[];
 }
 
 export interface OfficialStreamChannel {
@@ -217,6 +218,8 @@ export interface StreamItemStatus {
   enabled: boolean;
   state: StreamState;
   videoHeight?: number;
+  live?: boolean;
+  viewers?: number;
   hasView?: boolean;
   audioMuted?: boolean;
   connectionId?: string;
@@ -237,7 +240,7 @@ export interface SlotStreamStatus {
 export type LoginPlatform = StreamPlatform | 'google';
 
 export type StreamHubSelection =
-  | { kind: 'connection'; connectionId: string }
+  | { kind: 'connection'; connectionId: string; channel?: string }
   | { kind: 'stream'; streamId: string }
   | { kind: 'login'; platform: LoginPlatform; connectionId?: string };
 
@@ -253,6 +256,7 @@ export interface AppSnapshot {
   voteAccounts: VoteAccount[];
   connectionAuth: Record<string, ConnectionAuthStatus>;
   connectionStatus?: Record<string, StreamItemStatus>;
+  connectionChannelStatus?: Record<string, Record<string, StreamItemStatus>>;
   connectionPoints?: Record<string, ConnectionPointsStatus>;
   gameBonus?: GameBonusStatus;
   officialStreams?: { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] };
@@ -303,6 +307,7 @@ export interface HubSnapshot {
   voteAccounts: VoteAccount[];
   connectionAuth: Record<string, ConnectionAuthStatus>;
   connectionStatus?: Record<string, StreamItemStatus>;
+  connectionChannelStatus?: Record<string, Record<string, StreamItemStatus>>;
   connectionPoints?: Record<string, ConnectionPointsStatus>;
   gameBonus?: GameBonusStatus;
   officialStreams?: { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] };

@@ -199,7 +199,7 @@ async function withAuthDeadline<T>(promise: Promise<T>, ms: number): Promise<T |
   }
 }
 
-type KickChannel = { status: ChannelLiveState; avatar: string | null };
+type KickChannel = { status: ChannelLiveState; avatar: string | null; viewers?: number };
 
 // Only canonical channel pages can share a player. Never merge login, video or clip routes.
 function channelKey(platform: StreamPlatform, url: string): string | null {
@@ -253,6 +253,7 @@ export class StreamManager {
     { status: ChannelLiveState; checkedAt: number; failures: number; nextCheckAt: number }
   >();
   private readonly directLiveInflight = new Map<string, Promise<ChannelLiveState>>();
+  private readonly directViewerCache = new Map<string, number>();
   private readonly unmutedStreams = new Set<string>();
   private officialStreams: { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] } = {
     twitch: [],
@@ -586,12 +587,47 @@ export class StreamManager {
     this.cookieRefreshTimers.delete(partition);
   }
 
+  private connectionPlayerTargets(connection: StreamConnection): Array<{ key: string; fixedUrl?: string }> {
+    const watchMode = connection.watchMode ?? 'global';
+    const active = connection.activeChannels ?? [];
+    if (watchMode === 'fixed' && active.length > 0) {
+      return active.map((ch) => ({ key: `conn:${connection.id}::${ch}`, fixedUrl: ch }));
+    }
+    return [{ key: `conn:${connection.id}` }];
+  }
+
+  private resolveConnectionHubKey(connectionId: string, channel?: string): string {
+    if (channel) {
+      const normalized = channel.trim();
+      for (const entry of this.views.values()) {
+        if (entry.key === `conn:${connectionId}::${normalized}` || entry.targetUrl === normalized) {
+          if (entry.key.startsWith(`conn:${connectionId}`)) return entry.key;
+        }
+      }
+    }
+    const baseKey = `conn:${connectionId}`;
+    if (this.views.has(baseKey)) return baseKey;
+    for (const key of this.views.keys()) {
+      if (key.startsWith(`${baseKey}::`)) return key;
+    }
+    return baseKey;
+  }
+
   removeConnection(connectionId: string): string {
     const partition = this.connectionPartition('', undefined, connectionId);
-    const playerKey = `conn:${connectionId}`;
-    this.close(playerKey);
+    const prefix = `conn:${connectionId}`;
+    for (const key of [...this.views.keys()]) {
+      if (key === prefix || key.startsWith(`${prefix}::`)) {
+        this.close(key);
+        this.unmutedStreams.delete(key);
+      }
+    }
+    for (const key of [...this.pendingStartTimers.keys(), ...this.startQueue.keys()]) {
+      if (key === prefix || key.startsWith(`${prefix}::`)) {
+        this.clearPendingStart(key);
+      }
+    }
     this.resetCrashState('conn', connectionId);
-    this.unmutedStreams.delete(playerKey);
     this.connectionPoints.delete(connectionId);
     for (const key of this.rewardsCache.keys()) {
       if (key.startsWith(`${connectionId}:`)) this.rewardsCache.delete(key);
@@ -651,11 +687,19 @@ export class StreamManager {
           signal: AbortSignal.timeout(5000),
         });
         if (!res.ok) return { status: res.status === 404 ? 'offline' : 'unknown', avatar: null };
-        const data = (await res.json()) as { livestream?: unknown; user?: { profile_pic?: string } };
+        const data = (await res.json()) as {
+          livestream?: { viewer_count?: number } | null;
+          user?: { profile_pic?: string };
+        };
         const url = data?.user?.profile_pic;
+        const viewers =
+          data?.livestream && typeof data.livestream.viewer_count === 'number'
+            ? data.livestream.viewer_count
+            : undefined;
         return {
           status: data?.livestream ? 'live' : 'offline',
           avatar: typeof url === 'string' && url.startsWith('https://') ? url : null,
+          viewers,
         };
       } catch {
         return { status: 'unknown', avatar: null };
@@ -842,83 +886,151 @@ export class StreamManager {
     return out;
   }
 
+  private buildConnectionItemStatus(
+    connection: StreamConnection,
+    key: string,
+    configuredUrl: string,
+    settings: Settings,
+  ): StreamItemStatus {
+    const entry = this.views.get(key);
+    const alive = Boolean(entry && !entry.view.webContents.isDestroyed());
+    const watchMode = connection.watchMode ?? 'global';
+    const activeUrl = entry?.targetUrl || configuredUrl || undefined;
+    const channel = this.extractChannelLabel(connection.platform, activeUrl);
+    const avatarUrl =
+      this.connectionsVisible && connection.enabled
+        ? this.ensureAvatar(connection.platform, channel)
+        : undefined;
+    const common: Omit<StreamItemStatus, 'state'> = {
+      id: connection.id,
+      platform: connection.platform,
+      url: configuredUrl,
+      activeUrl,
+      channel,
+      avatarUrl,
+      enabled: connection.enabled,
+      connectionId: connection.id,
+    };
+    if (!connection.enabled) {
+      return { ...common, state: 'off' };
+    }
+    if (alive && entry) {
+      return {
+        ...common,
+        hasView: true,
+        audioMuted: !this.unmutedStreams.has(entry.key),
+        videoHeight: entry.videoHeight,
+        state: entry.failed ? 'no-channel' : entry.loading ? 'loading' : (entry.playback ?? 'buffering'),
+      };
+    }
+    if (this.crashPaused.has(key)) {
+      return { ...common, state: 'crash-paused' };
+    }
+    if (watchMode === 'fixed') {
+      if (!configuredUrl) {
+        return { ...common, state: 'no-channel' };
+      }
+      const directSlug = channelKey(connection.platform, configuredUrl);
+      const directState =
+        directSlug && this.getFlags().liveOnly
+          ? this.directLiveCache.get(`${connection.platform}:${directSlug}`)?.status
+          : undefined;
+      return { ...common, state: directState === 'offline' ? 'no-channel' : 'loading' };
+    }
+    const officialList = this.officialStreams[connection.platform];
+    if (watchMode === 'global' && officialList.length > 0) {
+      const hasLiveOfficial = officialList.some((c) => c.live && c.pointsActive);
+      return { ...common, state: hasLiveOfficial ? 'loading' : 'no-channel' };
+    }
+    const list =
+      watchMode === 'list'
+        ? (connection.channels ?? [])
+        : connection.platform === 'twitch'
+          ? settings.twitchChannels
+          : settings.kickChannels;
+    const cached = this.liveChannelCache.get(this.channelListCacheKey(connection.platform, list));
+    const hasLiveCandidate = list.length > 0 && cached?.status !== 'offline';
+    return { ...common, state: hasLiveCandidate ? 'loading' : 'no-channel' };
+  }
+
+  getConnectionChannelStatusSnapshot(
+    connections: StreamConnection[],
+  ): Record<string, Record<string, StreamItemStatus>> {
+    const settings = this.opts.getSettings();
+    const out: Record<string, Record<string, StreamItemStatus>> = {};
+    for (const connection of connections) {
+      const watchMode = connection.watchMode ?? 'global';
+      const saved = connection.channels ?? [];
+      const active = watchMode === 'fixed' ? (connection.activeChannels ?? []) : [];
+      const allChannels = [...new Set([...active, ...saved])];
+      if (allChannels.length === 0) continue;
+      const officialList = this.officialStreams[connection.platform];
+      const map: Record<string, StreamItemStatus> = {};
+      for (const ch of allChannels) {
+        const slug = channelKey(connection.platform, ch);
+        if (this.connectionsVisible && slug) {
+          void this.probeDirectChannelLive(connection.platform, ch);
+        }
+        const cacheKey = slug ? `${connection.platform}:${slug}` : '';
+        const cachedDirect = cacheKey ? this.directLiveCache.get(cacheKey)?.status : undefined;
+        const officialMatch = slug ? officialList.find((o) => o.slug.toLowerCase() === slug) : undefined;
+        const live =
+          officialMatch?.live ??
+          (cachedDirect === 'live' ? true : cachedDirect === 'offline' ? false : undefined);
+        const viewers =
+          (cacheKey ? this.directViewerCache.get(cacheKey) : undefined) ?? officialMatch?.viewers;
+        const isActive =
+          connection.enabled &&
+          watchMode === 'fixed' &&
+          (active.length > 0 ? active.includes(ch) : saved[0] === ch);
+        if (isActive) {
+          const key = active.length > 0 ? `conn:${connection.id}::${ch}` : `conn:${connection.id}`;
+          const status = this.buildConnectionItemStatus(connection, key, ch, settings);
+          map[ch] = {
+            ...status,
+            live: status.state === 'watching' ? true : live,
+            viewers,
+          };
+        } else {
+          map[ch] = {
+            id: connection.id,
+            platform: connection.platform,
+            url: ch,
+            channel: this.extractChannelLabel(connection.platform, ch),
+            enabled: false,
+            state: 'off',
+            connectionId: connection.id,
+            live,
+            viewers,
+          };
+        }
+      }
+      out[connection.id] = map;
+    }
+    return out;
+  }
+
   getConnectionStatusSnapshot(connections: StreamConnection[]): Record<string, StreamItemStatus> {
     const settings = this.opts.getSettings();
     const out: Record<string, StreamItemStatus> = {};
     for (const connection of connections) {
-      const key = `conn:${connection.id}`;
-      const entry = this.views.get(key);
-      const alive = Boolean(entry && !entry.view.webContents.isDestroyed());
       const watchMode = connection.watchMode ?? 'global';
+      const active = watchMode === 'fixed' ? (connection.activeChannels ?? []) : [];
+      if (active.length > 0) {
+        const statuses = active.map((ch) =>
+          this.buildConnectionItemStatus(connection, `conn:${connection.id}::${ch}`, ch, settings),
+        );
+        const preferred =
+          statuses.find((s) => s.state === 'watching') ??
+          statuses.find((s) => s.state === 'loading' || s.state === 'buffering') ??
+          statuses[0];
+        if (preferred) out[connection.id] = preferred;
+        continue;
+      }
+      const key = `conn:${connection.id}`;
       const configuredUrl =
-        watchMode === 'fixed'
-          ? (connection.channels?.[0] ?? '')
-          : watchMode === 'list'
-            ? (connection.channels?.[0] ?? '')
-            : '';
-      const activeUrl = entry?.targetUrl || configuredUrl || undefined;
-      const channel = this.extractChannelLabel(connection.platform, activeUrl);
-      const avatarUrl =
-        this.connectionsVisible && connection.enabled
-          ? this.ensureAvatar(connection.platform, channel)
-          : undefined;
-      const common: Omit<StreamItemStatus, 'state'> = {
-        id: connection.id,
-        platform: connection.platform,
-        url: configuredUrl,
-        activeUrl,
-        channel,
-        avatarUrl,
-        enabled: connection.enabled,
-        connectionId: connection.id,
-      };
-      if (!connection.enabled) {
-        out[connection.id] = { ...common, state: 'off' };
-        continue;
-      }
-      if (alive && entry) {
-        out[connection.id] = {
-          ...common,
-          hasView: true,
-          audioMuted: !this.unmutedStreams.has(entry.key),
-          videoHeight: entry.videoHeight,
-          state: entry.failed ? 'no-channel' : entry.loading ? 'loading' : (entry.playback ?? 'buffering'),
-        };
-        continue;
-      }
-      if (this.crashPaused.has(key)) {
-        out[connection.id] = { ...common, state: 'crash-paused' };
-        continue;
-      }
-      if (watchMode === 'fixed') {
-        const directUrl = connection.channels?.[0];
-        if (!directUrl) {
-          out[connection.id] = { ...common, state: 'no-channel' };
-          continue;
-        }
-        const directSlug = channelKey(connection.platform, directUrl);
-        const directState =
-          directSlug && this.getFlags().liveOnly
-            ? this.directLiveCache.get(`${connection.platform}:${directSlug}`)?.status
-            : undefined;
-        out[connection.id] = { ...common, state: directState === 'offline' ? 'no-channel' : 'loading' };
-        continue;
-      }
-      const officialList = this.officialStreams[connection.platform];
-      if (watchMode === 'global' && officialList.length > 0) {
-        const hasLiveOfficial = officialList.some((c) => c.live && c.pointsActive);
-        out[connection.id] = { ...common, state: hasLiveOfficial ? 'loading' : 'no-channel' };
-        continue;
-      }
-      const list =
-        watchMode === 'list'
-          ? (connection.channels ?? [])
-          : connection.platform === 'twitch'
-            ? settings.twitchChannels
-            : settings.kickChannels;
-      const cached = this.liveChannelCache.get(this.channelListCacheKey(connection.platform, list));
-      const hasLiveCandidate = list.length > 0 && cached?.status !== 'offline';
-      out[connection.id] = { ...common, state: hasLiveCandidate ? 'loading' : 'no-channel' };
+        watchMode === 'fixed' || watchMode === 'list' ? (connection.channels?.[0] ?? '') : '';
+      out[connection.id] = this.buildConnectionItemStatus(connection, key, configuredUrl, settings);
     }
     return out;
   }
@@ -1154,8 +1266,14 @@ export class StreamManager {
       }
       const slug = url.replace(/^https?:\/\/(www\.)?kick\.com\//i, '').split(/[/?#]/)[0];
       if (!slug) return 'offline';
-      const { status, avatar } = await this.fetchKickChannel(slug.toLowerCase());
-      if (avatar) this.setAvatarCache(`kick:${slug.toLowerCase()}`, avatar);
+      const lowerSlug = slug.toLowerCase();
+      const { status, avatar, viewers } = await this.fetchKickChannel(lowerSlug);
+      if (avatar) this.setAvatarCache(`kick:${lowerSlug}`, avatar);
+      if (status === 'live' && typeof viewers === 'number') {
+        this.directViewerCache.set(`kick:${lowerSlug}`, viewers);
+      } else if (status === 'offline') {
+        this.directViewerCache.delete(`kick:${lowerSlug}`);
+      }
       return status;
     } catch {
       return 'unknown';
@@ -2016,6 +2134,7 @@ export class StreamManager {
     this.liveChannelCache.clear();
     this.directLiveInflight.clear();
     this.directLiveCache.clear();
+    this.directViewerCache.clear();
     this.unmutedStreams.clear();
     this.viewByWcId.clear();
     this.syncSeq.clear();
@@ -2156,11 +2275,14 @@ export class StreamManager {
     this.drainStarts();
   }
 
-  private async syncOneConnection(connection: StreamConnection): Promise<void> {
+  private async syncOneConnection(
+    connection: StreamConnection,
+    key = `conn:${connection.id}`,
+    fixedUrlOverride?: string,
+  ): Promise<void> {
     const targetKey = (item: StreamConnection) =>
-      JSON.stringify([item.platform, item.watchMode ?? 'global', item.channels]);
+      JSON.stringify([item.platform, item.watchMode ?? 'global', item.channels, item.activeChannels ?? []]);
     const requestedTarget = targetKey(connection);
-    const key = `conn:${connection.id}`;
     const seq = ++this.syncCounter;
     this.syncSeq.set(key, seq);
 
@@ -2170,7 +2292,11 @@ export class StreamManager {
     }
 
     const existingBefore = this.views.get(key);
-    const url = await this.resolveConnectionUrl(connection, existingBefore?.targetUrl);
+    const effectiveConnection =
+      fixedUrlOverride !== undefined
+        ? { ...connection, watchMode: 'fixed' as const, channels: [fixedUrlOverride] }
+        : connection;
+    const url = await this.resolveConnectionUrl(effectiveConnection, existingBefore?.targetUrl);
     if (this.syncSeq.get(key) !== seq) return;
     if (this.opts.hostWin.isDestroyed() || !url) {
       this.close(key);
@@ -2182,7 +2308,9 @@ export class StreamManager {
       this.close(key);
       return;
     }
-    if (targetKey(latest) !== requestedTarget) return this.syncOneConnection(latest);
+    if (targetKey(latest) !== requestedTarget) {
+      return this.syncOneConnection(latest, key, fixedUrlOverride);
+    }
 
     const existing = this.views.get(key);
     if (existing && !existing.view.webContents.isDestroyed()) {
@@ -2218,7 +2346,7 @@ export class StreamManager {
         return;
       }
       if (targetKey(current) !== requestedTarget) {
-        void this.syncOneConnection(current);
+        void this.syncOneConnection(current, key, fixedUrlOverride);
         return;
       }
       this.nextStartAt = Date.now() + STREAM_STAGGER_MS;
@@ -2235,7 +2363,12 @@ export class StreamManager {
 
   syncConnections(): void {
     const connections = this.opts.getConnections?.() ?? [];
-    const desiredKeys = new Set(connections.map((c) => `conn:${c.id}`));
+    const desiredKeys = new Set<string>();
+    for (const connection of connections) {
+      for (const target of this.connectionPlayerTargets(connection)) {
+        desiredKeys.add(target.key);
+      }
+    }
     for (const key of [...this.unmutedStreams]) {
       if (key.startsWith('conn:') && !desiredKeys.has(key)) this.unmutedStreams.delete(key);
     }
@@ -2246,18 +2379,20 @@ export class StreamManager {
       if (key.startsWith('conn:') && !desiredKeys.has(key)) this.close(key);
     }
     for (const connection of connections) {
-      const key = `conn:${connection.id}`;
+      const targets = this.connectionPlayerTargets(connection);
       if (!connection.enabled) {
         this.resetCrashState('conn', connection.id);
-        this.close(key);
+        for (const target of targets) this.close(target.key);
         continue;
       }
-      if (this.crashPaused.has(key)) {
-        this.clearPendingStart(key);
-        continue;
+      for (const target of targets) {
+        if (this.crashPaused.has(target.key)) {
+          this.clearPendingStart(target.key);
+          continue;
+        }
+        if (this.pendingStartTimers.has(target.key)) continue;
+        void this.syncOneConnection(connection, target.key, target.fixedUrl);
       }
-      if (this.pendingStartTimers.has(key)) continue;
-      void this.syncOneConnection(connection);
     }
   }
 
@@ -2562,7 +2697,7 @@ export class StreamManager {
       selection.kind === 'login'
         ? `${resolvedSlotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
         : selection.kind === 'connection'
-          ? `conn:${selection.connectionId}`
+          ? this.resolveConnectionHubKey(selection.connectionId, selection.channel)
           : this.playerKey(resolvedSlotId, selection.streamId);
     const nextIsLogin = selection.kind === 'login';
     const bounds = {
@@ -2627,7 +2762,7 @@ export class StreamManager {
       selection.kind === 'login'
         ? `${resolvedSlotId}:login:${selection.platform}:${selection.connectionId ?? 'default'}`
         : selection.kind === 'connection'
-          ? `conn:${selection.connectionId}`
+          ? this.resolveConnectionHubKey(selection.connectionId, selection.channel)
           : this.playerKey(resolvedSlotId, selection.streamId);
     const streamEntry = selection.kind !== 'login' ? this.views.get(key) : undefined;
     const view = selection.kind === 'login' ? this.loginViews.get(key)?.view : streamEntry?.view;

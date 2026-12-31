@@ -184,6 +184,13 @@ function cleanConnections(raw: unknown, slots: Slot[] = []): StreamConnection[] 
             .slice(0, 32)
         : undefined;
       let channels = rawChannels ? [...new Set(rawChannels)] : undefined;
+      const rawActiveChannels = Array.isArray(item.activeChannels)
+        ? item.activeChannels
+            .map((entry) => normalizeStreamUrl(platform, entry))
+            .filter(Boolean)
+            .slice(0, 32)
+        : undefined;
+      const activeChannels = rawActiveChannels ? [...new Set(rawActiveChannels)] : undefined;
       let watchMode = item.watchMode !== undefined ? cleanWatchMode(item.watchMode) : undefined;
       let enabled = item.enabled !== false;
 
@@ -215,6 +222,7 @@ function cleanConnections(raw: unknown, slots: Slot[] = []): StreamConnection[] 
         enabled,
         watchMode: watchMode ?? 'global',
         channels: channels ?? [],
+        ...(activeChannels && activeChannels.length > 0 ? { activeChannels } : {}),
       };
     });
 }
@@ -544,7 +552,11 @@ export class Store {
         if (!fs.existsSync(candidate)) continue;
         const raw = parseStoredConfig(fs.readFileSync(candidate, 'utf8'));
         if (!raw) continue;
-        return this.sanitizeConfig(raw);
+        const loaded = this.sanitizeConfig(raw);
+        if (loaded.settings.streamFlags) {
+          loaded.settings.streamFlags.minQuality = true;
+        }
+        return loaded;
       } catch {
         // Try backup file if primary config is corrupted.
       }

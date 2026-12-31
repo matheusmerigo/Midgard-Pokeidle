@@ -130,7 +130,13 @@ export interface MidgardApi {
   reorderStreamConnection: (connectionId: string, toIndex: number) => Promise<boolean>;
   updateStreamConnection: (
     connectionId: string,
-    patch: { name?: string; enabled?: boolean; watchMode?: ConnectionWatchMode; channels?: string[] },
+    patch: {
+      name?: string;
+      enabled?: boolean;
+      watchMode?: ConnectionWatchMode;
+      channels?: string[];
+      activeChannels?: string[];
+    },
   ) => Promise<boolean>;
   removeStreamConnection: (connectionId: string) => Promise<boolean>;
   removeSlotStream: (slotId: string, streamId: string) => Promise<void>;

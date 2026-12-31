@@ -145,7 +145,13 @@ export function ConnectionsPage({
   const items = streamStatus?.items ?? [];
 
   const activeConnectionItem =
-    selection?.kind === 'connection' ? (connectionStatusMap[selection.connectionId] ?? null) : null;
+    selection?.kind === 'connection'
+      ? ((selection.channel
+          ? snapshot?.connectionChannelStatus?.[selection.connectionId]?.[selection.channel]
+          : undefined) ??
+        connectionStatusMap[selection.connectionId] ??
+        null)
+      : null;
   const activeStreamItem =
     selection?.kind === 'connection'
       ? activeConnectionItem
@@ -900,18 +906,6 @@ export function ConnectionsPage({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {connStatus?.hasView && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelection({ kind: 'connection', connectionId: configConnection.id })
-                          }
-                          className="h-8 px-3 rounded-lg bg-[#1A1A1A] border border-white/[0.09] hover:bg-[#222222] hover:border-white/[0.15] active:bg-[#222222] text-xs text-emerald-400 flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Icon icon="solar:play-bold-duotone" className="w-3.5 h-3.5" />
-                          <span>Assistir</span>
-                        </button>
-                      )}
                       <button
                         type="button"
                         title={auth?.loggedIn ? 'Conta conectada' : 'Conectar conta'}
@@ -1083,11 +1077,24 @@ export function ConnectionsPage({
                           <div className="flex-1 min-h-0 overflow-y-auto">
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 content-start">
                               {channels.map((ch, idx) => {
-                                const isActiveChannel = idx === 0 && configConnection.enabled;
+                                const activeList = configConnection.activeChannels ?? [];
+                                const isActiveChannel =
+                                  configConnection.enabled &&
+                                  (activeList.length > 0 ? activeList.includes(ch) : idx === 0);
+                                const channelStatus =
+                                  snapshot?.connectionChannelStatus?.[configConnection.id]?.[ch];
+                                const effectiveChannelStatus = isActiveChannel
+                                  ? (channelStatus ?? (idx === 0 ? connStatus : undefined))
+                                  : undefined;
                                 const displayChannel =
                                   ch
                                     .replace(/^https?:\/\/(www\.)?(twitch\.tv|kick\.com)\//i, '')
                                     .split(/[/?#]/)[0] || ch;
+                                const officialMatch = official.find(
+                                  (o) => o.slug.toLowerCase() === displayChannel.toLowerCase(),
+                                );
+                                const isOnline = channelStatus?.live ?? officialMatch?.live;
+                                const viewers = channelStatus?.viewers ?? officialMatch?.viewers;
                                 return (
                                   <div
                                     key={ch}
@@ -1097,15 +1104,84 @@ export function ConnectionsPage({
                                     <span
                                       className={`h-2 w-2 rounded-full shrink-0 ${
                                         isActiveChannel
-                                          ? connStatus
-                                            ? getStatusDotClass(connStatus)
+                                          ? effectiveChannelStatus
+                                            ? getStatusDotClass(effectiveChannelStatus)
                                             : 'bg-emerald-400'
-                                          : 'bg-white/20'
+                                          : isOnline
+                                            ? 'bg-emerald-400'
+                                            : 'bg-white/20'
                                       }`}
                                     />
-                                    <span className="min-w-0 flex-1 truncate font-medium text-white/90">
+                                    <button
+                                      type="button"
+                                      title={
+                                        isActiveChannel
+                                          ? `Visualizar ${displayChannel}`
+                                          : `${displayChannel} (${isOnline ? 'online' : 'offline'})`
+                                      }
+                                      onClick={() => {
+                                        if (isActiveChannel) {
+                                          setSelection({
+                                            kind: 'connection',
+                                            connectionId: configConnection.id,
+                                            channel: ch,
+                                          });
+                                          setConfigConnectionId(null);
+                                        }
+                                      }}
+                                      className={`min-w-0 flex-1 truncate text-left font-medium text-white/90 ${
+                                        isActiveChannel ? 'cursor-pointer hover:text-white' : 'cursor-default'
+                                      }`}
+                                    >
                                       {displayChannel}
-                                    </span>
+                                      {effectiveChannelStatus?.videoHeight
+                                        ? ` · ${effectiveChannelStatus.videoHeight}p`
+                                        : ''}
+                                    </button>
+                                    {viewers !== undefined && (
+                                      <span className="inline-flex items-center gap-1 text-[11px] text-white/55 tabular-nums shrink-0">
+                                        <Icon
+                                          icon="solar:users-group-rounded-bold-duotone"
+                                          className="w-3.5 h-3.5 text-white/40"
+                                        />
+                                        <span>{viewers.toLocaleString('pt-BR')}</span>
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      aria-label={`Abrir ${displayChannel}`}
+                                      title={isActiveChannel ? 'Abrir live' : 'Iniciar e abrir live'}
+                                      onClick={() => {
+                                        if (!isActiveChannel) {
+                                          const baseActive =
+                                            configConnection.enabled && activeList.length > 0
+                                              ? activeList
+                                              : configConnection.enabled && channels[0]
+                                                ? [channels[0]]
+                                                : [];
+                                          const nextActive = [...new Set([...baseActive, ch])];
+                                          void hubBridge.updateStreamConnection(configConnection.id, {
+                                            watchMode: 'fixed',
+                                            activeChannels: nextActive,
+                                            enabled: true,
+                                          });
+                                        }
+                                        setSelection({
+                                          kind: 'connection',
+                                          connectionId: configConnection.id,
+                                          channel: ch,
+                                        });
+                                        setConfigConnectionId(null);
+                                      }}
+                                      className="mg-btn-icon shrink-0"
+                                    >
+                                      <Icon
+                                        icon="solar:magnifier-bold-duotone"
+                                        className={`w-[18px] h-[18px] ${
+                                          isActiveChannel ? 'text-sky-400' : 'text-white/40'
+                                        }`}
+                                      />
+                                    </button>
                                     <button
                                       type="button"
                                       aria-label={
@@ -1115,14 +1191,24 @@ export function ConnectionsPage({
                                       }
                                       title={isActiveChannel ? 'Desligar live' : 'Iniciar live'}
                                       onClick={() => {
+                                        const baseActive =
+                                          configConnection.enabled && activeList.length > 0
+                                            ? activeList
+                                            : configConnection.enabled && channels[0]
+                                              ? [channels[0]]
+                                              : [];
                                         if (isActiveChannel) {
-                                          void hubBridge.updateStreamConnection(configConnection.id, {
-                                            enabled: false,
-                                          });
-                                        } else {
+                                          const nextActive = baseActive.filter((item) => item !== ch);
                                           void hubBridge.updateStreamConnection(configConnection.id, {
                                             watchMode: 'fixed',
-                                            channels: [ch, ...channels.filter((c) => c !== ch)],
+                                            activeChannels: nextActive,
+                                            enabled: nextActive.length > 0,
+                                          });
+                                        } else {
+                                          const nextActive = [...new Set([...baseActive, ch])];
+                                          void hubBridge.updateStreamConnection(configConnection.id, {
+                                            watchMode: 'fixed',
+                                            activeChannels: nextActive,
                                             enabled: true,
                                           });
                                         }
@@ -1144,11 +1230,19 @@ export function ConnectionsPage({
                                       type="button"
                                       aria-label={`Remover ${displayChannel}`}
                                       title="Remover dos salvos"
-                                      onClick={() =>
+                                      onClick={() => {
+                                        const nextChannels = channels.filter((c) => c !== ch);
+                                        const nextActive = (configConnection.activeChannels ?? []).filter(
+                                          (c) => c !== ch,
+                                        );
                                         void hubBridge.updateStreamConnection(configConnection.id, {
-                                          channels: channels.filter((c) => c !== ch),
-                                        })
-                                      }
+                                          channels: nextChannels,
+                                          activeChannels: nextActive,
+                                          ...(configConnection.activeChannels?.length
+                                            ? { enabled: nextActive.length > 0 }
+                                            : {}),
+                                        });
+                                      }}
                                       className="mg-btn-icon shrink-0"
                                     >
                                       <Icon

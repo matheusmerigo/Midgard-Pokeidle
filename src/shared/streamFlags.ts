@@ -15,7 +15,7 @@ export const DEFAULT_STREAM_FLAGS: Readonly<StreamOptimizationFlags> = Object.fr
   backgroundThrottling: false,
   audioMuteWebContents: false,
   liveOnly: true,
-  minQuality: false,
+  minQuality: true,
 });
 
 export const STREAM_FLAG_KEYS: readonly (keyof StreamOptimizationFlags)[] = [

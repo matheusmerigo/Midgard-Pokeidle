@@ -905,7 +905,7 @@ test('MetricsLogger records streamViews, gameViews and GPU breakdown per active 
     },
   ];
 
-  const baselineFlags = { ...DEFAULT_STREAM_FLAGS, liveOnly: false };
+  const baselineFlags = { ...DEFAULT_STREAM_FLAGS, liveOnly: false, minQuality: false };
   logger.logMetrics(sample, { streamPids: [40], gamePids: [30], streamFlags: baselineFlags });
   logger.logMetrics(
     sample.map((p) =>

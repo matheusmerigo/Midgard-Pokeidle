@@ -48,8 +48,9 @@ function applyLowestQualityStorage(): void {
       window.localStorage.setItem('video-quality', JSON.stringify({ default: '160p30' }));
       window.localStorage.setItem('mature', 'true');
     } else if (platform === 'kick') {
-      // Kick's web player reads preferred resolution height from sessionStorage 'stream_quality'.
+      // Kick's web player reads preferred resolution height from storage 'stream_quality'.
       window.sessionStorage.setItem('stream_quality', '160');
+      window.localStorage.setItem('stream_quality', '160');
     }
   } catch {
     // Ignore storage restrictions before origin load.
@@ -104,10 +105,10 @@ function trySelectLowestAvailableQuality(video: HTMLVideoElement): void {
 
   if (platform === 'kick') {
     const settingsBtn = document.querySelector<HTMLButtonElement>(
-      'button[aria-label*="Settings" i], button[aria-label*="Quality" i], button[aria-label*="Config" i]',
+      'button[aria-label*="Quality" i], button[aria-label*="Qualidade" i], button[aria-label*="Settings" i], button[aria-label*="Config" i]',
     );
     if (settingsBtn) settingsBtn.click();
-    setTimeout(() => {
+    const pickLowestFromMenu = (allowSubmenu: boolean) => {
       const candidates = [
         ...document.querySelectorAll<HTMLElement>(
           '[role="menuitemradio"], [role="menuitem"], [data-radix-collection-item], button',
@@ -128,14 +129,26 @@ function trySelectLowestAvailableQuality(video: HTMLVideoElement): void {
       if (lowestEl && Number.isFinite(lowestHeight)) {
         try {
           window.sessionStorage.setItem('stream_quality', String(lowestHeight));
+          window.localStorage.setItem('stream_quality', String(lowestHeight));
         } catch {
           // Ignore storage restrictions.
         }
         lowestEl.click();
+      } else if (allowSubmenu) {
+        const qualitySubmenu = candidates.find((el) =>
+          /\b(quality|qualidade)\b/i.test(el.textContent?.trim() ?? ''),
+        );
+        if (qualitySubmenu) {
+          qualitySubmenu.click();
+          setTimeout(() => pickLowestFromMenu(false), 150);
+          return;
+        }
+        if (settingsBtn) settingsBtn.click();
       } else if (settingsBtn) {
         settingsBtn.click();
       }
-    }, 150);
+    };
+    setTimeout(() => pickLowestFromMenu(true), 150);
   }
 }
 

@@ -364,6 +364,12 @@ export class Slots {
     return this.streams.getConnectionStatusSnapshot(connections);
   }
 
+  getConnectionChannelStatusSnapshot(
+    connections: StreamConnection[],
+  ): Record<string, Record<string, StreamItemStatus>> {
+    return this.streams.getConnectionChannelStatusSnapshot(connections);
+  }
+
   getOfficialStreams(): { twitch: OfficialStreamChannel[]; kick: OfficialStreamChannel[] } {
     return this.streams.getOfficialStreams();
   }

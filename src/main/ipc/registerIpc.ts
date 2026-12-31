@@ -756,6 +756,7 @@ export function registerIpc(ctx: IpcContext): void {
         enabled?: unknown;
         watchMode?: unknown;
         channels?: unknown;
+        activeChannels?: unknown;
       };
       const existing = (ctx.getStore().get().connections ?? []).find((item) => item.id === connectionId);
       if (!existing) return false;
@@ -773,13 +774,20 @@ export function registerIpc(ctx: IpcContext): void {
         if (patch.watchMode === 'fixed' || patch.watchMode === 'list' || patch.watchMode === 'global') {
           connection.watchMode = patch.watchMode as ConnectionWatchMode;
         }
+        const normalizeList = (rawList: unknown[]) => [
+          ...new Set(
+            rawList
+              .filter((entry): entry is string => typeof entry === 'string')
+              .map((entry) => normalizeStreamUrl(connection.platform, entry))
+              .filter(Boolean)
+              .slice(0, 32),
+          ),
+        ];
         if (Array.isArray(patch.channels)) {
-          const cleaned = patch.channels
-            .filter((entry): entry is string => typeof entry === 'string')
-            .map((entry) => normalizeStreamUrl(connection.platform, entry))
-            .filter(Boolean)
-            .slice(0, 32);
-          connection.channels = [...new Set(cleaned)];
+          connection.channels = normalizeList(patch.channels);
+        }
+        if (Array.isArray(patch.activeChannels)) {
+          connection.activeChannels = normalizeList(patch.activeChannels);
         }
       });
       ctx.getSlots()?.syncAllStreams();

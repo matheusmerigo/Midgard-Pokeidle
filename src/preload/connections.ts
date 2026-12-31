@@ -57,7 +57,13 @@ const hubApi = {
     ipcRenderer.invoke('midgard:reorderStreamConnection', connectionId, toIndex),
   updateStreamConnection: (
     connectionId: string,
-    patch: { name?: string; enabled?: boolean; watchMode?: ConnectionWatchMode; channels?: string[] },
+    patch: {
+      name?: string;
+      enabled?: boolean;
+      watchMode?: ConnectionWatchMode;
+      channels?: string[];
+      activeChannels?: string[];
+    },
   ): Promise<boolean> => ipcRenderer.invoke('midgard:updateStreamConnection', connectionId, patch),
   removeStreamConnection: (connectionId: string): Promise<boolean> =>
     ipcRenderer.invoke('midgard:removeStreamConnection', connectionId),
